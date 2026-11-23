@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CELLS, PATCHES, PROPS, ROOM, cellAt, cellPoint, paintHsl, type Patch, type V3 } from "../game/room.ts";
 
 export type Pick = { patch: number; cell: number };
@@ -46,8 +47,32 @@ const surfaceMaterial = (map: THREE.Texture) => new THREE.MeshStandardMaterial({
 
 // ---------------------------------------------------------------- Blendling model
 
+// The Blender-made character (web/public/models/blendling.glb). Until it loads, a procedural stand-in is used.
+let blendlingTemplate: THREE.Object3D | null = null;
+
+function makeBlendlingFromModel(color: number, pattern: number): THREE.Group {
+  const g = new THREE.Group();
+  const model = blendlingTemplate!.clone(true);
+  const skin = surfaceMaterial(paintTexture(color, pattern, 3));
+  skin.roughness = 0.55;
+  model.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    const name = (Array.isArray(m.material) ? m.material[0] : m.material)?.name;
+    if (name === "Skin") m.material = skin;
+  });
+  model.scale.setScalar(0.85);
+  model.position.y = 0.0;
+  g.add(model);
+  g.userData.skin = skin;
+  return g;
+}
+
 /** A round little chameleon. Local frame: up = +Y, forward = +X. About 1 unit long. */
 export function makeBlendling(color: number, pattern: number): THREE.Group {
+  if (blendlingTemplate) return makeBlendlingFromModel(color, pattern);
   const g = new THREE.Group();
   const skin = surfaceMaterial(paintTexture(color, pattern, 2));
   const dark = new THREE.MeshStandardMaterial({ color: 0x1d1d1f, roughness: 0.4 });
@@ -127,6 +152,7 @@ export class Room {
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
   private patchMeshes: THREE.Mesh[] = [];
+  private propMeshes: THREE.Mesh[] = [];
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private frame = 0;
@@ -353,6 +379,7 @@ export class Room {
       m.position.set(...p.center);
       m.castShadow = true;
       m.receiveShadow = true;
+      this.propMeshes.push(m);
       s.add(m);
     }
 
@@ -483,6 +510,36 @@ export class Room {
     if (!blocked(pos.x, pos.z + mv.z)) pos.z += mv.z;
     pos.y += (this.eye - pos.y) * Math.min(1, dt * 10);
     this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ"));
+  }
+
+  /** Swaps in the Blender-made furniture and character. Falls back silently to the procedural versions. */
+  async loadAssets(base: string): Promise<boolean> {
+    const loader = new GLTFLoader();
+    try {
+      const [room, blendling] = await Promise.all([
+        loader.loadAsync(new URL("models/room.glb", base).href),
+        loader.loadAsync(new URL("models/blendling.glb", base).href),
+      ]);
+      for (const m of this.propMeshes) m.removeFromParent();
+      this.propMeshes = [];
+      room.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        let x: THREE.Object3D | null = m;
+        while (x) {
+          if (x.name.startsWith("decor_")) m.userData.decor = true;
+          x = x.parent;
+        }
+      });
+      this.scene.add(room.scene);
+      blendlingTemplate = blendling.scene;
+      return true;
+    } catch (e) {
+      console.warn("Blendlings: 3D models failed to load, using built-in shapes", e);
+      return false;
+    }
   }
 
   /** First-person walking (desktop). Click the view to look around; Esc releases the mouse. */

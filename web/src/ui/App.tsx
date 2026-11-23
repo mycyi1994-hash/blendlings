@@ -38,6 +38,7 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const [muted, setMutedState] = useState(isMuted());
   const [walk, setWalk] = useState<{ on: boolean; locked: boolean }>({ on: false, locked: false });
+  const [assets, setAssets] = useState(false);
 
   // The seeker's private memory of earlier shots: kept in this browser only.
   const notesKey = `blendlings:notes:${mode}:${CONTRACT}:${view.account ?? "practice"}`;
@@ -63,6 +64,7 @@ export default function App() {
     const r = new Room(stage.current);
     room.current = r;
     r.onWalkChange = (on, locked) => setWalk({ on, locked });
+    r.loadAssets(new URL(import.meta.env.BASE_URL, window.location.href).href).then(() => setAssets(true));
     (window as any).__room = r;
     return () => r.dispose();
   }, []);
@@ -105,7 +107,7 @@ export default function App() {
       r.clearActors();
       shots.forEach((s, i) => r.addTarget(s.patch, s.cell, i + 1));
     }
-  }, [screen, spot, color, paint.pattern, shots, view.mine?.patch, view.mine?.cell, view.mine?.paint, cipher, view.mine, xray.length, notes]);
+  }, [screen, spot, color, paint.pattern, shots, view.mine?.patch, view.mine?.cell, view.mine?.paint, cipher, view.mine, xray.length, notes, assets]);
 
   const onPick = useCallback(
     (p: Pick) => {
