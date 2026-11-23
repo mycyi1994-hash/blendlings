@@ -21,7 +21,7 @@
 
 ## 네가 해야 할 것
 
-1. **별도 공개 저장소로 옮기기.** 지금은 TWITTER 저장소 `blendlings/` 폴더에 있음. 저장소 이름에 "Zama" 금지.
+1. **별도 공개 저장소로 옮기기.** `blendlings/export-repo.sh ../새폴더` 한 줄이면 새 git 저장소가 만들어짐. 저장소 이름에 "Zama" 금지.
 2. **Sepolia 배포.** ETH가 있는 지갑 2개 필요.
    ```bash
    cd contracts
@@ -34,7 +34,7 @@
    ```
 3. **프런트 설정.** `web/.env`에 `VITE_CONTRACT_ADDRESS`, `VITE_DEPLOY_BLOCK`을 넣고 `npm run build`.
 4. **실제 지갑으로 한 판.** 브라우저 두 개(지갑 두 개)로 숨기, 찾기, 잡기, 빠져나가기를 해봐. 이건 내가 못 해봤어. 에러가 나면 메시지를 그대로 줘.
-5. **Vercel 배포.** 루트를 `web`으로, Build는 `npm run build`, Output은 `dist`, 환경변수 2개.
+5. **Vercel 배포.** Root Directory를 `web`으로 지정하면 `vercel.json` 설정이 자동 적용됨. 환경변수 2개만 넣으면 됨.
 6. **방 채워두기.** 심사자가 들어왔을 때 숨은 사람이 있어야 바로 찾기를 할 수 있어. 지갑 몇 개로 미리 숨겨둬.
 7. **3분 영상.** 직접 출연하고 직접 목소리로 해야 해(AI 음성 금지). 대본은 `docs/DEMO_SCRIPT.md`.
 8. **X 게시물.** @zama 태그와 #ZamaDeveloperProgram을 넣어. 초안은 아래에 있어.
