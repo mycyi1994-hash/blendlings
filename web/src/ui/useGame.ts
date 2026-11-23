@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as E from "../game/engine.ts";
 import { PATCHES, camoError, catchRadius } from "../game/room.ts";
 import { LiveGame, type LiveState, type Step } from "../chain/live.ts";
+import { connectLiveGame } from "../chain/browser.ts";
 
 export type Mode = "practice" | "sepolia";
 
@@ -185,9 +186,8 @@ export function useGame(mode: Mode) {
     return {
       connect: () =>
         run("Connecting", async (step) => {
-          const g = new LiveGame();
           step("Connecting your wallet…");
-          await g.connect();
+          const g = await connectLiveGame();
           live.current = g;
           step("Reading the room…");
           setLiveState(await g.load());

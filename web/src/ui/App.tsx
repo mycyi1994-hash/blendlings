@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HIDE_SECONDS, HIDE_STAKE, SEEK_COST, SEEK_SECONDS, SHOTS, type Hider, type SeekResult, type Shot } from "../game/engine.ts";
 import { HUES, PATCHES, PATTERNS, SHADES, isBlocked, paintHsl } from "../game/room.ts";
-import { CONTRACT, LiveGame } from "../chain/live.ts";
+import { CONTRACT, walletAvailable } from "../chain/browser.ts";
 import { Room, type Pick } from "../three/scene.ts";
 import { grade, useGame, type Mode, type View } from "./useGame.ts";
 
@@ -566,7 +566,7 @@ function Connect({ onConnect, busy }: { onConnect: () => Promise<void>; busy: bo
   return (
     <div className="card">
       <h3>Play on Sepolia</h3>
-      {LiveGame.available() ? (
+      {walletAvailable() ? (
         <>
           <p className="muted">Connect a wallet on Ethereum Sepolia. You will sign one message so you can read your own spot, paint and rustles.</p>
           <button className="primary wide" disabled={busy} onClick={() => onConnect().catch(() => {})}>

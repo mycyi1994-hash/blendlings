@@ -78,7 +78,7 @@ Nobody, including the deployer, ever sees where an uncaught Blendling is. Hiders
 | Confidentiality design | The table above. "Show what the chain sees" turns the room into what an observer gets. Make the state public and the game is over |
 | Fairness | Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. Spots under furniture are caught by any shot on that surface, so nobody can become unreachable |
 | Functionality | `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
-| Code quality | 19 contract tests on the FHEVM mock including HCU budgets, 10 engine tests including room-contract parity, typed frontend |
+| Code quality | 19 contract tests on the FHEVM mock including HCU budgets; 2 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 10 engine tests including room-contract parity; typed frontend |
 
 ## Architecture
 

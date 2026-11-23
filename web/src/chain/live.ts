@@ -1,14 +1,19 @@
 // Sepolia backend: the deployed Blendlings contract through the player's wallet.
-import { BrowserProvider, Contract, JsonRpcSigner, type EventLog } from "ethers";
-import abi from "./abi.json";
-import { encrypt8s, publicDecrypt, userDecrypt } from "./fhe.ts";
+// Pure logic, no browser globals: the browser wiring lives in browser.ts, and contracts/test/LiveGame.ts drives this
+// same class against the FHEVM mock to check every call the website makes.
+import { Contract, type EventLog, type Provider, type Signer } from "ethers";
+import abi from "./abi.json" with { type: "json" };
 import type { CaughtInfo, FeedItem, Hider, SeekResult, Shot } from "../game/engine.ts";
 import { SHOTS } from "../game/engine.ts";
 import { PATCHES } from "../game/room.ts";
 
-export const CONTRACT = (import.meta.env.VITE_CONTRACT_ADDRESS as string | undefined) ?? "";
-const DEPLOY_BLOCK = Number(import.meta.env.VITE_DEPLOY_BLOCK ?? 0);
-const SEPOLIA = 11155111n;
+/** The encryption and decryption the game needs. Browser: relayer SDK. Tests: the FHEVM mock. */
+export type FheAdapter = {
+  encrypt8s(contract: string, user: string, values: number[]): Promise<{ handles: string[]; proof: string }>;
+  publicDecrypt(handles: string[]): Promise<{ clearValues: Record<string, bigint | boolean | string>; abiEncodedClearValues: string; decryptionProof: string }>;
+  userDecrypt(contract: string, user: string, handles: string[]): Promise<Record<string, bigint | boolean | string>>;
+};
+
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 export type Reveal = CaughtInfo;
@@ -30,28 +35,20 @@ export type LiveState = {
 export type Step = (label: string) => void;
 
 export class LiveGame {
-  private provider!: BrowserProvider;
-  private signer!: JsonRpcSigner;
-  private game!: Contract;
-  account = "";
-  eth: any;
+  private game: Contract;
+  private provider: Provider;
+  private fhe: FheAdapter;
+  private deployBlock: number;
+  readonly account: string;
+  readonly contract: string;
 
-  static available() {
-    return Boolean((window as any).ethereum) && /^0x[0-9a-fA-F]{40}$/.test(CONTRACT);
-  }
-
-  async connect() {
-    this.eth = (window as any).ethereum;
-    if (!this.eth) throw new Error("No browser wallet found. Install MetaMask or Rabby.");
-    this.provider = new BrowserProvider(this.eth);
-    await this.provider.send("eth_requestAccounts", []);
-    if ((await this.provider.getNetwork()).chainId !== SEPOLIA) {
-      await this.eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xaa36a7" }] });
-      this.provider = new BrowserProvider(this.eth);
-    }
-    this.signer = await this.provider.getSigner();
-    this.account = await this.signer.getAddress();
-    this.game = new Contract(CONTRACT, abi, this.signer);
+  constructor(provider: Provider, signer: Signer, account: string, contract: string, fhe: FheAdapter, deployBlock = 0) {
+    this.provider = provider;
+    this.account = account;
+    this.contract = contract;
+    this.fhe = fhe;
+    this.deployBlock = deployBlock;
+    this.game = new Contract(contract, abi, signer);
   }
 
   async load(): Promise<LiveState> {
@@ -68,7 +65,7 @@ export class LiveGame {
     if (slot >= 0) {
       const s = await g.getSlot(slot);
       const hs = [s.patch, s.cell, s.paint, s.pattern, s.radius] as string[];
-      const v = await userDecrypt(this.eth, CONTRACT, this.account, hs);
+      const v = lower(await this.fhe.userDecrypt(this.contract, this.account, hs));
       const n = (h: string) => Number(v[h.toLowerCase()]);
       mine = { patch: n(hs[0]), cell: n(hs[1]), paint: n(hs[2]), pattern: n(hs[3]), radius: n(hs[4]), bounty: Number(s.bounty) };
     }
@@ -96,8 +93,8 @@ export class LiveGame {
     if (cached) return cached;
     try {
       const hs = [args.patch, args.cell, args.paint, args.pattern] as string[];
-      const d = await publicDecrypt(this.eth, hs);
-      const n = (h: string) => Number(d.clearValues[h] ?? d.clearValues[h.toLowerCase() as `0x${string}`]);
+      const d = lower((await this.fhe.publicDecrypt(hs)).clearValues);
+      const n = (h: string) => Number(d[h.toLowerCase()]);
       const r: Reveal = {
         owner: args.hider,
         name: this.name(args.hider),
@@ -119,7 +116,7 @@ export class LiveGame {
   /** Public event feed: only what anyone can see onchain. */
   private async history(): Promise<{ feed: FeedItem[]; reveals: Reveal[] }> {
     const latest = await this.provider.getBlockNumber();
-    const from = Math.max(DEPLOY_BLOCK, latest - 45_000);
+    const from = Math.max(this.deployBlock, latest - 45_000);
     const logs: EventLog[] = [];
     for (let start = from; start <= latest; start += 9_000) {
       const chunk = (await this.game.queryFilter("*", start, Math.min(latest, start + 8_999))) as EventLog[];
@@ -155,7 +152,7 @@ export class LiveGame {
 
   async hide(h: Hider, step: Step) {
     step("Encrypting your spot and paint in the browser…");
-    const e = await encrypt8s(this.eth, CONTRACT, this.account, [h.patch, h.cell, h.paint, h.pattern]);
+    const e = await this.fhe.encrypt8s(this.contract, this.account, [h.patch, h.cell, h.paint, h.pattern]);
     step("Confirm in your wallet…");
     await this.send(this.game.hide(e.handles[0], e.handles[1], e.handles[2], e.handles[3], e.proof), step, "Hiding… the chain only sees ciphertext");
   }
@@ -164,14 +161,14 @@ export class LiveGame {
     step("Encrypting your shots…");
     const flat: number[] = [];
     for (let k = 0; k < SHOTS; k++) flat.push(shots[k]?.patch ?? 255, shots[k]?.cell ?? 0);
-    const e = await encrypt8s(this.eth, CONTRACT, this.account, flat);
+    const e = await this.fhe.encrypt8s(this.contract, this.account, flat);
     step("Confirm in your wallet…");
     const receipt = await this.send(this.game.seek(e.handles, e.proof), step, "Checking every hiding spot under encryption…");
     const ev = receipt.logs.map((l: any) => this.game.interface.parseLog(l)).find((x: any) => x?.name === "Sought");
     const id = ev.args.seekId as bigint;
     const sk = await this.game.getSeek(id);
     step("Waiting for the decryption proof…");
-    const d = await publicDecrypt(this.eth, [sk.encMask]);
+    const d = await this.fhe.publicDecrypt([sk.encMask]);
     step("Settle the result (confirm in wallet)…");
     const r2 = await this.send(this.game.resolveSeek(id, d.abiEncodedClearValues, d.decryptionProof), step, "Verifying the proof onchain…");
     const caught: CaughtInfo[] = [];
@@ -183,7 +180,7 @@ export class LiveGame {
       if (r) caught.push(r);
     }
     step("Reading your private rustles…");
-    const v = await userDecrypt(this.eth, CONTRACT, this.account, [sk.rustles]);
+    const v = lower(await this.fhe.userDecrypt(this.contract, this.account, [sk.rustles]));
     return { caught, rustles: Number(v[(sk.rustles as string).toLowerCase()] ?? 0) };
   }
 
@@ -194,9 +191,15 @@ export class LiveGame {
       const sk = await this.game.getSeek(i);
       if (sk.resolved) continue;
       step(`Decrypting seek #${i}…`);
-      const d = await publicDecrypt(this.eth, [sk.encMask]);
+      const d = await this.fhe.publicDecrypt([sk.encMask]);
       step("Confirm in your wallet…");
       await this.send(this.game.resolveSeek(i, d.abiEncodedClearValues, d.decryptionProof), step);
     }
   }
+}
+
+function lower<T>(r: Record<string, T>): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [k, v] of Object.entries(r)) out[k.toLowerCase()] = v;
+  return out;
 }
