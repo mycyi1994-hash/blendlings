@@ -1,11 +1,6 @@
 [
  {
   "inputs": [],
-  "stateMutability": "nonpayable",
-  "type": "constructor"
- },
- {
-  "inputs": [],
   "name": "AlreadyHiding",
   "type": "error"
  },
@@ -21,22 +16,12 @@
  },
  {
   "inputs": [],
-  "name": "EggAlreadyHatched",
-  "type": "error"
- },
- {
-  "inputs": [],
-  "name": "GardenFull",
+  "name": "BadShots",
   "type": "error"
  },
  {
   "inputs": [],
   "name": "InvalidKMSSignatures",
-  "type": "error"
- },
- {
-  "inputs": [],
-  "name": "NoEgg",
   "type": "error"
  },
  {
@@ -61,17 +46,22 @@
  },
  {
   "inputs": [],
-  "name": "ProbeNotStale",
-  "type": "error"
- },
- {
-  "inputs": [],
-  "name": "ProbesPending",
-  "type": "error"
- },
- {
-  "inputs": [],
   "name": "RefillNotReady",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "RoomFull",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "SeekNotStale",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "SeeksPending",
   "type": "error"
  },
  {
@@ -92,7 +82,7 @@
  },
  {
   "inputs": [],
-  "name": "UnknownProbe",
+  "name": "UnknownSeek",
   "type": "error"
  },
  {
@@ -106,7 +96,7 @@
    {
     "indexed": true,
     "internalType": "uint256",
-    "name": "probeId",
+    "name": "seekId",
     "type": "uint256"
    },
    {
@@ -136,30 +126,29 @@
    {
     "indexed": false,
     "internalType": "euint8",
-    "name": "tile",
+    "name": "patch",
     "type": "bytes32"
    },
    {
     "indexed": false,
     "internalType": "euint8",
-    "name": "skin",
+    "name": "cell",
+    "type": "bytes32"
+   },
+   {
+    "indexed": false,
+    "internalType": "euint8",
+    "name": "paint",
+    "type": "bytes32"
+   },
+   {
+    "indexed": false,
+    "internalType": "euint8",
+    "name": "pattern",
     "type": "bytes32"
    }
   ],
   "name": "Caught",
-  "type": "event"
- },
- {
-  "anonymous": false,
-  "inputs": [
-   {
-    "indexed": true,
-    "internalType": "address",
-    "name": "player",
-    "type": "address"
-   }
-  ],
-  "name": "Hatched",
   "type": "event"
  },
  {
@@ -210,69 +199,6 @@
   "anonymous": false,
   "inputs": [
    {
-    "indexed": true,
-    "internalType": "uint256",
-    "name": "probeId",
-    "type": "uint256"
-   }
-  ],
-  "name": "ProbeCancelled",
-  "type": "event"
- },
- {
-  "anonymous": false,
-  "inputs": [
-   {
-    "indexed": true,
-    "internalType": "uint256",
-    "name": "probeId",
-    "type": "uint256"
-   },
-   {
-    "indexed": false,
-    "internalType": "uint8",
-    "name": "caughtMask",
-    "type": "uint8"
-   }
-  ],
-  "name": "ProbeResolved",
-  "type": "event"
- },
- {
-  "anonymous": false,
-  "inputs": [
-   {
-    "indexed": true,
-    "internalType": "uint256",
-    "name": "probeId",
-    "type": "uint256"
-   },
-   {
-    "indexed": true,
-    "internalType": "address",
-    "name": "seeker",
-    "type": "address"
-   },
-   {
-    "indexed": false,
-    "internalType": "bool",
-    "name": "pounce",
-    "type": "bool"
-   },
-   {
-    "indexed": false,
-    "internalType": "uint8",
-    "name": "victims",
-    "type": "uint8"
-   }
-  ],
-  "name": "Probed",
-  "type": "event"
- },
- {
-  "anonymous": false,
-  "inputs": [
-   {
     "indexed": false,
     "internalType": "bytes32[]",
     "name": "handlesList",
@@ -312,6 +238,38 @@
   "inputs": [
    {
     "indexed": true,
+    "internalType": "uint256",
+    "name": "seekId",
+    "type": "uint256"
+   }
+  ],
+  "name": "SeekCancelled",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "seekId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "caughtMask",
+    "type": "uint8"
+   }
+  ],
+  "name": "SeekResolved",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
     "internalType": "address",
     "name": "player",
     "type": "address"
@@ -333,13 +291,38 @@
   "type": "event"
  },
  {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "seekId",
+    "type": "uint256"
+   },
+   {
+    "indexed": true,
+    "internalType": "address",
+    "name": "seeker",
+    "type": "address"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "targets",
+    "type": "uint8"
+   }
+  ],
+  "name": "Sought",
+  "type": "event"
+ },
+ {
   "inputs": [],
-  "name": "HIDE_STAKE",
+  "name": "CELLS",
   "outputs": [
    {
-    "internalType": "uint64",
+    "internalType": "uint8",
     "name": "",
-    "type": "uint64"
+    "type": "uint8"
    }
   ],
   "stateMutability": "view",
@@ -347,12 +330,12 @@
  },
  {
   "inputs": [],
-  "name": "LAYOUT",
+  "name": "HIDE_STAKE",
   "outputs": [
    {
-    "internalType": "bytes",
+    "internalType": "uint64",
     "name": "",
-    "type": "bytes"
+    "type": "uint64"
    }
   ],
   "stateMutability": "view",
@@ -373,7 +356,46 @@
  },
  {
   "inputs": [],
-  "name": "PEEK_COST",
+  "name": "NO_SHOT",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "PATCHES",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "PATCH_COLORS",
+  "outputs": [
+   {
+    "internalType": "bytes",
+    "name": "",
+    "type": "bytes"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "PATTERN_DOTS",
   "outputs": [
    {
     "internalType": "uint64",
@@ -386,7 +408,7 @@
  },
  {
   "inputs": [],
-  "name": "POUNCE_COST",
+  "name": "PATTERN_PLAIN",
   "outputs": [
    {
     "internalType": "uint64",
@@ -399,7 +421,7 @@
  },
  {
   "inputs": [],
-  "name": "PROBE_TIMEOUT",
+  "name": "PATTERN_STRIPES",
   "outputs": [
    {
     "internalType": "uint64",
@@ -438,7 +460,33 @@
  },
  {
   "inputs": [],
-  "name": "SIZE",
+  "name": "SEEK_COST",
+  "outputs": [
+   {
+    "internalType": "uint64",
+    "name": "",
+    "type": "uint64"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "SEEK_TIMEOUT",
+  "outputs": [
+   {
+    "internalType": "uint64",
+    "name": "",
+    "type": "uint64"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "SHOTS",
   "outputs": [
    {
     "internalType": "uint8",
@@ -463,32 +511,6 @@
   "type": "function"
  },
  {
-  "inputs": [],
-  "name": "TERRAINS",
-  "outputs": [
-   {
-    "internalType": "uint8",
-    "name": "",
-    "type": "uint8"
-   }
-  ],
-  "stateMutability": "view",
-  "type": "function"
- },
- {
-  "inputs": [],
-  "name": "TILES",
-  "outputs": [
-   {
-    "internalType": "uint8",
-    "name": "",
-    "type": "uint8"
-   }
-  ],
-  "stateMutability": "view",
-  "type": "function"
- },
- {
   "inputs": [
    {
     "internalType": "uint256",
@@ -496,7 +518,7 @@
     "type": "uint256"
    }
   ],
-  "name": "cancelStaleProbe",
+  "name": "cancelStaleSeek",
   "outputs": [],
   "stateMutability": "nonpayable",
   "type": "function"
@@ -509,25 +531,6 @@
     "internalType": "uint256",
     "name": "",
     "type": "uint256"
-   }
-  ],
-  "stateMutability": "view",
-  "type": "function"
- },
- {
-  "inputs": [
-   {
-    "internalType": "address",
-    "name": "who",
-    "type": "address"
-   }
-  ],
-  "name": "getEggSkin",
-  "outputs": [
-   {
-    "internalType": "euint8",
-    "name": "",
-    "type": "bytes32"
    }
   ],
   "stateMutability": "view",
@@ -557,11 +560,6 @@
     "internalType": "uint64",
     "name": "lastRefill",
     "type": "uint64"
-   },
-   {
-    "internalType": "bool",
-    "name": "hasEgg",
-    "type": "bool"
    },
    {
     "internalType": "int8",
@@ -595,17 +593,12 @@
     "type": "uint256"
    }
   ],
-  "name": "getProbe",
+  "name": "getSeek",
   "outputs": [
    {
     "internalType": "address",
     "name": "seeker",
     "type": "address"
-   },
-   {
-    "internalType": "bool",
-    "name": "pounce",
-    "type": "bool"
    },
    {
     "internalType": "bool",
@@ -628,8 +621,8 @@
     "type": "bytes32"
    },
    {
-    "internalType": "ebool",
-    "name": "rustle",
+    "internalType": "euint8",
+    "name": "rustles",
     "type": "bytes32"
    }
   ],
@@ -668,17 +661,27 @@
    },
    {
     "internalType": "euint8",
-    "name": "tile",
+    "name": "patch",
     "type": "bytes32"
    },
    {
     "internalType": "euint8",
-    "name": "skin",
+    "name": "cell",
     "type": "bytes32"
    },
    {
-    "internalType": "ebool",
-    "name": "blended",
+    "internalType": "euint8",
+    "name": "paint",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "pattern",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "radius",
     "type": "bytes32"
    }
   ],
@@ -690,36 +693,44 @@
   "name": "getSlots",
   "outputs": [
    {
-    "internalType": "address[8]",
+    "internalType": "address[6]",
     "name": "owners",
-    "type": "address[8]"
+    "type": "address[6]"
    },
    {
-    "internalType": "uint64[8]",
+    "internalType": "uint64[6]",
     "name": "bounties",
-    "type": "uint64[8]"
+    "type": "uint64[6]"
    },
    {
-    "internalType": "uint64[8]",
+    "internalType": "uint64[6]",
     "name": "hiddenAt",
-    "type": "uint64[8]"
+    "type": "uint64[6]"
    }
   ],
   "stateMutability": "view",
   "type": "function"
  },
  {
-  "inputs": [],
-  "name": "hatch",
-  "outputs": [],
-  "stateMutability": "nonpayable",
-  "type": "function"
- },
- {
   "inputs": [
    {
     "internalType": "externalEuint8",
-    "name": "encTile",
+    "name": "encPatch",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "externalEuint8",
+    "name": "encCell",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "externalEuint8",
+    "name": "encPaint",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "externalEuint8",
+    "name": "encPattern",
     "type": "bytes32"
    },
    {
@@ -742,49 +753,7 @@
  },
  {
   "inputs": [],
-  "name": "pendingProbes",
-  "outputs": [
-   {
-    "internalType": "uint256",
-    "name": "",
-    "type": "uint256"
-   }
-  ],
-  "stateMutability": "view",
-  "type": "function"
- },
- {
-  "inputs": [
-   {
-    "internalType": "externalEuint8",
-    "name": "encTile",
-    "type": "bytes32"
-   },
-   {
-    "internalType": "bytes",
-    "name": "inputProof",
-    "type": "bytes"
-   },
-   {
-    "internalType": "bool",
-    "name": "pounce",
-    "type": "bool"
-   }
-  ],
-  "name": "probe",
-  "outputs": [
-   {
-    "internalType": "uint256",
-    "name": "id",
-    "type": "uint256"
-   }
-  ],
-  "stateMutability": "nonpayable",
-  "type": "function"
- },
- {
-  "inputs": [],
-  "name": "probeCount",
+  "name": "pendingSeeks",
   "outputs": [
    {
     "internalType": "uint256",
@@ -820,9 +789,46 @@
     "type": "bytes"
    }
   ],
-  "name": "resolveProbe",
+  "name": "resolveSeek",
   "outputs": [],
   "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "externalEuint8[]",
+    "name": "shots",
+    "type": "bytes32[]"
+   },
+   {
+    "internalType": "bytes",
+    "name": "inputProof",
+    "type": "bytes"
+   }
+  ],
+  "name": "seek",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "seekCount",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "view",
   "type": "function"
  },
  {
@@ -830,44 +836,6 @@
   "name": "slipAway",
   "outputs": [],
   "stateMutability": "nonpayable",
-  "type": "function"
- },
- {
-  "inputs": [
-   {
-    "internalType": "uint8",
-    "name": "tile",
-    "type": "uint8"
-   }
-  ],
-  "name": "terrainAt",
-  "outputs": [
-   {
-    "internalType": "uint8",
-    "name": "",
-    "type": "uint8"
-   }
-  ],
-  "stateMutability": "pure",
-  "type": "function"
- },
- {
-  "inputs": [
-   {
-    "internalType": "uint256",
-    "name": "",
-    "type": "uint256"
-   }
-  ],
-  "name": "terrainMask",
-  "outputs": [
-   {
-    "internalType": "uint64",
-    "name": "",
-    "type": "uint64"
-   }
-  ],
-  "stateMutability": "view",
   "type": "function"
  }
 ]

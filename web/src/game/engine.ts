@@ -1,40 +1,31 @@
-// Offline practice garden. Same rules as the contract, with bot hiders and bot seekers,
-// so anyone can play a full round in the browser without a wallet.
-// Bots only use information a real player would have onchain.
-import {
-  HIDE_STAKE,
-  MAX_SLOTS,
-  PEEK_COST,
-  POUNCE_COST,
-  REFILL_SEEDS,
-  START_SEEDS,
-  TILES,
-  isBlended,
-  splitFee,
-  terrainAt,
-  tileName,
-  tilesOf,
-  type Terrain,
-} from "./rules.ts";
+// Offline practice room. Same rules and numbers as contracts/Blendlings.sol, with bot hiders and
+// bot seekers, so anyone can play a full round in the browser without a wallet.
+// Bots only act on information a real player would have onchain.
+import { CELLS, PATCHES, camoError, catchRadius, isBlocked, isCaught } from "./room.ts";
 
 export const ME = "you";
+export const MAX_SLOTS = 6;
+export const SHOTS = 5;
+export const START_SEEDS = 300;
+export const REFILL_SEEDS = 150;
+export const HIDE_STAKE = 40;
+export const SEEK_COST = 25;
+export const HIDE_SECONDS = 120;
+export const SEEK_SECONDS = 120;
 
-export type Slot = { owner: string; tile: number; skin: number; bounty: number; hiddenAt: number };
+export type Hider = { patch: number; cell: number; paint: number; pattern: number };
+export type Slot = Hider & { owner: string; radius: number; bounty: number; hiddenAt: number };
 export type Player = { name: string; seeds: number; catches: number; escapes: number; best: number; bot: boolean };
-export type Note = "miss" | "rustle" | "caught";
-export type FeedItem = { id: number; at: number; kind: "hide" | "probe" | "catch" | "escape" | "info"; text: string };
-export type Reveal = { tile: number; skin: number; owner: string; at: number };
-export type ProbeResult = { caught: { owner: string; tile: number; skin: number; bounty: number }[]; rustle: boolean };
+export type Shot = { patch: number; cell: number };
+export type CaughtInfo = Hider & { owner: string; name: string; bounty: number };
+export type SeekResult = { caught: CaughtInfo[]; rustles: number };
+export type FeedItem = { id: number; kind: "hide" | "seek" | "catch" | "escape" | "info"; text: string };
 
 export type World = {
   now: number;
   slots: (Slot | null)[];
   players: Record<string, Player>;
-  egg: number | null; // your hatched skin
-  notes: Record<number, Note>; // your private seeker notes
-  botNotes: Record<string, Record<number, Note>>;
   feed: FeedItem[];
-  reveals: Reveal[];
   seq: number;
 };
 
@@ -50,26 +41,24 @@ export const mulberry32 = (seed: number): Rng => () => {
 };
 const pick = <T,>(rng: Rng, xs: T[]): T => xs[Math.floor(rng() * xs.length)];
 
-export function newWorld(rng: Rng, botHiders = 5): World {
-  const w: World = { now: 0, slots: Array(MAX_SLOTS).fill(null), players: {}, egg: null, notes: {}, botNotes: {}, feed: [], reveals: [], seq: 0 };
+export function newWorld(rng: Rng, botHiders = 4): World {
+  const w: World = { now: 0, slots: Array(MAX_SLOTS).fill(null), players: {}, feed: [], seq: 0 };
   w.players[ME] = { name: "You", seeds: START_SEEDS, catches: 0, escapes: 0, best: 0, bot: false };
-  for (const b of BOTS) {
-    w.players[b] = { name: b, seeds: START_SEEDS, catches: 0, escapes: 0, best: 0, bot: true };
-    w.botNotes[b] = {};
-  }
+  for (const b of BOTS) w.players[b] = { name: b, seeds: START_SEEDS, catches: 0, escapes: 0, best: 0, bot: true };
   const order = [...BOTS].sort(() => rng() - 0.5);
-  for (const b of order.slice(0, botHiders)) botHide(w, rng, b, true);
-  log(w, "info", "The garden wakes up. Some Blendlings are already hiding.");
+  for (const b of order.slice(0, botHiders)) botHide(w, rng, b);
+  w.feed = [];
+  log(w, "info", `The Atelier opens. ${botHiders} Blendlings are already hiding somewhere.`);
   return w;
 }
 
 function log(w: World, kind: FeedItem["kind"], text: string) {
-  w.feed = [{ id: ++w.seq, at: w.now, kind, text }, ...w.feed].slice(0, 60);
+  w.feed = [{ id: ++w.seq, kind, text }, ...w.feed].slice(0, 60);
 }
 
 export const mySlot = (w: World) => w.slots.findIndex((s) => s?.owner === ME);
-export const activeHiders = (w: World) => w.slots.filter(Boolean).length;
-export const canRefill = (w: World) => w.players[ME].seeds < POUNCE_COST;
+export const others = (w: World, who: string) => w.slots.filter((s) => s && s.owner !== who).length;
+export const canRefill = (w: World) => w.players[ME].seeds < SEEK_COST;
 
 export function refill(w: World) {
   if (!canRefill(w)) throw new Error("You still have seeds.");
@@ -77,70 +66,61 @@ export function refill(w: World) {
   log(w, "info", `You picked up ${REFILL_SEEDS} fresh seeds.`);
 }
 
-export function hatch(w: World, rng: Rng): number {
-  if (mySlot(w) !== -1) throw new Error("Your Blendling is already hiding.");
-  if (w.egg !== null) throw new Error("You already hatched one.");
-  w.egg = Math.floor(rng() * 4);
-  return w.egg;
-}
-
-function place(w: World, owner: string, tile: number, skin: number) {
+export function hide(w: World, owner: string, h: Hider) {
+  if (w.slots.some((s) => s?.owner === owner)) throw new Error("Already hiding.");
   const free = w.slots.findIndex((s) => s === null);
-  if (free === -1) throw new Error("The garden is full. Wait for someone to leave or be caught.");
+  if (free === -1) throw new Error("The room is full. Wait for someone to leave or be caught.");
   const p = w.players[owner];
   if (p.seeds < HIDE_STAKE) throw new Error("Not enough seeds to hide.");
+  const patch = h.patch & 63;
+  const cell = h.cell & 15;
+  const paint = h.paint & 63;
+  const pattern = h.pattern < 3 ? h.pattern : 0;
   p.seeds -= HIDE_STAKE;
-  w.slots[free] = { owner, tile, skin, bounty: HIDE_STAKE, hiddenAt: w.now };
-  log(w, "hide", `${p.name} hid a Blendling somewhere.`);
-  return free;
+  const radius = catchRadius(camoError(PATCHES[patch], paint, pattern));
+  w.slots[free] = { owner, patch, cell, paint, pattern, radius, bounty: HIDE_STAKE, hiddenAt: w.now };
+  log(w, "hide", `${p.name} vanished into the room.`);
+  return w.slots[free]!;
 }
 
-export function hide(w: World, tile: number) {
-  if (w.egg === null) throw new Error("Hatch first.");
-  if (tile < 0 || tile >= TILES) tile = 0;
-  place(w, ME, tile, w.egg);
-  w.egg = null;
-}
-
-/** Same logic as Blendlings.probe + resolveProbe. */
-export function probe(w: World, seeker: string, tile: number, pounce: boolean): ProbeResult {
+/** Same logic as Blendlings.seek + resolveSeek. */
+export function seek(w: World, seeker: string, shots: Shot[]): SeekResult {
   const p = w.players[seeker];
-  const cost = pounce ? POUNCE_COST : PEEK_COST;
-  if (p.seeds < cost) throw new Error("Not enough seeds.");
+  if (shots.length < 1 || shots.length > SHOTS) throw new Error("Fire 1 to 5 shots.");
+  if (p.seeds < SEEK_COST) throw new Error("Not enough seeds.");
   const targets = w.slots.map((s, i) => ({ s, i })).filter((x) => x.s && x.s.owner !== seeker) as { s: Slot; i: number }[];
-  if (targets.length === 0) throw new Error("Nobody else is hiding right now.");
+  if (!targets.length) throw new Error("Nobody else is hiding right now.");
 
-  p.seeds -= cost;
-  const shares = splitFee(cost, targets.length);
-  targets.forEach((x, k) => (x.s.bounty += shares[k]));
+  p.seeds -= SEEK_COST;
+  const share = Math.floor(SEEK_COST / targets.length);
+  let dust = SEEK_COST - share * targets.length;
+  for (const t of targets) {
+    t.s.bounty += share + dust;
+    dust = 0;
+  }
 
-  const result: ProbeResult = { caught: [], rustle: false };
+  const res: SeekResult = { caught: [], rustles: 0 };
   for (const { s, i } of targets) {
-    if (s.tile !== tile) continue;
-    const blended = isBlended(s.tile, s.skin);
-    if (pounce || !blended) {
-      result.caught.push({ owner: s.owner, tile: s.tile, skin: s.skin, bounty: s.bounty });
+    let hit = false;
+    shots.forEach((shot, k) => {
+      if (shot.patch === s.patch) res.rustles |= 1 << k;
+      if (isCaught(s, shot)) hit = true;
+    });
+    if (hit) {
+      res.caught.push({ owner: s.owner, name: w.players[s.owner].name, patch: s.patch, cell: s.cell, paint: s.paint, pattern: s.pattern, bounty: s.bounty });
       p.seeds += s.bounty;
       p.catches += 1;
       w.slots[i] = null;
-      w.reveals = [{ tile: s.tile, skin: s.skin, owner: s.owner, at: w.now }, ...w.reveals].slice(0, 12);
-    } else {
-      result.rustle = true;
     }
   }
-
-  const verb = pounce ? "pounced" : "peeked";
-  if (result.caught.length) {
-    for (const c of result.caught) {
-      log(w, "catch", `${p.name} ${verb} and caught ${w.players[c.owner].name}'s Blendling at ${tileName(c.tile)}, worth ${c.bounty} seeds.`);
-    }
-  } else {
-    log(w, "probe", `${p.name} ${verb} somewhere. Every hider earned a little.`);
-  }
-  return result;
+  if (res.caught.length)
+    for (const c of res.caught)
+      log(w, "catch", `${p.name} splattered ${c.name}'s Blendling on the ${PATCHES[c.patch].name.toLowerCase()} and took ${c.bounty} seeds.`);
+  else log(w, "seek", `${p.name} fired ${shots.length} paint shots and hit nobody. Every hider earned a little.`);
+  return res;
 }
 
-export function slipAway(w: World, owner = ME) {
+export function slipAway(w: World, owner: string) {
   const i = w.slots.findIndex((s) => s?.owner === owner);
   if (i === -1) throw new Error("Not hiding.");
   const s = w.slots[i]!;
@@ -155,65 +135,52 @@ export function slipAway(w: World, owner = ME) {
 
 // ---------------------------------------------------------------- bots
 
-/** Bot hiders mostly camouflage, but sometimes hide exposed to avoid crowded colours. */
-function botHide(w: World, rng: Rng, bot: string, quiet = false) {
-  const skin = Math.floor(rng() * 4) as Terrain;
-  const blend = rng() < 0.75;
-  const options = blend ? tilesOf(skin) : [...Array(TILES).keys()].filter((t) => terrainAt(t) !== skin);
-  const tile = pick(rng, options);
-  place(w, bot, tile, skin);
-  if (quiet) w.feed = w.feed.slice(1);
+/** Bots like props and corners, and paint well about a third of the time. */
+function botHide(w: World, rng: Rng, bot: string) {
+  const weighted = PATCHES.flatMap((p) => (p.id >= 40 ? [p.id, p.id, p.id] : [p.id]));
+  const patch = PATCHES[pick(rng, weighted)];
+  let cell = Math.floor(rng() * CELLS * CELLS);
+  while (isBlocked(patch.id, cell)) cell = Math.floor(rng() * CELLS * CELLS);
+  const q = rng();
+  let paint = patch.color;
+  let pattern = patch.pattern as number;
+  if (q > 0.35) paint = ((((patch.color >> 2) + (rng() < 0.5 ? 1 : 15)) % 16) << 2) | (patch.color & 3);
+  if (q > 0.7) pattern = (pattern + 1) % 3;
+  hide(w, bot, { patch: patch.id, cell, paint, pattern });
 }
 
 function botSeek(w: World, rng: Rng, bot: string) {
-  const notes = w.botNotes[bot];
-  const rustles = Object.entries(notes).filter(([, n]) => n === "rustle").map(([t]) => Number(t));
-  const p = w.players[bot];
-  let tile: number;
-  let pounce = false;
-  if (rustles.length && p.seeds >= POUNCE_COST) {
-    tile = rustles[0];
-    pounce = true;
-  } else {
-    const fresh = [...Array(TILES).keys()].filter((t) => !notes[t]);
-    tile = pick(rng, fresh.length ? fresh : [...Array(TILES).keys()]);
-  }
-  const r = probe(w, bot, tile, pounce);
-  notes[tile] = r.caught.length ? "caught" : r.rustle ? "rustle" : "miss";
-  if (r.caught.length) delete notes[tile];
+  const weighted = PATCHES.flatMap((p) => (p.id >= 40 ? [p.id, p.id] : [p.id]));
+  const shots: Shot[] = [...Array(SHOTS)].map(() => ({ patch: pick(rng, weighted), cell: Math.floor(rng() * 16) }));
+  return seek(w, bot, shots);
 }
 
-/** One simulated beat of the garden. Returns what happened to your Blendling, if anything. */
+/** One simulated beat of the room. Reports if your Blendling was caught. */
 export function tick(w: World, rng: Rng): { youWereCaught?: { by: string; bounty: number } } {
   w.now += 1;
   const out: { youWereCaught?: { by: string; bounty: number } } = {};
-  const idle = Object.keys(w.botNotes).filter((b) => !w.slots.some((s) => s?.owner === b));
-  const myBefore = mySlot(w) !== -1 ? w.slots[mySlot(w)]!.bounty : 0;
+  const idle = BOTS.filter((b) => !w.slots.some((s) => s?.owner === b));
+  const myBounty = mySlot(w) >= 0 ? w.slots[mySlot(w)]!.bounty : 0;
 
-  // seekers
-  const seekers = Object.keys(w.botNotes).filter((b) => w.players[b].seeds >= PEEK_COST);
-  if (seekers.length && rng() < 0.7) {
+  const seekers = BOTS.filter((b) => w.players[b].seeds >= SEEK_COST && others(w, b) > 0);
+  if (seekers.length && rng() < 0.45) {
     const bot = pick(rng, seekers);
-    const others = w.slots.filter((s) => s && s.owner !== bot).length;
-    if (others > 0) {
-      const before = mySlot(w);
-      botSeek(w, rng, bot);
-      if (before !== -1 && mySlot(w) === -1) out.youWereCaught = { by: w.players[bot].name, bounty: myBefore };
-    }
+    const before = mySlot(w);
+    botSeek(w, rng, bot);
+    if (before !== -1 && mySlot(w) === -1) out.youWereCaught = { by: w.players[bot].name, bounty: myBounty };
   }
-  // hiders arrive
-  if (idle.length && activeHiders(w) < MAX_SLOTS - (w.egg !== null || mySlot(w) === -1 ? 2 : 1) && rng() < 0.25) {
+  const reserve = mySlot(w) === -1 ? 1 : 0; // keep a slot free for you
+  const used = w.slots.filter(Boolean).length;
+  if (idle.length && used < MAX_SLOTS - reserve && rng() < 0.3) {
     const bot = pick(rng, idle);
     if (w.players[bot].seeds >= HIDE_STAKE) botHide(w, rng, bot);
   }
-  // hiders cash out
   for (const s of w.slots) {
-    if (s && s.owner !== ME && s.bounty > 70 && rng() < 0.08) {
+    if (s && s.owner !== ME && s.bounty > 90 && rng() < 0.1) {
       slipAway(w, s.owner);
       break;
     }
   }
-  // broke bots get a refill
-  for (const b of Object.keys(w.botNotes)) if (w.players[b].seeds < PEEK_COST && rng() < 0.1) w.players[b].seeds += REFILL_SEEDS;
+  for (const b of BOTS) if (w.players[b].seeds < SEEK_COST && rng() < 0.1) w.players[b].seeds += REFILL_SEEDS;
   return out;
 }

@@ -1,7 +1,8 @@
 // Run with: npm test   (plain Node, no test framework)
 import assert from "node:assert/strict";
-import { ME, hatch, hide, mulberry32, newWorld, probe, slipAway, tick, type World } from "./engine.ts";
-import { HIDE_STAKE, PEEK_COST, POUNCE_COST, START_SEEDS, isBlended, splitFee, terrainAt, tilesOf } from "./rules.ts";
+import { HIDE_STAKE, ME, SEEK_COST, START_SEEDS, hide, mulberry32, newWorld, seek, slipAway, tick, type World } from "./engine.ts";
+import { readFileSync } from "node:fs";
+import { BLOCKED, PATCHES, camoError, catchRadius, cellAt, cellPoint, isCaught } from "./room.ts";
 
 let passed = 0;
 const it = (name: string, fn: () => void) => {
@@ -9,69 +10,111 @@ const it = (name: string, fn: () => void) => {
   passed++;
   console.log(`  ok  ${name}`);
 };
-
 const total = (w: World) =>
   Object.values(w.players).reduce((a, p) => a + p.seeds, 0) + w.slots.reduce((a, s) => a + (s?.bounty ?? 0), 0);
 
-it("layout matches the contract: 49 tiles, four terrains", () => {
-  assert.equal([0, 1, 2, 3].reduce((a, t) => a + tilesOf(t as 0).length, 0), 49);
-  assert.deepEqual([0, 1, 2, 3].map((t) => tilesOf(t as 0).length), [22, 11, 10, 6]);
+it("the room has 64 patches with valid colours and patterns", () => {
+  assert.equal(PATCHES.length, 64);
+  for (const p of PATCHES) {
+    assert.ok(p.color >= 0 && p.color < 64);
+    assert.ok([0, 1, 2].includes(p.pattern));
+  }
 });
 
-it("fee split matches the contract (dust to the first hider)", () => {
-  assert.deepEqual(splitFee(10, 3), [4, 3, 3]);
-  assert.deepEqual(splitFee(30, 8), [9, 3, 3, 3, 3, 3, 3, 3]);
+it("room data matches the constants compiled into the contract", () => {
+  const sol = readFileSync(new URL("../../../contracts/contracts/Blendlings.sol", import.meta.url), "utf8");
+  const colors = sol.match(/PATCH_COLORS =\s*hex"([0-9a-f]+)"/)![1];
+  assert.equal(colors, PATCHES.map((p) => p.color.toString(16).padStart(2, "0")).join(""));
+  const blocked = sol.match(/BLOCKED = \[([^\]]+)\]/)![1].split(",").map((x) => Number(x.trim()));
+  assert.deepEqual(blocked, BLOCKED);
+  for (const [name, pat] of [["PATTERN_PLAIN", 0], ["PATTERN_STRIPES", 1], ["PATTERN_DOTS", 2]] as const) {
+    const m = BigInt(sol.match(new RegExp(`${name} = (\\d+)`))![1]);
+    for (const p of PATCHES) assert.equal(((m >> BigInt(p.id)) & 1n) === 1n, p.pattern === pat, `${name} ${p.id}`);
+  }
 });
 
-it("peek rustles a camouflaged Blendling and pounce catches it", () => {
+it("a hider under furniture is caught anywhere on that patch", () => {
+  const patch = BLOCKED.findIndex((m) => m !== 0);
+  const cell = [...Array(16).keys()].find((c) => (BLOCKED[patch] >> c) & 1)!;
+  const far = cell < 8 ? 15 : 0;
+  assert.equal(isCaught({ patch, cell, radius: 1 }, { patch, cell: far }), true);
+});
+
+it("cellAt inverts cellPoint on every patch", () => {
+  for (const p of PATCHES) for (let c = 0; c < 16; c++) assert.equal(cellAt(p, cellPoint(p, c)), c, `${p.id}/${c}`);
+});
+
+it("camouflage: perfect paint gives radius 1, sloppy gives 3", () => {
+  const p = PATCHES[20];
+  assert.equal(catchRadius(camoError(p, p.color, p.pattern)), 1);
+  const opposite = ((((p.color >> 2) + 8) % 16) << 2) | (p.color & 3);
+  assert.equal(catchRadius(camoError(p, opposite, (p.pattern + 1) % 3)), 3);
+  // hue wraps around the wheel
+  const q = { ...p, color: 0 };
+  assert.equal(camoError(q, 15 << 2, q.pattern), 1);
+});
+
+it("catch region is a Chebyshev square of the radius", () => {
+  const h = { patch: 2, cell: 5, radius: 1 }; // row 1, col 1 (patch 2 has no covered cells)
+  assert.equal(isCaught(h, { patch: 2, cell: 10 }), true);
+  assert.equal(isCaught(h, { patch: 2, cell: 15 }), false);
+  assert.equal(isCaught(h, { patch: 5, cell: 5 }), false);
+  assert.equal(isCaught({ ...h, radius: 3 }, { patch: 2, cell: 15 }), true);
+});
+
+it("a full round: hide, get found, bounty and fees add up", () => {
   const rng = mulberry32(1);
   const w = newWorld(rng, 0);
-  const skin = hatch(w, rng);
-  const tile = tilesOf(skin as 0)[0];
-  hide(w, tile);
-  assert.ok(isBlended(tile, skin));
-  const peek = probe(w, "Pip", tile, false);
-  assert.equal(peek.rustle, true);
-  assert.equal(peek.caught.length, 0);
-  const pounce = probe(w, "Pip", tile, true);
-  assert.equal(pounce.caught.length, 1);
-  assert.equal(pounce.caught[0].bounty, HIDE_STAKE + PEEK_COST + POUNCE_COST);
-});
-
-it("peek catches an exposed Blendling", () => {
-  const rng = mulberry32(2);
-  const w = newWorld(rng, 0);
-  const skin = hatch(w, rng);
-  const tile = [...Array(49).keys()].find((t) => terrainAt(t) !== skin)!;
-  hide(w, tile);
-  assert.equal(probe(w, "Pip", tile, false).caught.length, 1);
+  const p = PATCHES[45];
+  hide(w, ME, { patch: 45, cell: 5, paint: p.color, pattern: p.pattern });
+  const miss = seek(w, "Pip", [{ patch: 45, cell: 15 }]);
+  assert.equal(miss.caught.length, 0);
+  assert.equal(miss.rustles, 1);
+  const hit = seek(w, "Pip", [{ patch: 1, cell: 0 }, { patch: 45, cell: 6 }]);
+  assert.equal(hit.caught.length, 1);
+  assert.equal(hit.caught[0].bounty, HIDE_STAKE + 2 * SEEK_COST);
+  assert.equal(hit.rustles, 0b10);
 });
 
 it("slipping away pays the bounty", () => {
   const rng = mulberry32(3);
   const w = newWorld(rng, 0);
-  hatch(w, rng);
-  hide(w, 5);
-  probe(w, "Pip", 6, false);
-  assert.equal(slipAway(w), HIDE_STAKE + PEEK_COST);
-  assert.equal(w.players[ME].seeds, START_SEEDS + PEEK_COST);
+  hide(w, ME, { patch: 5, cell: 0, paint: 0, pattern: 0 });
+  seek(w, "Pip", [{ patch: 6, cell: 0 }]);
+  assert.equal(slipAway(w, ME), HIDE_STAKE + SEEK_COST);
+  assert.equal(w.players[ME].seeds, START_SEEDS + SEEK_COST);
 });
 
 it("seeds are conserved over a long simulated game (except refills)", () => {
   const rng = mulberry32(42);
-  const w = newWorld(rng, 5);
+  const w = newWorld(rng, 4);
   let expected = total(w);
-  for (let i = 0; i < 2000; i++) {
-    const before = Object.values(w.players).reduce((a, p) => a + p.seeds, 0);
-    const beforeTotal = total(w);
+  for (let i = 0; i < 3000; i++) {
+    const before = total(w);
     tick(w, rng);
-    const after = total(w);
-    const refills = after - beforeTotal;
-    assert.ok(refills === 0 || refills % 150 === 0, `unexpected seed delta ${refills} (${before})`);
-    expected += refills;
-    assert.equal(after, expected);
-    assert.ok(w.slots.every((s) => !s || s.bounty >= HIDE_STAKE));
+    const delta = total(w) - before;
+    assert.ok(delta % 150 === 0, `unexpected seed delta ${delta}`);
+    expected += delta;
+    assert.equal(total(w), expected);
   }
+});
+
+it("balance: in bot play, hiders get found sometimes but not always", () => {
+  const rng = mulberry32(7);
+  const w = newWorld(rng, 4);
+  let catches = 0;
+  let escapes = 0;
+  for (let i = 0; i < 5000; i++) {
+    const before = w.feed[0]?.id;
+    tick(w, rng);
+    for (const f of w.feed) {
+      if (f.id === before) break;
+      if (f.kind === "catch") catches++;
+      if (f.kind === "escape") escapes++;
+    }
+  }
+  console.log(`      bot play over 5000 beats: ${catches} catches, ${escapes} escapes`);
+  assert.ok(catches > 20 && escapes > 20);
 });
 
 console.log(`\n${passed} passing`);

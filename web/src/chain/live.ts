@@ -1,14 +1,17 @@
-// Sepolia backend: talks to the deployed Blendlings contract through the user's wallet.
+// Sepolia backend: the deployed Blendlings contract through the player's wallet.
 import { BrowserProvider, Contract, JsonRpcSigner, type EventLog } from "ethers";
 import abi from "./abi.json";
-import { encrypt8, publicDecrypt, userDecrypt } from "./fhe.ts";
-import type { FeedItem, Note, ProbeResult, Reveal } from "../game/engine.ts";
-import { tileName } from "../game/rules.ts";
+import { encrypt8s, publicDecrypt, userDecrypt } from "./fhe.ts";
+import type { CaughtInfo, FeedItem, Hider, SeekResult, Shot } from "../game/engine.ts";
+import { SHOTS } from "../game/engine.ts";
+import { PATCHES } from "../game/room.ts";
 
 export const CONTRACT = (import.meta.env.VITE_CONTRACT_ADDRESS as string | undefined) ?? "";
 const DEPLOY_BLOCK = Number(import.meta.env.VITE_DEPLOY_BLOCK ?? 0);
 const SEPOLIA = 11155111n;
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+export type Reveal = CaughtInfo;
 
 export type LiveState = {
   account: string;
@@ -17,12 +20,9 @@ export type LiveState = {
   catches: number;
   escapes: number;
   best: number;
-  hasEgg: boolean;
-  egg: number | null;
-  mySlot: number;
-  mine: { tile: number; skin: number; blended: boolean; bounty: number } | null;
-  slots: ({ owner: string; label: string; bounty: number; hiddenAt: number } | null)[];
-  pendingProbes: number;
+  mine: (Hider & { radius: number; bounty: number }) | null;
+  slots: ({ owner: string; label: string; bounty: number; mine: boolean } | null)[];
+  pendingSeeks: number;
   feed: FeedItem[];
   reveals: Reveal[];
 };
@@ -45,8 +45,7 @@ export class LiveGame {
     if (!this.eth) throw new Error("No browser wallet found. Install MetaMask or Rabby.");
     this.provider = new BrowserProvider(this.eth);
     await this.provider.send("eth_requestAccounts", []);
-    const net = await this.provider.getNetwork();
-    if (net.chainId !== SEPOLIA) {
+    if ((await this.provider.getNetwork()).chainId !== SEPOLIA) {
       await this.eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xaa36a7" }] });
       this.provider = new BrowserProvider(this.eth);
     }
@@ -55,55 +54,23 @@ export class LiveGame {
     this.game = new Contract(CONTRACT, abi, this.signer);
   }
 
-  private notesKey = () => `blendlings:notes:${CONTRACT.toLowerCase()}:${this.account.toLowerCase()}`;
-  notes(): Record<number, Note> {
-    try {
-      return JSON.parse(localStorage.getItem(this.notesKey()) ?? "{}");
-    } catch {
-      return {};
-    }
-  }
-  private setNote(tile: number, n: Note) {
-    const all = this.notes();
-    all[tile] = n;
-    try {
-      localStorage.setItem(this.notesKey(), JSON.stringify(all));
-    } catch {
-      /* ignore */
-    }
-  }
-
   async load(): Promise<LiveState> {
     const g = this.game;
-    const [p, slotsRaw, pending] = await Promise.all([g.getPlayer(this.account), g.getSlots(), g.pendingProbes()]);
+    const [p, slotsRaw, pending] = await Promise.all([g.getPlayer(this.account), g.getSlots(), g.pendingSeeks()]);
+    const me = this.account.toLowerCase();
     const slots = (slotsRaw.owners as string[]).map((owner, i) =>
       /^0x0+$/.test(owner)
         ? null
-        : {
-            owner,
-            label: owner.toLowerCase() === this.account.toLowerCase() ? "You" : short(owner),
-            bounty: Number(slotsRaw.bounties[i]),
-            hiddenAt: Number(slotsRaw.hiddenAt[i]),
-          },
+        : { owner, label: owner.toLowerCase() === me ? "You" : short(owner), bounty: Number(slotsRaw.bounties[i]), mine: owner.toLowerCase() === me },
     );
-    const mySlot = Number(p.slot);
-    let egg: number | null = null;
+    const slot = Number(p.slot);
     let mine: LiveState["mine"] = null;
-    if (p.hasEgg) {
-      const h = (await g.getEggSkin(this.account)) as string;
-      const v = await userDecrypt(this.eth, CONTRACT, this.account, [h]);
-      egg = Number(v[h.toLowerCase()]);
-    }
-    if (mySlot >= 0) {
-      const s = await g.getSlot(mySlot);
-      const hs = [s.tile, s.skin, s.blended] as string[];
+    if (slot >= 0) {
+      const s = await g.getSlot(slot);
+      const hs = [s.patch, s.cell, s.paint, s.pattern, s.radius] as string[];
       const v = await userDecrypt(this.eth, CONTRACT, this.account, hs);
-      mine = {
-        tile: Number(v[hs[0].toLowerCase()]),
-        skin: Number(v[hs[1].toLowerCase()]),
-        blended: Boolean(v[hs[2].toLowerCase()]),
-        bounty: Number(s.bounty),
-      };
+      const n = (h: string) => Number(v[h.toLowerCase()]);
+      mine = { patch: n(hs[0]), cell: n(hs[1]), paint: n(hs[2]), pattern: n(hs[3]), radius: n(hs[4]), bounty: Number(s.bounty) };
     }
     const { feed, reveals } = await this.history();
     return {
@@ -113,73 +80,67 @@ export class LiveGame {
       catches: Number(p.catches),
       escapes: Number(p.escapes),
       best: Number(p.bestEscape),
-      hasEgg: p.hasEgg,
-      egg,
-      mySlot,
       mine,
       slots,
-      pendingProbes: Number(pending),
+      pendingSeeks: Number(pending),
       feed,
       reveals,
     };
   }
 
-  private revealCache: Record<string, Reveal> = {};
+  private revealCache = new Map<string, Reveal>();
 
-  /** Public event feed. Only what anyone can see onchain. */
+  private async decodeCaught(args: any): Promise<Reveal | null> {
+    const key = String(args.patch);
+    const cached = this.revealCache.get(key);
+    if (cached) return cached;
+    try {
+      const hs = [args.patch, args.cell, args.paint, args.pattern] as string[];
+      const d = await publicDecrypt(this.eth, hs);
+      const n = (h: string) => Number(d.clearValues[h] ?? d.clearValues[h.toLowerCase() as `0x${string}`]);
+      const r: Reveal = {
+        owner: args.hider,
+        name: this.name(args.hider),
+        patch: n(hs[0]),
+        cell: n(hs[1]),
+        paint: n(hs[2]),
+        pattern: n(hs[3]),
+        bounty: Number(args.bounty),
+      };
+      this.revealCache.set(key, r);
+      return r;
+    } catch {
+      return null;
+    }
+  }
+
+  private name = (a: string) => (a.toLowerCase() === this.account.toLowerCase() ? "You" : short(a));
+
+  /** Public event feed: only what anyone can see onchain. */
   private async history(): Promise<{ feed: FeedItem[]; reveals: Reveal[] }> {
     const latest = await this.provider.getBlockNumber();
     const from = Math.max(DEPLOY_BLOCK, latest - 45_000);
     const logs: EventLog[] = [];
     for (let start = from; start <= latest; start += 9_000) {
-      const end = Math.min(latest, start + 8_999);
-      const chunk = (await this.game.queryFilter("*", start, end)) as EventLog[];
+      const chunk = (await this.game.queryFilter("*", start, Math.min(latest, start + 8_999))) as EventLog[];
       logs.push(...chunk.filter((l) => "eventName" in l));
     }
-    const name = (a: string) => (a.toLowerCase() === this.account.toLowerCase() ? "You" : short(a));
     const feed: FeedItem[] = [];
     const reveals: Reveal[] = [];
-    let seq = 0;
+    let id = 0;
     for (const l of logs) {
       const a = l.args;
-      const at = l.blockNumber;
-      switch (l.eventName) {
-        case "Hid":
-          feed.push({ id: ++seq, at, kind: "hide", text: `${name(a.player)} hid a Blendling somewhere.` });
-          break;
-        case "Probed":
-          feed.push({ id: ++seq, at, kind: "probe", text: `${name(a.seeker)} ${a.pounce ? "pounced" : "peeked"} somewhere.` });
-          break;
-        case "Caught": {
-          const key = `${a.tile}`;
-          let r = this.revealCache[key];
-          if (!r) {
-            try {
-              const d = await publicDecrypt(this.eth, [a.tile, a.skin]);
-              r = { tile: Number(d.clearValues[a.tile]), skin: Number(d.clearValues[a.skin]), owner: a.hider, at };
-              this.revealCache[key] = r;
-            } catch {
-              r = { tile: -1, skin: -1, owner: a.hider, at };
-            }
-          }
-          if (r.tile >= 0) reveals.push(r);
-          feed.push({
-            id: ++seq,
-            at,
-            kind: "catch",
-            text: `${name(a.seeker)} caught ${name(a.hider)}'s Blendling${r.tile >= 0 ? ` at ${tileName(r.tile)}` : ""}, worth ${a.bounty} seeds.`,
-          });
-          break;
-        }
-        case "SlippedAway":
-          feed.push({ id: ++seq, at, kind: "escape", text: `${name(a.player)} slipped away with ${a.bounty} seeds.` });
-          break;
-        case "Joined":
-          feed.push({ id: ++seq, at, kind: "info", text: `${name(a.player)} entered the garden.` });
-          break;
+      if (l.eventName === "Hid") feed.push({ id: ++id, kind: "hide", text: `${this.name(a.player)} vanished into the room.` });
+      if (l.eventName === "Sought") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} fired a round of paint shots.` });
+      if (l.eventName === "SlippedAway") feed.push({ id: ++id, kind: "escape", text: `${this.name(a.player)} slipped away with ${a.bounty} seeds.` });
+      if (l.eventName === "Caught") {
+        const r = await this.decodeCaught(a);
+        if (r) reveals.push(r);
+        const where = r ? ` on the ${PATCHES[r.patch].name.toLowerCase()}` : "";
+        feed.push({ id: ++id, kind: "catch", text: `${this.name(a.seeker)} splattered ${this.name(a.hider)}'s Blendling${where} for ${a.bounty} seeds.` });
       }
     }
-    return { feed: feed.reverse().slice(0, 60), reveals: reveals.reverse().slice(0, 12) };
+    return { feed: feed.reverse().slice(0, 60), reveals: reveals.reverse().slice(0, 8) };
   }
 
   private async send(p: Promise<any>, step: Step, label = "Waiting for the block…") {
@@ -190,53 +151,52 @@ export class LiveGame {
 
   join = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.join(), step));
   refill = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.refill(), step));
-  hatch = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.hatch(), step, "Drawing an encrypted random skin…"));
   slipAway = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.slipAway(), step));
 
-  async hide(tile: number, step: Step) {
-    step("Encrypting your hiding spot in the browser…");
-    const e = await encrypt8(this.eth, CONTRACT, this.account, tile);
+  async hide(h: Hider, step: Step) {
+    step("Encrypting your spot and paint in the browser…");
+    const e = await encrypt8s(this.eth, CONTRACT, this.account, [h.patch, h.cell, h.paint, h.pattern]);
     step("Confirm in your wallet…");
-    await this.send(this.game.hide(e.handle, e.proof), step, "Hiding… the chain only sees ciphertext");
+    await this.send(this.game.hide(e.handles[0], e.handles[1], e.handles[2], e.handles[3], e.proof), step, "Hiding… the chain only sees ciphertext");
   }
 
-  async probe(tile: number, pounce: boolean, step: Step): Promise<ProbeResult> {
-    step("Encrypting the tile you search…");
-    const e = await encrypt8(this.eth, CONTRACT, this.account, tile);
+  async seek(shots: Shot[], step: Step): Promise<SeekResult> {
+    step("Encrypting your shots…");
+    const flat: number[] = [];
+    for (let k = 0; k < SHOTS; k++) flat.push(shots[k]?.patch ?? 255, shots[k]?.cell ?? 0);
+    const e = await encrypt8s(this.eth, CONTRACT, this.account, flat);
     step("Confirm in your wallet…");
-    const receipt = await this.send(this.game.probe(e.handle, e.proof, pounce), step, "Searching under encryption…");
-    const ev = receipt.logs.map((l: any) => this.game.interface.parseLog(l)).find((x: any) => x?.name === "Probed");
-    const id = ev.args.probeId as bigint;
-    const pr = await this.game.getProbe(id);
+    const receipt = await this.send(this.game.seek(e.handles, e.proof), step, "Checking every hiding spot under encryption…");
+    const ev = receipt.logs.map((l: any) => this.game.interface.parseLog(l)).find((x: any) => x?.name === "Sought");
+    const id = ev.args.seekId as bigint;
+    const sk = await this.game.getSeek(id);
     step("Waiting for the decryption proof…");
-    const d = await publicDecrypt(this.eth, [pr.encMask]);
+    const d = await publicDecrypt(this.eth, [sk.encMask]);
     step("Settle the result (confirm in wallet)…");
-    const r2 = await this.send(this.game.resolveProbe(id, d.abiEncodedClearValues, d.decryptionProof), step, "Verifying the proof onchain…");
-    const caughtLogs = r2.logs.map((l: any) => this.game.interface.parseLog(l)).filter((x: any) => x?.name === "Caught");
-    const caught: ProbeResult["caught"] = [];
-    for (const c of caughtLogs) {
-      caught.push({ owner: c.args.hider, tile, skin: -1, bounty: Number(c.args.bounty) });
+    const r2 = await this.send(this.game.resolveSeek(id, d.abiEncodedClearValues, d.decryptionProof), step, "Verifying the proof onchain…");
+    const caught: CaughtInfo[] = [];
+    for (const l of r2.logs) {
+      const x = this.game.interface.parseLog(l);
+      if (x?.name !== "Caught") continue;
+      step("Revealing what you caught…");
+      const r = await this.decodeCaught(x.args);
+      if (r) caught.push(r);
     }
-    let rustle = false;
-    if (!pounce && caught.length === 0) {
-      step("Reading your private rustle…");
-      const v = await userDecrypt(this.eth, CONTRACT, this.account, [pr.rustle]);
-      rustle = Boolean(v[(pr.rustle as string).toLowerCase()]);
-    }
-    this.setNote(tile, caught.length ? "caught" : rustle ? "rustle" : "miss");
-    return { caught, rustle };
+    step("Reading your private rustles…");
+    const v = await userDecrypt(this.eth, CONTRACT, this.account, [sk.rustles]);
+    return { caught, rustles: Number(v[(sk.rustles as string).toLowerCase()] ?? 0) };
   }
 
-  /** Settles someone else's stuck probe so hiders can leave. */
+  /** Settles a stuck seek so hiders can leave. */
   async resolvePending(step: Step) {
-    const n = Number(await this.game.probeCount());
+    const n = Number(await this.game.seekCount());
     for (let i = n - 1; i >= Math.max(0, n - 20); i--) {
-      const pr = await this.game.getProbe(i);
-      if (pr.resolved) continue;
-      step(`Decrypting probe #${i}…`);
-      const d = await publicDecrypt(this.eth, [pr.encMask]);
+      const sk = await this.game.getSeek(i);
+      if (sk.resolved) continue;
+      step(`Decrypting seek #${i}…`);
+      const d = await publicDecrypt(this.eth, [sk.encMask]);
       step("Confirm in your wallet…");
-      await this.send(this.game.resolveProbe(i, d.abiEncodedClearValues, d.decryptionProof), step);
+      await this.send(this.game.resolveSeek(i, d.abiEncodedClearValues, d.decryptionProof), step);
     }
   }
 }

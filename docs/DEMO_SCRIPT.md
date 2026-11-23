@@ -1,30 +1,30 @@
 # 3-minute demo script
 
-Real person on camera or voice. Screen recording of the live Sepolia app. Times are targets.
+A real person on camera or voice (AI voice is not accepted). Screen-record the live Sepolia app. For B-roll, the
+practice room with `?seed=11` is reproducible and `?xray` shows the bots' spots.
 
 **0:00 – 0:20 · Hook**
-"Hide-and-seek can't exist on a blockchain. The moment you hide, anyone with a block explorer knows where you are.
-This is Blendlings. Your hiding spot is encrypted, and even the contract can't read it."
+"Hide-and-seek can't exist on a blockchain: the moment you hide, anyone with a block explorer knows where you are.
+This is Blendlings. You paint yourself to vanish, and even the contract can't see you."
 
-**0:20 – 0:55 · Hide**
-Click Hide → Hatch. "My skin colour was just drawn with encrypted onchain randomness. Only I can decrypt it: Stone."
-Hover tiles: "On stone I'm camouflaged; anywhere else I'm exposed, but nobody expects me there."
-Hide. Toggle *Show what the chain sees*: "This is all anyone else gets: ciphertext."
+**0:20 – 1:05 · Hide (wallet A)**
+Click Hide. The 120 s timer starts. Walk the room, click the rug. Paint: pick the pink, the brightness, then Dots.
+"I'm matching the rug: colour, brightness, pattern. When I lock in, my spot and my paint are encrypted in the browser."
+Lock in. Show the "Camouflage: Perfect" card. "Only I can decrypt this. The contract worked out how well I'm hidden
+without ever seeing my colour or where I am."
+Toggle *Show what the chain sees*: "This is all anyone else gets."
 
-**0:55 – 1:50 · Seek (second browser, second wallet)**
-"Now I'm a seeker. Seven Blendlings are hiding. I pick a tile; the tile I search is encrypted too."
-Peek → miss: "Nothing. My fee went to every hider, and nobody learned where I looked."
-Peek → rustle: "A rustle. A camouflaged Blendling is here, and only I know it."
-Pounce → caught: "Caught. The contract compared my encrypted search with every encrypted spot, and the result is
-settled with a KMS decryption proof. Now the spot and skin are revealed, and I take the bounty."
+**1:05 – 2:05 · Seek (wallet B)**
+"Now I'm a seeker. 120 seconds, five paint shots." Look around, mark the couch, the canvas, the rug, a crate.
+"My targets are encrypted too. Nobody learns where I looked." Fire.
+While it settles: "The contract tests every shot against every hider's encrypted catch region, then decrypts only one
+thing: which hiders got hit, with a proof it verifies onchain."
+Result: the splat lands, the Blendling pops out painted exactly as it hid. "Caught. Now, and only now, its spot and
+paint are public." Point out the rustle: "This shot landed on a surface where someone is hiding. Only I know that."
 
-**1:50 – 2:25 · Why FHE**
-"Commit-reveal can't do this: the hider would have to come back online to reveal. Here the contract computes on the
-encrypted state directly, so the garden plays asynchronously. Hiders who slip away keep their spot secret forever."
+**2:05 – 2:40 · Why FHE**
+"A game server would know where everyone is. Commit-reveal needs the hider to come back and reveal. Here the chain
+computes on encrypted state, so the room plays asynchronously, and hiders who slip away keep their secret forever."
 
-**2:25 – 2:50 · Strategy**
-"Hiders choose between safe camouflage in a predictable colour or risky exposure anywhere. Seekers choose cheap peeks
-or expensive pounces. Every miss pays the people you're hunting."
-
-**2:50 – 3:00 · Close**
-"Blendlings. Hide in plain sight. Try it on Sepolia, link below."
+**2:40 – 3:00 · Close**
+"Blendlings. Paint yourself, vanish. Practice with no wallet, or play live on Sepolia. Link below."

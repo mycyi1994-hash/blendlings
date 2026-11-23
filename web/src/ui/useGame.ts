@@ -1,8 +1,8 @@
-// One view model for both backends: the offline practice garden and the Sepolia contract.
+// One view model for both backends: the offline practice room and the Sepolia contract.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as E from "../game/engine.ts";
-import { POUNCE_COST, isBlended } from "../game/rules.ts";
-import { LiveGame, type Step } from "../chain/live.ts";
+import { PATCHES, camoError, catchRadius } from "../game/room.ts";
+import { LiveGame, type LiveState, type Step } from "../chain/live.ts";
 
 export type Mode = "practice" | "sepolia";
 
@@ -15,30 +15,28 @@ export type View = {
   catches: number;
   escapes: number;
   best: number;
-  egg: number | null;
-  mine: { tile: number; skin: number; blended: boolean; bounty: number } | null;
+  mine: (E.Hider & { radius: number; bounty: number }) | null;
   slots: ({ label: string; bounty: number; mine: boolean } | null)[];
-  notes: Record<number, E.Note>;
-  reveals: E.Reveal[];
   feed: E.FeedItem[];
-  pendingProbes: number;
+  reveals: E.CaughtInfo[];
+  pendingSeeks: number;
   canRefill: boolean;
+  othersHiding: number;
+  roomFull: boolean;
 };
 
 export type Actions = {
   connect: () => Promise<void>;
   join: () => Promise<void>;
   refill: () => Promise<void>;
-  hatch: () => Promise<void>;
-  hide: (tile: number) => Promise<void>;
-  probe: (tile: number, pounce: boolean) => Promise<E.ProbeResult>;
+  hide: (h: E.Hider) => Promise<void>;
+  seek: (shots: E.Shot[]) => Promise<E.SeekResult>;
   slipAway: () => Promise<void>;
   resolvePending: () => Promise<void>;
-  reset: () => void;
 };
 
 export type Busy = { label: string } | null;
-export type Alert = { kind: "caught-you"; by: string; bounty: number } | null;
+export type Alert = { by: string; bounty: number; hider: E.Hider } | null;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -50,32 +48,41 @@ export function useGame(mode: Mode) {
   const rerender = () => force((x) => x + 1);
 
   // ---------------- practice
-  const rng = useRef<E.Rng>(E.mulberry32(Date.now() & 0xffffffff));
+  const seedParam = typeof location !== "undefined" ? Number(new URLSearchParams(location.search).get("seed")) : 0;
+  const rng = useRef<E.Rng>(E.mulberry32(seedParam || (Date.now() & 0xffffffff) >>> 0));
   const world = useRef<E.World>(E.newWorld(rng.current));
+  const reveals = useRef<E.CaughtInfo[]>([]);
 
   useEffect(() => {
     if (mode !== "practice") return;
     const t = setInterval(() => {
       if (document.hidden) return;
+      const mine = world.current.slots.find((s) => s?.owner === E.ME);
       const r = E.tick(world.current, rng.current);
-      if (r.youWereCaught) setAlert({ kind: "caught-you", ...r.youWereCaught });
+      if (r.youWereCaught && mine) setAlert({ ...r.youWereCaught, hider: mine });
       rerender();
-    }, 2600);
+    }, 3500);
     return () => clearInterval(t);
   }, [mode]);
 
   // ---------------- sepolia
   const live = useRef<LiveGame | null>(null);
-  const [liveState, setLiveState] = useState<Awaited<ReturnType<LiveGame["load"]>> | null>(null);
+  const [liveState, setLiveState] = useState<LiveState | null>(null);
   const refresh = useCallback(async () => {
     if (!live.current) return;
-    setLiveState(await live.current.load());
-  }, []);
+    const before = liveState?.mine;
+    const next = await live.current.load();
+    if (before && !next.mine) {
+      const r = next.reveals.find((x) => x.owner.toLowerCase() === next.account.toLowerCase());
+      if (r) setAlert({ by: "A seeker", bounty: r.bounty, hider: before });
+    }
+    setLiveState(next);
+  }, [liveState]);
   useEffect(() => {
     if (mode !== "sepolia" || !liveState) return;
     const t = setInterval(() => {
       if (!document.hidden) refresh().catch(() => {});
-    }, 15000);
+    }, 20000);
     return () => clearInterval(t);
   }, [mode, liveState, refresh]);
 
@@ -86,39 +93,39 @@ export function useGame(mode: Mode) {
       return await fn((l) => setBusy({ label: l }));
     } catch (e: any) {
       const msg = e?.shortMessage ?? e?.reason ?? e?.message ?? String(e);
-      setError(msg.length > 220 ? msg.slice(0, 220) + "…" : msg);
+      setError(msg.length > 240 ? msg.slice(0, 240) + "…" : msg);
       throw e;
     } finally {
       setBusy(null);
     }
   }, []);
 
-  const view: View = (() => {
-    if (mode === "practice") {
-      const w = world.current;
-      const me = w.players[E.ME];
-      const i = E.mySlot(w);
-      const s = i >= 0 ? w.slots[i]! : null;
-      return {
-        mode,
-        ready: true,
-        joined: true,
-        seeds: me.seeds,
-        catches: me.catches,
-        escapes: me.escapes,
-        best: me.best,
-        egg: w.egg,
-        mine: s ? { tile: s.tile, skin: s.skin, blended: isBlended(s.tile, s.skin), bounty: s.bounty } : null,
-        slots: w.slots.map((x) => (x ? { label: w.players[x.owner].name, bounty: x.bounty, mine: x.owner === E.ME } : null)),
-        notes: w.notes,
-        reveals: w.reveals.filter((r) => w.now - r.at < 8),
-        feed: w.feed,
-        pendingProbes: 0,
-        canRefill: E.canRefill(w),
-      };
-    }
+  let view: View;
+  if (mode === "practice") {
+    const w = world.current;
+    const me = w.players[E.ME];
+    const s = w.slots.find((x) => x?.owner === E.ME) ?? null;
+    view = {
+      mode,
+      ready: true,
+      joined: true,
+      seeds: me.seeds,
+      catches: me.catches,
+      escapes: me.escapes,
+      best: me.best,
+      mine: s ? { patch: s.patch, cell: s.cell, paint: s.paint, pattern: s.pattern, radius: s.radius, bounty: s.bounty } : null,
+      slots: w.slots.map((x) => (x ? { label: w.players[x.owner].name, bounty: x.bounty, mine: x.owner === E.ME } : null)),
+      feed: w.feed,
+      reveals: reveals.current,
+      pendingSeeks: 0,
+      canRefill: E.canRefill(w),
+      othersHiding: E.others(w, E.ME),
+      roomFull: w.slots.every(Boolean),
+    };
+  } else {
     const l = liveState;
-    return {
+    const slots = l?.slots ?? Array(E.MAX_SLOTS).fill(null);
+    view = {
       mode,
       ready: Boolean(l),
       account: l?.account,
@@ -127,16 +134,16 @@ export function useGame(mode: Mode) {
       catches: l?.catches ?? 0,
       escapes: l?.escapes ?? 0,
       best: l?.best ?? 0,
-      egg: l?.egg ?? null,
       mine: l?.mine ?? null,
-      slots: (l?.slots ?? Array(8).fill(null)).map((x) => (x ? { label: x.label, bounty: x.bounty, mine: x.label === "You" } : null)),
-      notes: live.current?.notes() ?? {},
-      reveals: l?.reveals ?? [],
+      slots: slots.map((x) => (x ? { label: x.label, bounty: x.bounty, mine: x.mine } : null)),
       feed: l?.feed ?? [],
-      pendingProbes: l?.pendingProbes ?? 0,
-      canRefill: (l?.seeds ?? 0) < POUNCE_COST,
+      reveals: l?.reveals ?? [],
+      pendingSeeks: l?.pendingSeeks ?? 0,
+      canRefill: (l?.seeds ?? 0) < E.SEEK_COST,
+      othersHiding: slots.filter((x) => x && !x.mine).length,
+      roomFull: slots.every(Boolean),
     };
-  })();
+  }
 
   const actions: Actions = useMemo(() => {
     const w = () => world.current;
@@ -144,7 +151,7 @@ export function useGame(mode: Mode) {
       run(label, async (step) => {
         for (const s of steps) {
           step(s);
-          await sleep(450);
+          await sleep(500);
         }
         const r = fn();
         rerender();
@@ -154,8 +161,8 @@ export function useGame(mode: Mode) {
       run(label, async (step) => {
         if (!live.current) throw new Error("Connect your wallet first.");
         const r = await fn(live.current, step);
-        step("Refreshing the garden…");
-        await refresh();
+        step("Refreshing the room…");
+        setLiveState(await live.current.load());
         return r;
       });
 
@@ -164,20 +171,15 @@ export function useGame(mode: Mode) {
         connect: async () => {},
         join: async () => {},
         refill: () => practice("Refill", [], () => E.refill(w())),
-        hatch: () => practice("Hatching", ["Drawing a random skin…"], () => void E.hatch(w(), rng.current)),
-        hide: (tile) => practice("Hiding", ["Encrypting your spot…", "Hiding…"], () => E.hide(w(), tile)),
-        probe: (tile, pounce) =>
-          practice("Searching", ["Encrypting the tile…", "Searching under encryption…", "Checking the proof…"], () => {
-            const r = E.probe(w(), E.ME, tile, pounce);
-            w().notes[tile] = r.caught.length ? "caught" : r.rustle ? "rustle" : "miss";
+        hide: (h) => practice("Hiding", ["Encrypting your spot and paint…", "Hiding…"], () => void E.hide(w(), E.ME, h)),
+        seek: (shots) =>
+          practice("Firing", ["Encrypting your shots…", "Checking every hiding spot under encryption…", "Verifying the proof…"], () => {
+            const r = E.seek(w(), E.ME, shots);
+            reveals.current = [...r.caught, ...reveals.current].slice(0, 8);
             return r;
           }),
-        slipAway: () => practice("Slipping away", ["Sneaking out…"], () => void E.slipAway(w())),
+        slipAway: () => practice("Slipping away", ["Sneaking out…"], () => void E.slipAway(w(), E.ME)),
         resolvePending: async () => {},
-        reset: () => {
-          world.current = E.newWorld(rng.current);
-          rerender();
-        },
       };
 
     return {
@@ -187,19 +189,29 @@ export function useGame(mode: Mode) {
           step("Connecting your wallet…");
           await g.connect();
           live.current = g;
-          step("Reading the garden…");
+          step("Reading the room…");
           setLiveState(await g.load());
         }),
       join: () => chain("Join", (g, s) => g.join(s)),
       refill: () => chain("Refill", (g, s) => g.refill(s)),
-      hatch: () => chain("Hatch", (g, s) => g.hatch(s)),
-      hide: (tile) => chain("Hide", (g, s) => g.hide(tile, s)),
-      probe: (tile, pounce) => chain("Search", (g, s) => g.probe(tile, pounce, s)),
+      hide: (h) => chain("Hide", (g, s) => g.hide(h, s)),
+      seek: (shots) => chain("Seek", (g, s) => g.seek(shots, s)),
       slipAway: () => chain("Slip away", (g, s) => g.slipAway(s)),
-      resolvePending: () => chain("Resolve", (g, s) => g.resolvePending(s)),
-      reset: () => {},
+      resolvePending: () => chain("Settle", (g, s) => g.resolvePending(s)),
     };
-  }, [mode, run, refresh]);
+  }, [mode, run]);
 
-  return { view, actions, busy, error, setError, alert, setAlert };
+  // Practice-only spectator view (?xray): shows where the bots hide. Handy for demos and tests.
+  const xray = mode === "practice" && typeof location !== "undefined" && location.search.includes("xray")
+    ? world.current.slots.filter((s): s is E.Slot => !!s && s.owner !== E.ME)
+    : [];
+
+  return { view, actions, busy, error, setError, alert, setAlert, xray };
 }
+
+/** Camouflage grade shown after hiding. */
+export function grade(radius: number) {
+  return radius <= 1 ? { label: "Perfect", tone: "good" } : radius === 2 ? { label: "Good", tone: "ok" } : { label: "Sloppy", tone: "warn" };
+}
+
+export const previewRadius = (h: E.Hider) => catchRadius(camoError(PATCHES[h.patch], h.paint, h.pattern));

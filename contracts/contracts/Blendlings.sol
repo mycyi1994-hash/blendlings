@@ -1,35 +1,54 @@
 // SPDX-License-Identifier: BSD-3-Clause-Clear
 pragma solidity ^0.8.24;
 
-import {FHE, ebool, euint8, euint64, externalEuint8} from "@fhevm/solidity/lib/FHE.sol";
+import {FHE, ebool, euint8, euint16, euint64, externalEuint8} from "@fhevm/solidity/lib/FHE.sol";
 import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 
-/// @title Blendlings: asynchronous hide-and-seek in an encrypted garden
-/// @notice Players hatch a chameleon-like Blendling with an encrypted random skin colour, hide it on a
-///         7x7 garden, and earn seeds while it stays hidden. Seekers send encrypted probes. Nobody,
-///         including the deployer, can read where a Blendling hides. A probe only reveals which
-///         slots it caught, verified with a KMS decryption proof.
+/// @title Blendlings: paint-yourself hide-and-seek in an encrypted 3D room
+/// @notice Hiders pick a surface patch and a cell on it, then paint their body (hue, shade, pattern).
+///         Everything is an encrypted input. The contract computes how well the paint matches the surface
+///         and turns it into a catch radius, all under encryption. Seekers fire up to five encrypted paint
+///         shots. Only which hiders were caught becomes public, through a KMS decryption proof.
 /// @dev    Not audited. Testnet game with non-transferable points ("seeds").
 contract Blendlings is ZamaEthereumConfig {
     // ------------------------------------------------------------------
     // Rules
     // ------------------------------------------------------------------
 
-    uint8 public constant SIZE = 7;
-    uint8 public constant TILES = 49;
-    uint8 public constant MAX_SLOTS = 8;
-    uint8 public constant TERRAINS = 4; // 0 Leaf, 1 Bloom, 2 Stone, 3 Sand
+    uint8 public constant PATCHES = 64; // hideable surfaces in the room
+    uint8 public constant CELLS = 16; // 4 x 4 cells per patch
+    uint8 public constant MAX_SLOTS = 6;
+    uint8 public constant SHOTS = 5;
+    uint8 public constant NO_SHOT = 255;
 
     uint64 public constant START_SEEDS = 300;
     uint64 public constant REFILL_SEEDS = 150;
     uint64 public constant REFILL_COOLDOWN = 6 hours;
-    uint64 public constant HIDE_STAKE = 50;
-    uint64 public constant PEEK_COST = 10; // catches exposed Blendlings, rustles camouflaged ones
-    uint64 public constant POUNCE_COST = 30; // catches anything on the tile
-    uint64 public constant PROBE_TIMEOUT = 15 minutes;
+    uint64 public constant HIDE_STAKE = 40;
+    uint64 public constant SEEK_COST = 25;
+    uint64 public constant SEEK_TIMEOUT = 15 minutes;
 
-    /// @notice Public garden layout, row by row. Digit = terrain of that tile.
-    bytes public constant LAYOUT = "0011002011102200102202002200220001133001103333001";
+    /// @notice Colour of every patch: hue (0..15) * 4 + shade (0..3). Generated from web/src/game/room.ts.
+    bytes public constant PATCH_COLORS =
+        hex"080908090936360808363609090809082526252625262526151615161516151606070607060706070d0d0c2d2d2d2d2c2c050815150a0a3b1f0e0e0e0e0f0002";
+    uint64 public constant PATTERN_PLAIN = 6990708856547049472;
+    uint64 public constant PATTERN_STRIPES = 2188753083940862367;
+    uint64 public constant PATTERN_DOTS = 9267282133221639776;
+
+    // Catch region = rows within r of the hider's row AND columns within r of its column.
+    // Index = centre * 4 + r, bit = cell (row * 4 + column).
+    uint16[16] private ROW_BAND = [
+        15, 255, 4095, 65535, 240, 4095, 65535, 65535, 3840, 65520, 65535, 65535, 61440, 65280, 65520, 65535
+    ];
+    uint16[16] private COL_BAND = [
+        4369, 13107, 30583, 65535, 8738, 30583, 65535, 65535, 17476, 61166, 65535, 65535, 34952, 52428, 61166, 65535
+    ];
+
+    // Cells covered by furniture, per patch (bit = cell). Hiding there is caught by any shot on the patch,
+    // so nobody can become unreachable.
+    uint16[64] private BLOCKED = [
+        4352, 96, 0, 1632, 17, 0, 52428, 0, 0, 0, 0, 16384, 771, 3264, 4080, 0, 65280, 4352, 255, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 61440, 61440, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ];
 
     // ------------------------------------------------------------------
     // State
@@ -39,40 +58,39 @@ contract Blendlings is ZamaEthereumConfig {
         address owner;
         uint64 bounty;
         uint64 hiddenAt;
-        uint32 nonce; // increments every time the slot is (re)used
-        euint8 tile; // encrypted tile index 0..48
-        euint8 skin; // encrypted skin colour 0..3
-        ebool blended; // encrypted: skin matches the terrain of the tile
+        uint32 nonce;
+        euint8 patch; // 0..63
+        euint8 cell; // 0..15
+        euint8 paint; // hue * 4 + shade
+        euint8 pattern; // 0 plain, 1 stripes, 2 dots
+        euint8 radius; // 1..3, how far off a shot may land and still catch
+        euint16 region; // cells of the patch where a shot catches this hider
     }
 
-    struct Probe {
+    struct Seek {
         address seeker;
-        bool pounce;
         bool resolved;
         uint64 createdAt;
         uint8 caughtMask; // cleartext after resolve
-        uint256 nonces; // 8 x uint32 slot nonces at probe time
-        euint8 encMask; // encrypted bitmask of caught slots (publicly decryptable)
-        ebool rustle; // encrypted, readable by the seeker only
+        uint256 nonces; // 6 x uint32 slot nonces at seek time
+        euint8 encMask; // encrypted bitmask of caught slots, publicly decryptable
+        euint8 rustles; // encrypted bitmask of shots that landed on a hider's patch, seeker only
     }
 
     struct Player {
         uint64 seeds;
         uint64 lastRefill;
         bool joined;
-        bool hasEgg; // hatched skin waiting to be hidden
-        uint8 slotPlusOne; // 0 = not hiding
+        uint8 slotPlusOne;
         uint32 catches;
         uint32 escapes;
         uint64 bestEscape;
-        euint8 eggSkin;
     }
 
-    uint64[TERRAINS] public terrainMask;
     Slot[MAX_SLOTS] private _slots;
     mapping(address => Player) private _players;
-    Probe[] private _probes;
-    uint256 public pendingProbes;
+    Seek[] private _seeks;
+    uint256 public pendingSeeks;
 
     // ------------------------------------------------------------------
     // Events
@@ -80,20 +98,21 @@ contract Blendlings is ZamaEthereumConfig {
 
     event Joined(address indexed player, uint64 seeds);
     event Refilled(address indexed player, uint64 seeds);
-    event Hatched(address indexed player);
     event Hid(address indexed player, uint8 indexed slot, uint32 nonce);
-    event Probed(uint256 indexed probeId, address indexed seeker, bool pounce, uint8 victims);
-    event ProbeResolved(uint256 indexed probeId, uint8 caughtMask);
+    event Sought(uint256 indexed seekId, address indexed seeker, uint8 targets);
+    event SeekResolved(uint256 indexed seekId, uint8 caughtMask);
     event Caught(
-        uint256 indexed probeId,
+        uint256 indexed seekId,
         address indexed seeker,
         address indexed hider,
         uint8 slot,
         uint64 bounty,
-        euint8 tile,
-        euint8 skin
+        euint8 patch,
+        euint8 cell,
+        euint8 paint,
+        euint8 pattern
     );
-    event ProbeCancelled(uint256 indexed probeId);
+    event SeekCancelled(uint256 indexed seekId);
     event SlippedAway(address indexed player, uint8 indexed slot, uint64 bounty);
 
     // ------------------------------------------------------------------
@@ -105,31 +124,19 @@ contract Blendlings is ZamaEthereumConfig {
     error NotEnoughSeeds();
     error RefillNotReady();
     error AlreadyHiding();
-    error EggAlreadyHatched();
-    error NoEgg();
-    error GardenFull();
+    error RoomFull();
     error NotHiding();
     error NothingToSeek();
-    error ProbesPending();
-    error UnknownProbe();
+    error SeeksPending();
+    error UnknownSeek();
     error AlreadyResolved();
-    error ProbeNotStale();
-
-    constructor() {
-        bytes memory layout = LAYOUT;
-        require(layout.length == TILES, "layout");
-        for (uint8 i = 0; i < TILES; i++) {
-            uint8 t = uint8(layout[i]) - 48;
-            require(t < TERRAINS, "terrain");
-            terrainMask[t] |= uint64(1) << i;
-        }
-    }
+    error SeekNotStale();
+    error BadShots();
 
     // ------------------------------------------------------------------
     // Seeds
     // ------------------------------------------------------------------
 
-    /// @notice One-time starter seeds.
     function join() external {
         Player storage p = _players[msg.sender];
         if (p.joined) revert AlreadyJoined();
@@ -139,11 +146,10 @@ contract Blendlings is ZamaEthereumConfig {
         emit Joined(msg.sender, START_SEEDS);
     }
 
-    /// @notice Top up when you run dry, at most once per cooldown.
     function refill() external {
         Player storage p = _players[msg.sender];
         if (!p.joined) revert NotJoined();
-        if (p.seeds >= POUNCE_COST || block.timestamp < p.lastRefill + REFILL_COOLDOWN) revert RefillNotReady();
+        if (p.seeds >= SEEK_COST || block.timestamp < p.lastRefill + REFILL_COOLDOWN) revert RefillNotReady();
         p.seeds += REFILL_SEEDS;
         p.lastRefill = uint64(block.timestamp);
         emit Refilled(msg.sender, REFILL_SEEDS);
@@ -153,52 +159,43 @@ contract Blendlings is ZamaEthereumConfig {
     // Hiding
     // ------------------------------------------------------------------
 
-    /// @notice Draw an encrypted random skin colour. Only you can decrypt it.
-    function hatch() external {
+    /// @notice Hide on an encrypted spot with an encrypted paint job.
+    /// @dev Out-of-range inputs are clamped without revealing anything.
+    function hide(
+        externalEuint8 encPatch,
+        externalEuint8 encCell,
+        externalEuint8 encPaint,
+        externalEuint8 encPattern,
+        bytes calldata inputProof
+    ) external {
         Player storage p = _players[msg.sender];
         if (!p.joined) revert NotJoined();
         if (p.slotPlusOne != 0) revert AlreadyHiding();
-        if (p.hasEgg) revert EggAlreadyHatched();
-        euint8 skin = FHE.randEuint8(TERRAINS);
-        FHE.allowThis(skin);
-        FHE.allow(skin, msg.sender);
-        p.eggSkin = skin;
-        p.hasEgg = true;
-        emit Hatched(msg.sender);
-    }
-
-    /// @notice Hide your hatched Blendling on an encrypted tile.
-    /// @dev    Out-of-range tiles are clamped to tile 0 without revealing anything.
-    function hide(externalEuint8 encTile, bytes calldata inputProof) external {
-        Player storage p = _players[msg.sender];
-        if (!p.hasEgg) revert NoEgg();
         if (p.seeds < HIDE_STAKE) revert NotEnoughSeeds();
         uint8 s = _freeSlot();
 
-        euint8 tile = FHE.fromExternal(encTile, inputProof);
-        tile = FHE.select(FHE.lt(tile, TILES), tile, FHE.asEuint8(0));
+        euint8 patch = FHE.and(FHE.fromExternal(encPatch, inputProof), uint8(63));
+        euint8 cell = FHE.and(FHE.fromExternal(encCell, inputProof), uint8(15));
+        euint8 paint = FHE.and(FHE.fromExternal(encPaint, inputProof), uint8(63));
+        euint8 pattern = FHE.fromExternal(encPattern, inputProof);
+        pattern = FHE.select(FHE.lt(pattern, uint8(3)), pattern, FHE.asEuint8(0));
 
-        euint8 skin = p.eggSkin;
-        euint64 mask = FHE.select(
-            FHE.eq(skin, 0),
-            FHE.asEuint64(terrainMask[0]),
-            FHE.select(
-                FHE.eq(skin, 1),
-                FHE.asEuint64(terrainMask[1]),
-                FHE.select(FHE.eq(skin, 2), FHE.asEuint64(terrainMask[2]), FHE.asEuint64(terrainMask[3]))
-            )
-        );
-        ebool blended = FHE.eq(FHE.and(FHE.shr(mask, tile), uint64(1)), uint64(1));
+        euint8 radius = _radius(patch, paint, pattern);
+        euint16 region = _region(patch, cell, radius);
 
-        FHE.allowThis(tile);
-        FHE.allow(tile, msg.sender);
-        FHE.allowThis(skin);
-        FHE.allow(skin, msg.sender);
-        FHE.allowThis(blended);
-        FHE.allow(blended, msg.sender);
+        FHE.allowThis(patch);
+        FHE.allowThis(cell);
+        FHE.allowThis(paint);
+        FHE.allowThis(pattern);
+        FHE.allowThis(radius);
+        FHE.allowThis(region);
+        FHE.allow(patch, msg.sender);
+        FHE.allow(cell, msg.sender);
+        FHE.allow(paint, msg.sender);
+        FHE.allow(pattern, msg.sender);
+        FHE.allow(radius, msg.sender);
 
         p.seeds -= HIDE_STAKE;
-        p.hasEgg = false;
         p.slotPlusOne = s + 1;
 
         Slot storage slot = _slots[s];
@@ -206,18 +203,20 @@ contract Blendlings is ZamaEthereumConfig {
         slot.bounty = HIDE_STAKE;
         slot.hiddenAt = uint64(block.timestamp);
         slot.nonce += 1;
-        slot.tile = tile;
-        slot.skin = skin;
-        slot.blended = blended;
+        slot.patch = patch;
+        slot.cell = cell;
+        slot.paint = paint;
+        slot.pattern = pattern;
+        slot.radius = radius;
+        slot.region = region;
 
         emit Hid(msg.sender, s, slot.nonce);
     }
 
-    /// @notice Leave the garden with your bounty. Your hiding spot is never revealed.
     function slipAway() external {
         Player storage p = _players[msg.sender];
         if (p.slotPlusOne == 0) revert NotHiding();
-        if (pendingProbes != 0) revert ProbesPending();
+        if (pendingSeeks != 0) revert SeeksPending();
         uint8 s = p.slotPlusOne - 1;
         Slot storage slot = _slots[s];
         uint64 bounty = slot.bounty;
@@ -234,42 +233,52 @@ contract Blendlings is ZamaEthereumConfig {
     // Seeking
     // ------------------------------------------------------------------
 
-    /// @notice Search one encrypted tile.
-    /// @param pounce false = peek (cheap; catches exposed Blendlings, privately rustles on camouflaged ones),
-    ///               true  = pounce (expensive; catches every Blendling on the tile).
-    function probe(externalEuint8 encTile, bytes calldata inputProof, bool pounce) external returns (uint256 id) {
+    /// @notice Fire up to five encrypted paint shots. shots[2k] = patch, shots[2k+1] = cell.
+    ///         Unused shots use patch 255 and never match.
+    function seek(externalEuint8[] calldata shots, bytes calldata inputProof) external returns (uint256 id) {
+        if (shots.length != 2 * SHOTS) revert BadShots();
         Player storage p = _players[msg.sender];
         if (!p.joined) revert NotJoined();
-        uint64 cost = pounce ? POUNCE_COST : PEEK_COST;
-        if (p.seeds < cost) revert NotEnoughSeeds();
+        if (p.seeds < SEEK_COST) revert NotEnoughSeeds();
 
-        euint8 tile = FHE.fromExternal(encTile, inputProof);
+        euint8[SHOTS] memory sp;
+        euint8[SHOTS] memory sc;
+        for (uint8 k = 0; k < SHOTS; k++) {
+            sp[k] = FHE.fromExternal(shots[2 * k], inputProof);
+            sc[k] = FHE.and(FHE.fromExternal(shots[2 * k + 1], inputProof), uint8(15));
+        }
 
         euint8 caught = FHE.asEuint8(0);
-        ebool rustle = FHE.asEbool(false);
+        ebool[SHOTS] memory rustle;
+        for (uint8 k = 0; k < SHOTS; k++) rustle[k] = FHE.asEbool(false);
+
         uint256 nonces;
-        uint8 victims;
+        uint8 targets;
         for (uint8 i = 0; i < MAX_SLOTS; i++) {
             Slot storage slot = _slots[i];
             if (slot.owner == address(0) || slot.owner == msg.sender) continue;
-            victims++;
+            targets++;
             nonces |= uint256(slot.nonce) << (32 * i);
-            ebool here = FHE.eq(slot.tile, tile);
-            ebool hit;
-            if (pounce) {
-                hit = here;
-            } else {
-                hit = FHE.and(here, FHE.not(slot.blended));
-                rustle = FHE.or(rustle, FHE.and(here, slot.blended));
+            ebool hit = FHE.asEbool(false);
+            for (uint8 k = 0; k < SHOTS; k++) {
+                ebool samePatch = FHE.eq(slot.patch, sp[k]);
+                ebool inRegion = FHE.ne(FHE.and(FHE.shr(slot.region, sc[k]), uint16(1)), uint16(0));
+                hit = FHE.or(hit, FHE.and(samePatch, inRegion));
+                rustle[k] = FHE.or(rustle[k], samePatch);
             }
             caught = FHE.or(caught, FHE.select(hit, FHE.asEuint8(uint8(1) << i), FHE.asEuint8(0)));
         }
-        if (victims == 0) revert NothingToSeek();
+        if (targets == 0) revert NothingToSeek();
 
-        // Probe fees feed the bounties of everyone still hiding.
-        p.seeds -= cost;
-        uint64 share = cost / victims;
-        uint64 dust = cost - share * victims;
+        euint8 rustles = FHE.asEuint8(0);
+        for (uint8 k = 0; k < SHOTS; k++) {
+            rustles = FHE.or(rustles, FHE.select(rustle[k], FHE.asEuint8(uint8(1) << k), FHE.asEuint8(0)));
+        }
+
+        // The fee feeds everyone still hiding.
+        p.seeds -= SEEK_COST;
+        uint64 share = SEEK_COST / targets;
+        uint64 dust = SEEK_COST - share * targets;
         for (uint8 i = 0; i < MAX_SLOTS; i++) {
             Slot storage slot = _slots[i];
             if (slot.owner == address(0) || slot.owner == msg.sender) continue;
@@ -279,71 +288,70 @@ contract Blendlings is ZamaEthereumConfig {
 
         FHE.allowThis(caught);
         FHE.makePubliclyDecryptable(caught);
-        FHE.allowThis(rustle);
-        FHE.allow(rustle, msg.sender);
+        FHE.allowThis(rustles);
+        FHE.allow(rustles, msg.sender);
 
-        id = _probes.length;
-        _probes.push(
-            Probe({
+        id = _seeks.length;
+        _seeks.push(
+            Seek({
                 seeker: msg.sender,
-                pounce: pounce,
                 resolved: false,
                 createdAt: uint64(block.timestamp),
                 caughtMask: 0,
                 nonces: nonces,
                 encMask: caught,
-                rustle: rustle
+                rustles: rustles
             })
         );
-        pendingProbes += 1;
-        emit Probed(id, msg.sender, pounce, victims);
+        pendingSeeks += 1;
+        emit Sought(id, msg.sender, targets);
     }
 
-    /// @notice Settle a probe with the KMS public decryption of its caught-mask. Anyone can call it.
-    function resolveProbe(uint256 id, bytes calldata abiEncodedCleartexts, bytes calldata decryptionProof) external {
-        if (id >= _probes.length) revert UnknownProbe();
-        Probe storage pr = _probes[id];
-        if (pr.resolved) revert AlreadyResolved();
+    /// @notice Settle a seek with the KMS public decryption of its caught-mask. Anyone can call it.
+    function resolveSeek(uint256 id, bytes calldata abiEncodedCleartexts, bytes calldata decryptionProof) external {
+        if (id >= _seeks.length) revert UnknownSeek();
+        Seek storage sk = _seeks[id];
+        if (sk.resolved) revert AlreadyResolved();
 
         bytes32[] memory handles = new bytes32[](1);
-        handles[0] = FHE.toBytes32(pr.encMask);
+        handles[0] = FHE.toBytes32(sk.encMask);
         FHE.checkSignatures(handles, abiEncodedCleartexts, decryptionProof);
         uint8 mask = abi.decode(abiEncodedCleartexts, (uint8));
 
-        pr.resolved = true;
-        pr.caughtMask = mask;
-        pendingProbes -= 1;
+        sk.resolved = true;
+        sk.caughtMask = mask;
+        pendingSeeks -= 1;
 
-        Player storage seeker = _players[pr.seeker];
+        Player storage seeker = _players[sk.seeker];
         for (uint8 i = 0; i < MAX_SLOTS; i++) {
             if (mask & (uint8(1) << i) == 0) continue;
             Slot storage slot = _slots[i];
-            // Slot nonce must match: a hider who left and was replaced is not caught retroactively.
-            if (slot.owner == address(0) || uint32(pr.nonces >> (32 * i)) != slot.nonce) continue;
+            if (slot.owner == address(0) || uint32(sk.nonces >> (32 * i)) != slot.nonce) continue;
             address hider = slot.owner;
             uint64 bounty = slot.bounty;
             seeker.seeds += bounty;
             seeker.catches += 1;
             _players[hider].slotPlusOne = 0;
-            // The caught Blendling's spot and skin become public: the reveal moment.
-            FHE.makePubliclyDecryptable(slot.tile);
-            FHE.makePubliclyDecryptable(slot.skin);
+            // The reveal: where it was and how it was painted.
+            FHE.makePubliclyDecryptable(slot.patch);
+            FHE.makePubliclyDecryptable(slot.cell);
+            FHE.makePubliclyDecryptable(slot.paint);
+            FHE.makePubliclyDecryptable(slot.pattern);
             slot.owner = address(0);
             slot.bounty = 0;
-            emit Caught(id, pr.seeker, hider, i, bounty, slot.tile, slot.skin);
+            emit Caught(id, sk.seeker, hider, i, bounty, slot.patch, slot.cell, slot.paint, slot.pattern);
         }
-        emit ProbeResolved(id, mask);
+        emit SeekResolved(id, mask);
     }
 
-    /// @notice Drop a probe nobody resolved in time, so hiders are not locked in. Fee is not refunded.
-    function cancelStaleProbe(uint256 id) external {
-        if (id >= _probes.length) revert UnknownProbe();
-        Probe storage pr = _probes[id];
-        if (pr.resolved) revert AlreadyResolved();
-        if (block.timestamp < pr.createdAt + PROBE_TIMEOUT) revert ProbeNotStale();
-        pr.resolved = true;
-        pendingProbes -= 1;
-        emit ProbeCancelled(id);
+    function cancelStaleSeek(uint256 id) external {
+        if (id >= _seeks.length) revert UnknownSeek();
+        Seek storage sk = _seeks[id];
+        if (sk.resolved) revert AlreadyResolved();
+        if (block.timestamp < sk.createdAt + SEEK_TIMEOUT) revert SeekNotStale();
+        sk.resolved = true;
+        pendingSeeks -= 1;
+        emit SeekCancelled(id);
     }
 
     // ------------------------------------------------------------------
@@ -355,23 +363,13 @@ contract Blendlings is ZamaEthereumConfig {
     )
         external
         view
-        returns (
-            bool joined,
-            uint64 seeds,
-            uint64 lastRefill,
-            bool hasEgg,
-            int8 slot,
-            uint32 catches,
-            uint32 escapes,
-            uint64 bestEscape
-        )
+        returns (bool joined, uint64 seeds, uint64 lastRefill, int8 slot, uint32 catches, uint32 escapes, uint64 bestEscape)
     {
         Player storage p = _players[who];
         return (
             p.joined,
             p.seeds,
             p.lastRefill,
-            p.hasEgg,
             int8(int256(uint256(p.slotPlusOne))) - 1,
             p.catches,
             p.escapes,
@@ -379,22 +377,32 @@ contract Blendlings is ZamaEthereumConfig {
         );
     }
 
-    function getEggSkin(address who) external view returns (euint8) {
-        return _players[who].eggSkin;
-    }
-
     function getSlot(
         uint8 i
     )
         external
         view
-        returns (address owner, uint64 bounty, uint64 hiddenAt, uint32 nonce, euint8 tile, euint8 skin, ebool blended)
+        returns (
+            address owner,
+            uint64 bounty,
+            uint64 hiddenAt,
+            uint32 nonce,
+            euint8 patch,
+            euint8 cell,
+            euint8 paint,
+            euint8 pattern,
+            euint8 radius
+        )
     {
         Slot storage s = _slots[i];
-        return (s.owner, s.bounty, s.hiddenAt, s.nonce, s.tile, s.skin, s.blended);
+        return (s.owner, s.bounty, s.hiddenAt, s.nonce, s.patch, s.cell, s.paint, s.pattern, s.radius);
     }
 
-    function getSlots() external view returns (address[MAX_SLOTS] memory owners, uint64[MAX_SLOTS] memory bounties, uint64[MAX_SLOTS] memory hiddenAt) {
+    function getSlots()
+        external
+        view
+        returns (address[MAX_SLOTS] memory owners, uint64[MAX_SLOTS] memory bounties, uint64[MAX_SLOTS] memory hiddenAt)
+    {
         for (uint8 i = 0; i < MAX_SLOTS; i++) {
             owners[i] = _slots[i].owner;
             bounties[i] = _slots[i].bounty;
@@ -402,32 +410,19 @@ contract Blendlings is ZamaEthereumConfig {
         }
     }
 
-    function probeCount() external view returns (uint256) {
-        return _probes.length;
+    function seekCount() external view returns (uint256) {
+        return _seeks.length;
     }
 
-    function getProbe(
+    function getSeek(
         uint256 id
     )
         external
         view
-        returns (
-            address seeker,
-            bool pounce,
-            bool resolved,
-            uint64 createdAt,
-            uint8 caughtMask,
-            euint8 encMask,
-            ebool rustle
-        )
+        returns (address seeker, bool resolved, uint64 createdAt, uint8 caughtMask, euint8 encMask, euint8 rustles)
     {
-        Probe storage pr = _probes[id];
-        return (pr.seeker, pr.pounce, pr.resolved, pr.createdAt, pr.caughtMask, pr.encMask, pr.rustle);
-    }
-
-    function terrainAt(uint8 tile) external pure returns (uint8) {
-        bytes memory layout = LAYOUT;
-        return uint8(layout[tile]) - 48;
+        Seek storage sk = _seeks[id];
+        return (sk.seeker, sk.resolved, sk.createdAt, sk.caughtMask, sk.encMask, sk.rustles);
     }
 
     // ------------------------------------------------------------------
@@ -438,6 +433,82 @@ contract Blendlings is ZamaEthereumConfig {
         for (uint8 i = 0; i < MAX_SLOTS; i++) {
             if (_slots[i].owner == address(0)) return i;
         }
-        revert GardenFull();
+        revert RoomFull();
+    }
+
+    /// @dev 1 + min(hueDistance + shadeDistance + patternMismatch, 2), all encrypted.
+    function _radius(euint8 patch, euint8 paint, euint8 pattern) private returns (euint8) {
+        euint8 colorErr = FHE.min(_colorError(_lookupColor(patch), paint), uint8(2));
+        euint8 err = FHE.add(colorErr, FHE.select(_patternOk(patch, pattern), FHE.asEuint8(0), FHE.asEuint8(1)));
+        return FHE.add(FHE.min(err, uint8(2)), uint8(1));
+    }
+
+    function _colorError(euint8 color, euint8 paint) private returns (euint8) {
+        return FHE.add(_hueDistance(color, paint), _absDiff(FHE.and(paint, uint8(3)), FHE.and(color, uint8(3))));
+    }
+
+    function _hueDistance(euint8 color, euint8 paint) private returns (euint8) {
+        euint8 dh = _absDiff(FHE.shr(paint, uint8(2)), FHE.shr(color, uint8(2)));
+        return FHE.select(FHE.gt(dh, uint8(8)), FHE.sub(uint8(16), dh), dh);
+    }
+
+    function _absDiff(euint8 a, euint8 b) private returns (euint8) {
+        return FHE.select(FHE.ge(a, b), FHE.sub(a, b), FHE.sub(b, a));
+    }
+
+    function _patternOk(euint8 patch, euint8 pattern) private returns (ebool) {
+        euint64 patMask = FHE.select(
+            FHE.eq(pattern, uint8(0)),
+            FHE.asEuint64(PATTERN_PLAIN),
+            FHE.select(FHE.eq(pattern, uint8(1)), FHE.asEuint64(PATTERN_STRIPES), FHE.asEuint64(PATTERN_DOTS))
+        );
+        return FHE.eq(FHE.and(FHE.shr(patMask, patch), uint64(1)), uint64(1));
+    }
+
+    /// @dev Encrypted-index lookup into PATCH_COLORS: a binary tree of selects over the 6 index bits.
+    function _lookupColor(euint8 patch) private returns (euint8) {
+        bytes memory colors = PATCH_COLORS;
+        euint8[] memory level = new euint8[](PATCHES);
+        for (uint8 i = 0; i < PATCHES; i++) level[i] = FHE.asEuint8(uint8(colors[i]));
+        uint256 n = PATCHES;
+        for (uint8 b = 0; b < 6; b++) {
+            ebool bit = FHE.ne(FHE.and(patch, uint8(1) << b), uint8(0));
+            n /= 2;
+            for (uint256 j = 0; j < n; j++) level[j] = FHE.select(bit, level[2 * j + 1], level[2 * j]);
+        }
+        return level[0];
+    }
+
+    function _region(euint8 patch, euint8 cell, euint8 radius) private returns (euint16) {
+        euint16 region = FHE.and(
+            _lookupBand(ROW_BAND, FHE.or(FHE.and(cell, uint8(12)), radius)),
+            _lookupBand(COL_BAND, FHE.or(FHE.shl(FHE.and(cell, uint8(3)), uint8(2)), radius))
+        );
+        ebool blocked = FHE.ne(FHE.and(FHE.shr(_lookupBlocked(patch), cell), uint16(1)), uint16(0));
+        return FHE.select(blocked, FHE.asEuint16(type(uint16).max), region);
+    }
+
+    function _lookupBlocked(euint8 patch) private returns (euint16) {
+        euint16[] memory level = new euint16[](PATCHES);
+        for (uint8 i = 0; i < PATCHES; i++) level[i] = FHE.asEuint16(BLOCKED[i]);
+        uint256 n = PATCHES;
+        for (uint8 b = 0; b < 6; b++) {
+            ebool bit = FHE.ne(FHE.and(patch, uint8(1) << b), uint8(0));
+            n /= 2;
+            for (uint256 j = 0; j < n; j++) level[j] = FHE.select(bit, level[2 * j + 1], level[2 * j]);
+        }
+        return level[0];
+    }
+
+    function _lookupBand(uint16[16] storage table, euint8 idx) private returns (euint16) {
+        euint16[] memory level = new euint16[](16);
+        for (uint8 i = 0; i < 16; i++) level[i] = FHE.asEuint16(table[i]);
+        uint256 n = 16;
+        for (uint8 b = 0; b < 4; b++) {
+            ebool bit = FHE.ne(FHE.and(idx, uint8(1) << b), uint8(0));
+            n /= 2;
+            for (uint256 j = 0; j < n; j++) level[j] = FHE.select(bit, level[2 * j + 1], level[2 * j]);
+        }
+        return level[0];
     }
 }

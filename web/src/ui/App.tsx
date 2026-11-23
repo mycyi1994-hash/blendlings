@@ -1,160 +1,270 @@
-import { useEffect, useState } from "react";
-import { HIDE_STAKE, PEEK_COST, POUNCE_COST, SIZE, TERRAINS, TILES, isBlended, terrainAt, tileName, tilesOf } from "../game/rules.ts";
-import type { ProbeResult } from "../game/engine.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { HIDE_SECONDS, HIDE_STAKE, SEEK_COST, SEEK_SECONDS, SHOTS, type Hider, type SeekResult, type Shot } from "../game/engine.ts";
+import { HUES, PATCHES, PATTERNS, SHADES, isBlocked, paintHsl } from "../game/room.ts";
 import { CONTRACT, LiveGame } from "../chain/live.ts";
-import { BlendlingArt, Egg, Sprite, SvgDefs, TileArt } from "./art.tsx";
-import { useGame, type Mode, type View } from "./useGame.ts";
+import { Room, type Pick } from "../three/scene.ts";
+import { grade, useGame, type Mode, type View } from "./useGame.ts";
 
-type Tab = "hide" | "seek";
+type Screen = "lobby" | "hide" | "seek" | "results";
+
+const css = (c: number) => {
+  const [h, s, l] = paintHsl(c);
+  return `hsl(${h} ${s * 100}% ${l * 100}%)`;
+};
+const where = (p: number) => PATCHES[p].name;
 
 export default function App() {
   const [mode, setMode] = useState<Mode>("practice");
-  const [tab, setTab] = useState<Tab>("seek");
-  const [selected, setSelected] = useState<number | null>(null);
-  const [pounce, setPounce] = useState(false);
-  const [result, setResult] = useState<{ tile: number; pounce: boolean; r: ProbeResult } | null>(null);
-  const [showHelp, setShowHelp] = useState(() => {
-    try {
-      return !localStorage.getItem("blendlings:seen-help");
-    } catch {
-      return true;
-    }
-  });
-  const [chainView, setChainView] = useState(false);
-  const { view, actions, busy, error, setError, alert, setAlert } = useGame(mode);
+  const [screen, setScreen] = useState<Screen>("lobby");
+  const [intro, setIntro] = useState(true);
+  const [help, setHelp] = useState(false);
+  const [cipher, setCipher] = useState(false);
+  const { view, actions, busy, error, setError, alert, setAlert, xray } = useGame(mode);
+  const room = useRef<Room | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
 
-  useEffect(() => setSelected(null), [tab, mode]);
+  // hide state
+  const [spot, setSpot] = useState<Pick | null>(null);
+  const [paint, setPaint] = useState({ hue: 0, shade: 2, pattern: 0 });
+  // seek state
+  const [shots, setShots] = useState<Shot[]>([]);
+  const [result, setResult] = useState<{ shots: Shot[]; r: SeekResult } | null>(null);
+  const [deadline, setDeadline] = useState(0);
+  const [now, setNow] = useState(Date.now());
 
-  const closeHelp = () => {
-    setShowHelp(false);
-    try {
-      localStorage.setItem("blendlings:seen-help", "1");
-    } catch {
-      /* ignore */
+  useEffect(() => {
+    if (!stage.current) return;
+    const r = new Room(stage.current);
+    room.current = r;
+    (window as any).__room = r;
+    return () => r.dispose();
+  }, []);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, []);
+  const left = Math.max(0, Math.ceil((deadline - now) / 1000));
+
+  const color = paint.hue * 4 + paint.shade;
+
+  // ---- scene sync
+  useEffect(() => {
+    const r = room.current;
+    if (!r) return;
+    r.setCipher(cipher && screen === "lobby");
+    r.hoverEnabled = screen === "hide" || screen === "seek";
+    if (screen === "lobby") {
+      r.clearMarkers();
+      r.clearActors();
+      if (view.mine) r.addActor(view.mine.paint, view.mine.pattern, view.mine.patch, view.mine.cell, { glow: true });
+      for (const x of xray) r.addActor(x.paint, x.pattern, x.patch, x.cell);
     }
+    if (screen === "hide") {
+      r.clearMarkers();
+      r.clearActors();
+      if (spot) r.addActor(color, paint.pattern, spot.patch, spot.cell);
+    }
+    if (screen === "seek") {
+      r.clearMarkers();
+      r.clearActors();
+      shots.forEach((s, i) => r.addTarget(s.patch, s.cell, i + 1));
+    }
+  }, [screen, spot, color, paint.pattern, shots, view.mine?.patch, view.mine?.cell, view.mine?.paint, cipher, view.mine, xray.length]);
+
+  const onPick = useCallback(
+    (p: Pick) => {
+      if (screen === "hide") setSpot(p);
+      if (screen === "seek")
+        setShots((xs) => {
+          const i = xs.findIndex((s) => s.patch === p.patch && s.cell === p.cell);
+          if (i >= 0) return xs.filter((_, k) => k !== i);
+          return xs.length >= SHOTS ? xs : [...xs, p];
+        });
+    },
+    [screen],
+  );
+  useEffect(() => {
+    if (room.current) room.current.onPick = onPick;
+  }, [onPick]);
+
+  // ---- flows
+  const startHide = () => {
+    setSpot(null);
+    setPaint({ hue: Math.floor(Math.random() * HUES), shade: 2, pattern: 0 });
+    setDeadline(Date.now() + HIDE_SECONDS * 1000);
+    setScreen("hide");
+    room.current?.stopIdle();
+  };
+  const startSeek = () => {
+    setShots([]);
+    setDeadline(Date.now() + SEEK_SECONDS * 1000);
+    setScreen("seek");
+    room.current?.stopIdle();
+  };
+  const backToLobby = () => {
+    setScreen("lobby");
+    setResult(null);
+    room.current?.overview();
   };
 
-  const doProbe = async () => {
-    if (selected === null) return;
+  const lockIn = async () => {
+    if (!spot) return;
+    const h: Hider = { patch: spot.patch, cell: spot.cell, paint: color, pattern: paint.pattern };
     try {
-      const r = await actions.probe(selected, pounce);
-      setResult({ tile: selected, pounce, r });
-      if (r.caught.length) setPounce(false);
-      else if (r.rustle) setPounce(true);
-    } catch {
-      /* error shown */
-    }
-  };
-
-  const doHide = async () => {
-    if (selected === null) return;
-    try {
-      await actions.hide(selected);
-      setSelected(null);
+      await actions.hide(h);
+      backToLobby();
     } catch {
       /* shown */
     }
   };
 
+  const fire = async () => {
+    if (!shots.length) return;
+    const fired = shots;
+    try {
+      const r = await actions.seek(fired);
+      setResult({ shots: fired, r });
+      setScreen("results");
+      const rm = room.current!;
+      rm.clearMarkers();
+      rm.clearActors();
+      fired.forEach((s, k) => {
+        const hit = r.caught.some((c) => c.patch === s.patch);
+        rm.splat(s.patch, s.cell, hit ? "hit" : r.rustles & (1 << k) ? "rustle" : "miss", k * 350);
+      });
+      setTimeout(() => {
+        r.caught.forEach((c) => rm.addActor(c.paint, c.pattern, c.patch, c.cell, { pop: true, glow: true }));
+        if (r.caught[0]) rm.focus(r.caught[0].patch, r.caught[0].cell);
+      }, fired.length * 350 + 500);
+    } catch {
+      /* shown */
+    }
+  };
+
+  // timers
+  useEffect(() => {
+    if (left > 0 || busy) return;
+    if (screen === "hide") {
+      if (spot) lockIn();
+      else backToLobby();
+    }
+    if (screen === "seek") {
+      if (shots.length) fire();
+      else backToLobby();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [left]);
+
+  useEffect(() => {
+    if (!alert || !room.current) return;
+    const r = room.current;
+    r.clearActors();
+    r.addActor(alert.hider.paint, alert.hider.pattern, alert.hider.patch, alert.hider.cell);
+    r.splat(alert.hider.patch, alert.hider.cell, "hit", 200);
+    r.focus(alert.hider.patch, alert.hider.cell);
+  }, [alert]);
+
+  (window as any).__xray = xray;
   const needsWallet = mode === "sepolia" && !view.ready;
 
   return (
     <div className="app">
-      <header className="top">
-        <div className="brand">
-          <Sprite skin={0} size={44} mood="proud" />
+      <div className="stage" ref={stage}>
+        {screen !== "lobby" && screen !== "results" && (
+          <div className={`timer ${left <= 15 ? "hurry" : ""}`}>
+            <b>{left}</b>s
+          </div>
+        )}
+        {screen === "hide" && <div className="hint-top">{spot ? `On the ${where(spot.patch).toLowerCase()}. Paint yourself to match.` : "Click any surface to hide there"}</div>}
+        {screen === "seek" && (
+          <div className="hint-top">
+            Click where you think they hide · <b>{SHOTS - shots.length}</b> shots left
+          </div>
+        )}
+        {(screen === "hide" || screen === "seek") && <div className="controls-hint">Drag to look · Scroll to zoom · WASD to move · Q/E down/up</div>}
+        {cipher && screen === "lobby" && (
+          <div className="cipher-note">
+            What the chain sees: an empty room. Every spot, paint job and shot is a ciphertext handle like 0x7f3a…c41e.
+          </div>
+        )}
+      </div>
+
+      <aside className="panel">
+        <header className="brand">
+          <div className="logo">🦎</div>
           <div>
             <h1>Blendlings</h1>
-            <p>Hide in plain sight. Even the chain can't see you.</p>
+            <p>Paint yourself. Vanish. Even the chain can't see you.</p>
           </div>
-        </div>
-        <div className="top-right">
-          <div className="seg" role="tablist" aria-label="Network">
-            <button className={mode === "practice" ? "on" : ""} onClick={() => setMode("practice")}>
-              Practice garden
-            </button>
-            <button className={mode === "sepolia" ? "on" : ""} onClick={() => setMode("sepolia")}>
-              Sepolia (live)
-            </button>
-          </div>
-          <button className="ghost" onClick={() => setShowHelp(true)}>
-            How to play
+        </header>
+
+        <div className="seg" role="tablist">
+          <button className={mode === "practice" ? "on" : ""} onClick={() => (setMode("practice"), backToLobby())}>
+            Practice
+          </button>
+          <button className={mode === "sepolia" ? "on" : ""} onClick={() => (setMode("sepolia"), backToLobby())}>
+            Sepolia (live)
+          </button>
+          <button className="help-btn" onClick={() => setHelp(true)} aria-label="How to play">
+            ?
           </button>
         </div>
-      </header>
 
-      {mode === "practice" && (
-        <div className="banner">
-          Practice garden: same rules, played against bots in your browser. No wallet needed. Switch to <b>Sepolia</b> to play
-          the real encrypted game.
-        </div>
-      )}
+        {needsWallet ? (
+          <Connect onConnect={actions.connect} busy={!!busy} />
+        ) : mode === "sepolia" && !view.joined ? (
+          <div className="card">
+            <h3>Welcome to the Atelier</h3>
+            <p className="muted">Claim starter seeds to play. Seeds are game points with no value.</p>
+            <button className="primary wide" disabled={!!busy} onClick={() => actions.join().catch(() => {})}>
+              Claim 300 seeds
+            </button>
+          </div>
+        ) : screen === "hide" ? (
+          <HidePanel
+            spot={spot}
+            paint={paint}
+            setPaint={setPaint}
+            busy={!!busy}
+            onLock={lockIn}
+            onCancel={backToLobby}
+            seeds={view.seeds}
+          />
+        ) : screen === "seek" ? (
+          <SeekPanel shots={shots} setShots={setShots} busy={!!busy} onFire={fire} onCancel={backToLobby} others={view.othersHiding} />
+        ) : screen === "results" && result ? (
+          <Results res={result} onDone={backToLobby} />
+        ) : (
+          <Lobby
+            view={view}
+            busy={!!busy}
+            onHide={startHide}
+            onSeek={startSeek}
+            onSlip={() => actions.slipAway().catch(() => {})}
+            onResolve={() => actions.resolvePending().catch(() => {})}
+            onRefill={() => actions.refill().catch(() => {})}
+            onFocusMine={() => view.mine && room.current?.focus(view.mine.patch, view.mine.cell)}
+            cipher={cipher}
+            setCipher={setCipher}
+          />
+        )}
 
-      {needsWallet ? (
-        <ConnectCard onConnect={actions.connect} busy={!!busy} />
-      ) : mode === "sepolia" && !view.joined ? (
-        <div className="card center">
-          <h2>Welcome to the garden</h2>
-          <p>Claim your starter seeds to play. Seeds are game points with no value.</p>
-          <button className="primary" disabled={!!busy} onClick={() => actions.join().catch(() => {})}>
-            Claim 300 seeds
-          </button>
-        </div>
-      ) : (
-        <main className="layout">
-          <section className="board-wrap">
-            <Garden
-              view={view}
-              tab={tab}
-              selected={selected}
-              onSelect={(t) => setSelected(t === selected ? null : t)}
-              chainView={chainView}
-            />
-            <Legend />
-          </section>
-
-          <aside className="side">
-            <Stats view={view} onRefill={() => actions.refill().catch(() => {})} busy={!!busy} />
-
-            <div className="tabs">
-              <button className={tab === "seek" ? "on" : ""} onClick={() => setTab("seek")}>
-                🔍 Seek
-              </button>
-              <button className={tab === "hide" ? "on" : ""} onClick={() => setTab("hide")}>
-                🌿 Hide
-              </button>
-            </div>
-
-            {tab === "seek" ? (
-              <SeekPanel
-                view={view}
-                selected={selected}
-                pounce={pounce}
-                setPounce={setPounce}
-                onProbe={doProbe}
-                busy={!!busy}
-              />
-            ) : (
-              <HidePanel
-                view={view}
-                selected={selected}
-                busy={!!busy}
-                onHatch={() => actions.hatch().catch(() => {})}
-                onHide={doHide}
-                onSlip={() => actions.slipAway().catch(() => {})}
-                onResolve={() => actions.resolvePending().catch(() => {})}
-              />
+        <footer className="foot">
+          <p>
+            Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5.
+            {CONTRACT && (
+              <>
+                {" "}
+                <a href={`https://sepolia.etherscan.io/address/${CONTRACT}`} target="_blank" rel="noreferrer">
+                  Contract
+                </a>
+              </>
             )}
-
-            <Hiders view={view} />
-            <Feed view={view} />
-            <label className="toggle">
-              <input type="checkbox" checked={chainView} onChange={(e) => setChainView(e.target.checked)} />
-              Show what the chain sees
-            </label>
-          </aside>
-        </main>
-      )}
+          </p>
+          <p className="disclaimer">This project is not audited, endorsed or operated by Zama. Use at your own risk.</p>
+        </footer>
+      </aside>
 
       {busy && (
         <div className="busy" role="status">
@@ -163,440 +273,345 @@ export default function App() {
         </div>
       )}
       {error && (
-        <div className="toast error" onClick={() => setError(null)}>
+        <div className="toast" onClick={() => setError(null)}>
           {error} <small>(tap to close)</small>
         </div>
       )}
-      {result && <ResultModal res={result} onClose={() => setResult(null)} />}
       {alert && (
         <div className="modal" onClick={() => setAlert(null)}>
           <div className="modal-card shake">
-            <Sprite skin={view.mine?.skin ?? 0} size={110} mood="caught" />
-            <h2>You were found!</h2>
+            <div className="big">🎯</div>
+            <h2>You got splattered!</h2>
             <p>
-              {alert.by} caught your Blendling and took {alert.bounty} seeds. Hatch a new one and pick a smarter spot.
+              {alert.by} found you on the {where(alert.hider.patch).toLowerCase()} and took {alert.bounty} seeds. Your spot and
+              paint are now public.
             </p>
             <button className="primary">OK</button>
           </div>
         </div>
       )}
-      {showHelp && <Help onClose={closeHelp} />}
-
-      <footer className="foot">
-        <p>
-          Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Confidential Gaming.
-          {CONTRACT && (
-            <>
-              {" "}
-              Contract:{" "}
-              <a href={`https://sepolia.etherscan.io/address/${CONTRACT}`} target="_blank" rel="noreferrer">
-                {CONTRACT.slice(0, 10)}…
-              </a>
-            </>
-          )}
-        </p>
-        <p className="disclaimer">This project is not audited, endorsed or operated by Zama. Use at your own risk.</p>
-      </footer>
-    </div>
-  );
-}
-
-// ------------------------------------------------------------------ garden
-
-function Garden({
-  view,
-  tab,
-  selected,
-  onSelect,
-  chainView,
-}: {
-  view: View;
-  tab: Tab;
-  selected: number | null;
-  onSelect: (t: number) => void;
-  chainView: boolean;
-}) {
-  const cell = 100;
-  const placing = tab === "hide" && view.egg !== null && !view.mine;
-  const reveals = new Map(view.reveals.map((r) => [r.tile, r]));
-  return (
-    <div className={`garden ${chainView ? "cipher" : ""}`}>
-      <svg viewBox={`-30 -30 ${SIZE * cell + 40} ${SIZE * cell + 40}`} role="grid" aria-label="Garden">
-        <SvgDefs />
-        {[...Array(SIZE).keys()].map((c) => (
-          <text key={`c${c}`} x={c * cell + cell / 2} y={-10} className="axis" textAnchor="middle">
-            {"ABCDEFG"[c]}
-          </text>
-        ))}
-        {[...Array(SIZE).keys()].map((r) => (
-          <text key={`r${r}`} x={-16} y={r * cell + cell / 2 + 6} className="axis" textAnchor="middle">
-            {r + 1}
-          </text>
-        ))}
-        {[...Array(TILES).keys()].map((t) => {
-          const x = (t % SIZE) * cell;
-          const y = Math.floor(t / SIZE) * cell;
-          const note = view.notes[t];
-          const isSel = selected === t;
-          const mineHere = view.mine?.tile === t;
-          const reveal = reveals.get(t);
-          const blendHint = placing && view.egg !== null ? isBlended(t, view.egg) : null;
-          return (
-            <g
-              key={t}
-              transform={`translate(${x} ${y})`}
-              className={`tile ${isSel ? "sel" : ""} ${blendHint === false ? "dim" : ""}`}
-              onClick={() => onSelect(t)}
-              role="gridcell"
-              aria-label={`${tileName(t)} ${TERRAINS[terrainAt(t)].name}`}
-              tabIndex={0}
-              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect(t)}
-            >
-              <TileArt terrain={terrainAt(t)} seed={t} />
-              <rect width={cell} height={cell} fill="none" stroke="#0003" strokeWidth={1} />
-              {chainView && (
-                <text x={50} y={56} textAnchor="middle" className="cipher-text">
-                  0x{((t * 2654435761) >>> 0).toString(16).slice(0, 4)}…
-                </text>
-              )}
-              {note === "miss" && !chainView && <path d="M38 38 L62 62 M62 38 L38 62" stroke="#1d1d1f" strokeWidth={5} opacity={0.35} strokeLinecap="round" />}
-              {note === "rustle" && !chainView && (
-                <g className="rustle">
-                  <circle cx={50} cy={50} r={30} fill="none" stroke="#fff" strokeWidth={4} strokeDasharray="6 8" />
-                  <text x={50} y={60} textAnchor="middle" fontSize={30}>
-                    ✨
-                  </text>
-                </g>
-              )}
-              {reveal && !chainView && (
-                <g className="reveal">
-                  <BlendlingArt skin={reveal.skin} mood="caught" />
-                </g>
-              )}
-              {mineHere && !chainView && (
-                <g className="mine">
-                  <BlendlingArt skin={view.mine!.skin} mood="proud" />
-                  <rect x={4} y={4} width={92} height={92} rx={10} fill="none" stroke="#fff" strokeWidth={4} strokeDasharray="10 6" />
-                </g>
-              )}
-              {isSel && <rect x={3} y={3} width={94} height={94} rx={8} fill="none" stroke="#ffd166" strokeWidth={7} className="pulse" />}
-            </g>
-          );
-        })}
-        <rect x={0} y={0} width={SIZE * cell} height={SIZE * cell} fill="url(#fog)" pointerEvents="none" />
-      </svg>
-      {chainView && (
-        <div className="cipher-note">
-          This is all an observer gets: a public garden, ciphertext handles, and who sent a transaction. Spots, skins and probe
-          targets are encrypted.
-        </div>
+      {(intro || help) && (
+        <Intro
+          first={intro}
+          onClose={() => {
+            setIntro(false);
+            setHelp(false);
+          }}
+        />
       )}
-    </div>
-  );
-}
-
-function Legend() {
-  return (
-    <div className="legend">
-      {TERRAINS.map((t, i) => (
-        <span key={t.name}>
-          <i style={{ background: t.tile }} /> {t.name} <small>({tilesOf(i as 0).length})</small>
-        </span>
-      ))}
-      <span>✨ rustle (only you see it)</span>
-      <span>✕ searched, empty</span>
     </div>
   );
 }
 
 // ------------------------------------------------------------------ panels
 
-function Stats({ view, onRefill, busy }: { view: View; onRefill: () => void; busy: boolean }) {
-  return (
-    <div className="stats">
-      <div>
-        <b>{view.seeds}</b>
-        <span>seeds</span>
-      </div>
-      <div>
-        <b>{view.catches}</b>
-        <span>catches</span>
-      </div>
-      <div>
-        <b>{view.escapes}</b>
-        <span>escapes</span>
-      </div>
-      <div>
-        <b>{view.best}</b>
-        <span>best escape</span>
-      </div>
-      {view.canRefill && (
-        <button className="small" disabled={busy} onClick={onRefill}>
-          Refill seeds
-        </button>
-      )}
-    </div>
-  );
-}
-
-function SeekPanel({
-  view,
-  selected,
-  pounce,
-  setPounce,
-  onProbe,
-  busy,
-}: {
+function Lobby(props: {
   view: View;
-  selected: number | null;
-  pounce: boolean;
-  setPounce: (b: boolean) => void;
-  onProbe: () => void;
   busy: boolean;
-}) {
-  const others = view.slots.filter((s) => s && !s.mine).length;
-  const cost = pounce ? POUNCE_COST : PEEK_COST;
-  return (
-    <div className="card">
-      <p className="hint">
-        {others} Blendling{others === 1 ? "" : "s"} hiding. Pick a tile, then choose how to search. Where you search is
-        encrypted, so nobody learns what you found except a catch.
-      </p>
-      <div className="choice">
-        <button className={!pounce ? "on" : ""} onClick={() => setPounce(false)}>
-          <b>Peek · {PEEK_COST}</b>
-          <small>Catches exposed Blendlings. A camouflaged one only rustles, privately.</small>
-        </button>
-        <button className={pounce ? "on" : ""} onClick={() => setPounce(true)}>
-          <b>Pounce · {POUNCE_COST}</b>
-          <small>Catches anything on the tile, camouflaged or not.</small>
-        </button>
-      </div>
-      <button className="primary wide" disabled={busy || selected === null || others === 0 || view.seeds < cost} onClick={onProbe}>
-        {selected === null ? "Select a tile" : `${pounce ? "Pounce on" : "Peek at"} ${tileName(selected)} (${cost} seeds)`}
-      </button>
-      <p className="fine">Every search pays its fee to all hiders. Missing costs you, and feeds them.</p>
-    </div>
-  );
-}
-
-function HidePanel({
-  view,
-  selected,
-  busy,
-  onHatch,
-  onHide,
-  onSlip,
-  onResolve,
-}: {
-  view: View;
-  selected: number | null;
-  busy: boolean;
-  onHatch: () => void;
   onHide: () => void;
+  onSeek: () => void;
   onSlip: () => void;
   onResolve: () => void;
+  onRefill: () => void;
+  onFocusMine: () => void;
+  cipher: boolean;
+  setCipher: (b: boolean) => void;
 }) {
-  if (view.mine) {
-    const m = view.mine;
-    return (
-      <div className="card">
-        <div className="row">
-          <Sprite skin={m.skin} size={72} mood="proud" />
-          <div>
-            <b>
-              Hiding at {tileName(m.tile)} as a {TERRAINS[m.skin].name} Blendling
-            </b>
-            <p className={m.blended ? "good" : "warn"}>
-              {m.blended ? "Camouflaged: a peek only makes it rustle." : "Exposed: a single peek here catches you."}
-            </p>
-            <p className="fine">Only you can see this. The chain stores ciphertext.</p>
+  const { view, busy } = props;
+  const m = view.mine;
+  const g = m ? grade(m.radius) : null;
+  return (
+    <>
+      <div className="stats">
+        <div>
+          <b>{view.seeds}</b>
+          <span>seeds</span>
+        </div>
+        <div>
+          <b>{view.catches}</b>
+          <span>catches</span>
+        </div>
+        <div>
+          <b>{view.escapes}</b>
+          <span>escapes</span>
+        </div>
+        <div>
+          <b>{view.best}</b>
+          <span>best escape</span>
+        </div>
+      </div>
+      {view.canRefill && (
+        <button className="ghost wide" disabled={busy} onClick={props.onRefill}>
+          Out of seeds? Refill
+        </button>
+      )}
+
+      {m ? (
+        <div className="card mine">
+          <div className="row">
+            <span className="swatch big" style={{ background: css(m.paint) }} />
+            <div>
+              <b>Hiding on the {where(m.patch).toLowerCase()}</b>
+              <p className={`grade ${g!.tone}`}>
+                Camouflage: {g!.label} · {PATTERNS[m.pattern]}
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="bounty">
-          Bounty <b>{m.bounty}</b> seeds
-        </div>
-        <button className="primary wide" disabled={busy || view.pendingProbes > 0} onClick={onSlip}>
-          Slip away with {m.bounty} seeds
-        </button>
-        {view.pendingProbes > 0 && (
-          <p className="fine">
-            {view.pendingProbes} search{view.pendingProbes > 1 ? "es are" : " is"} being settled. You can leave once settled.{" "}
-            <button className="link" onClick={onResolve} disabled={busy}>
-              Settle now
-            </button>
+          <p className="muted small">
+            Only you can see this. A seeker must land within {m.radius} cell{m.radius > 1 ? "s" : ""} of you on this surface.
           </p>
-        )}
-        <p className="fine">Stay longer to earn more, but every search might be the one that finds you.</p>
-      </div>
-    );
-  }
-  if (view.egg === null) {
-    const free = view.slots.filter((s) => !s).length;
-    return (
-      <div className="card center">
-        <Egg size={96} />
-        <p className="hint">Hatch an egg to get a random skin colour. Nobody can predict or see it, not even the game.</p>
-        <button className="primary wide" disabled={busy || free === 0} onClick={onHatch}>
-          {free === 0 ? "Garden is full" : "Hatch an egg"}
+          <div className="bounty">
+            Bounty <b>{m.bounty}</b>
+          </div>
+          <div className="two">
+            <button className="ghost" onClick={props.onFocusMine}>
+              Show me
+            </button>
+            <button className="primary" disabled={busy || view.pendingSeeks > 0} onClick={props.onSlip}>
+              Slip away +{m.bounty}
+            </button>
+          </div>
+          {view.pendingSeeks > 0 && (
+            <p className="muted small">
+              A seek is being settled. You can leave right after.{" "}
+              <button className="link" disabled={busy} onClick={props.onResolve}>
+                Settle now
+              </button>
+            </p>
+          )}
+        </div>
+      ) : (
+        <button className="big-btn hide" disabled={busy || view.roomFull || view.seeds < HIDE_STAKE} onClick={props.onHide}>
+          <span>🎨 Hide</span>
+          <small>{view.roomFull ? "Room is full" : `120 s to pick a spot and paint yourself · stake ${HIDE_STAKE}`}</small>
         </button>
+      )}
+      <button className="big-btn seek" disabled={busy || view.othersHiding === 0 || view.seeds < SEEK_COST} onClick={props.onSeek}>
+        <span>🎯 Seek</span>
+        <small>
+          {view.othersHiding === 0 ? "Nobody else is hiding" : `${view.othersHiding} hiding · 120 s · ${SHOTS} paint shots · ${SEEK_COST} seeds`}
+        </small>
+      </button>
+
+      <div className="card">
+        <h3>In the room</h3>
+        <ul className="slots">
+          {view.slots.map((s, i) => (
+            <li key={i} className={s ? (s.mine ? "me" : "") : "empty"}>
+              <span>{s ? (s.mine ? "🦎 You" : `🦎 ${s.label}`) : "empty"}</span>
+              {s && <b>{s.bounty}</b>}
+            </li>
+          ))}
+        </ul>
+        <p className="muted small">Bounties are public. Spots and paint are not. Every seek pays all hiders; a catch takes it all.</p>
       </div>
-    );
-  }
-  const egg = view.egg;
-  const blend = selected !== null ? isBlended(selected, egg) : null;
+
+      <div className="card feed">
+        <h3>Room news</h3>
+        <ul>
+          {view.feed.slice(0, 10).map((f) => (
+            <li key={f.id} className={f.kind}>
+              {f.text}
+            </li>
+          ))}
+          {!view.feed.length && <li>Quiet for now…</li>}
+        </ul>
+      </div>
+      <label className="toggle">
+        <input type="checkbox" checked={props.cipher} onChange={(e) => props.setCipher(e.target.checked)} /> Show what the chain sees
+      </label>
+    </>
+  );
+}
+
+function HidePanel(props: {
+  spot: Pick | null;
+  paint: { hue: number; shade: number; pattern: number };
+  setPaint: (p: { hue: number; shade: number; pattern: number }) => void;
+  busy: boolean;
+  onLock: () => void;
+  onCancel: () => void;
+  seeds: number;
+}) {
+  const { paint, setPaint } = props;
   return (
     <div className="card">
-      <div className="row">
-        <Sprite skin={egg} size={72} />
-        <div>
-          <b>You hatched a {TERRAINS[egg].name} Blendling!</b>
-          <p className="fine">
-            It blends in on {TERRAINS[egg].name} tiles ({tilesOf(egg as 0).length} of them). Faded tiles would leave you exposed.
-          </p>
-        </div>
+      <h3>Paint yourself</h3>
+      <p className="muted small">Match the surface under you: colour, brightness and pattern. Nobody, not even the game server, will see the result.</p>
+      <label className="lbl">Colour</label>
+      <div className="hues">
+        {[...Array(HUES).keys()].map((h) => (
+          <button
+            key={h}
+            className={`sw ${paint.hue === h ? "on" : ""}`}
+            style={{ background: css(h * 4 + paint.shade) }}
+            onClick={() => setPaint({ ...paint, hue: h })}
+            aria-label={`hue ${h}`}
+          />
+        ))}
       </div>
-      {selected !== null && (
-        <p className={blend ? "good" : "warn"}>
-          {tileName(selected)} · {TERRAINS[terrainAt(selected)].name}:{" "}
-          {blend ? "camouflaged. A peek will only rustle." : "exposed. A peek here catches you, but seekers may not look here."}
-        </p>
+      <label className="lbl">Brightness</label>
+      <div className="shades">
+        {[...Array(SHADES).keys()].map((s) => (
+          <button
+            key={s}
+            className={`sw ${paint.shade === s ? "on" : ""}`}
+            style={{ background: css(paint.hue * 4 + s) }}
+            onClick={() => setPaint({ ...paint, shade: s })}
+            aria-label={`shade ${s}`}
+          />
+        ))}
+      </div>
+      <label className="lbl">Pattern</label>
+      <div className="patterns">
+        {PATTERNS.map((p, i) => (
+          <button key={p} className={paint.pattern === i ? "on" : ""} onClick={() => setPaint({ ...paint, pattern: i })}>
+            {p}
+          </button>
+        ))}
+      </div>
+      {props.spot && isBlocked(props.spot.patch, props.spot.cell) && (
+        <p className="warn-box">This spot is under furniture. Any shot on this surface will catch you. Pick a visible spot.</p>
       )}
-      <button className="primary wide" disabled={busy || selected === null || view.seeds < HIDE_STAKE} onClick={onHide}>
-        {selected === null ? "Pick a tile to hide on" : `Hide on ${tileName(selected)} (stake ${HIDE_STAKE})`}
+      <button className="primary wide" disabled={props.busy || !props.spot || props.seeds < HIDE_STAKE} onClick={props.onLock}>
+        {props.spot ? `Lock in and hide (stake ${HIDE_STAKE})` : "Click a surface first"}
+      </button>
+      <button className="link center" onClick={props.onCancel}>
+        Cancel
       </button>
     </div>
   );
 }
 
-function Hiders({ view }: { view: View }) {
+function SeekPanel(props: { shots: Shot[]; setShots: (s: Shot[]) => void; busy: boolean; onFire: () => void; onCancel: () => void; others: number }) {
   return (
     <div className="card">
-      <h3>Hiding places</h3>
-      <ul className="slots">
-        {view.slots.map((s, i) => (
-          <li key={i} className={s ? (s.mine ? "mine" : "") : "empty"}>
-            {s ? (
-              <>
-                <span className="who">{s.mine ? "🦎 You" : `🦎 ${s.label}`}</span>
-                <span className="b">{s.bounty}</span>
-              </>
-            ) : (
-              <span className="who">empty</span>
-            )}
-          </li>
-        ))}
-      </ul>
-      <p className="fine">Bounties are public. Spots are not. A catch takes the whole bounty.</p>
+      <h3>Hunt</h3>
+      <p className="muted small">
+        {props.others} Blendling{props.others === 1 ? " is" : "s are"} hiding somewhere, painted to match. Mark up to {SHOTS} spots, then fire. Your
+        targets are encrypted: nobody learns where you looked.
+      </p>
+      <ol className="shots">
+        {[...Array(SHOTS).keys()].map((i) => {
+          const s = props.shots[i];
+          return (
+            <li key={i} className={s ? "" : "empty"}>
+              <span className="n">{i + 1}</span>
+              {s ? (
+                <>
+                  <span>{where(s.patch)}</span>
+                  <button className="x" onClick={() => props.setShots(props.shots.filter((_, k) => k !== i))} aria-label="remove">
+                    ✕
+                  </button>
+                </>
+              ) : (
+                <span className="muted">click the room</span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <button className="primary wide fire" disabled={props.busy || !props.shots.length} onClick={props.onFire}>
+        🎯 Fire {props.shots.length || ""} shot{props.shots.length === 1 ? "" : "s"} ({SEEK_COST} seeds)
+      </button>
+      <button className="link center" onClick={props.onCancel}>
+        Cancel
+      </button>
     </div>
   );
 }
 
-function Feed({ view }: { view: View }) {
-  return (
-    <div className="card feed">
-      <h3>Garden news</h3>
-      <ul>
-        {view.feed.slice(0, 12).map((f) => (
-          <li key={f.id} className={f.kind}>
-            {f.text}
-          </li>
-        ))}
-        {view.feed.length === 0 && <li>Quiet for now…</li>}
-      </ul>
-    </div>
-  );
-}
-
-function ResultModal({ res, onClose }: { res: { tile: number; pounce: boolean; r: ProbeResult }; onClose: () => void }) {
-  const { r, tile } = res;
-  const caught = r.caught.length > 0;
+function Results({ res, onDone }: { res: { shots: Shot[]; r: SeekResult }; onDone: () => void }) {
+  const { r, shots } = res;
   const total = r.caught.reduce((a, c) => a + c.bounty, 0);
+  const rustled = shots.map((s, k) => ({ s, k })).filter(({ k }) => r.rustles & (1 << k));
   return (
-    <div className="modal" onClick={onClose}>
-      <div className={`modal-card ${caught ? "pop" : ""}`}>
-        {caught ? (
-          <>
-            <div className="sprites">
-              {r.caught.map((c, i) => (
-                <Sprite key={i} skin={c.skin >= 0 ? c.skin : terrainAt(tile)} size={110} mood="caught" />
-              ))}
-            </div>
-            <h2>Caught {r.caught.length > 1 ? `${r.caught.length} Blendlings` : "one"}!</h2>
-            <p>
-              You found {r.caught.length > 1 ? "them" : "it"} at {tileName(tile)} and took <b>{total} seeds</b>.
-            </p>
-          </>
-        ) : r.rustle ? (
-          <>
-            <div className="big">✨</div>
-            <h2>Something rustled at {tileName(tile)}…</h2>
-            <p>
-              A camouflaged Blendling is here. <b>Only you know.</b> Pounce on it before it slips away.
-            </p>
-          </>
-        ) : (
-          <>
-            <div className="big">🍃</div>
-            <h2>Nothing at {tileName(tile)}</h2>
-            <p>Your fee went to the hiders. Nobody else learned where you looked.</p>
-          </>
-        )}
-        <button className="primary">Continue</button>
-      </div>
+    <div className="card result">
+      {r.caught.length ? (
+        <>
+          <div className="big">🎉</div>
+          <h2>
+            Splat! You caught {r.caught.length} Blendling{r.caught.length > 1 ? "s" : ""}
+          </h2>
+          <p className="muted">+{total} seeds. Their spot and paint job are now revealed to everyone.</p>
+          <ul className="caught">
+            {r.caught.map((c, i) => (
+              <li key={i}>
+                <span className="swatch" style={{ background: css(c.paint) }} /> {c.name} on the {where(c.patch).toLowerCase()} · {c.bounty}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <>
+          <div className="big">🍃</div>
+          <h2>All shots missed</h2>
+          <p className="muted">Your fee went to the hiders. Nobody else learned where you aimed.</p>
+        </>
+      )}
+      {rustled.length > 0 && (
+        <p className="rustle">
+          ✨ Shot{rustled.length > 1 ? "s" : ""} {rustled.map((x) => `#${x.k + 1}`).join(", ")} landed on a surface where someone is hiding. Only you
+          know this. Come back and aim closer.
+        </p>
+      )}
+      <button className="primary wide" onClick={onDone}>
+        Back to the room
+      </button>
     </div>
   );
 }
 
-function ConnectCard({ onConnect, busy }: { onConnect: () => Promise<void>; busy: boolean }) {
-  const ok = LiveGame.available();
+function Connect({ onConnect, busy }: { onConnect: () => Promise<void>; busy: boolean }) {
   return (
-    <div className="card center">
-      <h2>Play on Sepolia</h2>
-      {ok ? (
+    <div className="card">
+      <h3>Play on Sepolia</h3>
+      {LiveGame.available() ? (
         <>
-          <p>Connect a wallet on Ethereum Sepolia. You will sign one message to read your private skin, spot and rustles.</p>
-          <button className="primary" disabled={busy} onClick={() => onConnect().catch(() => {})}>
+          <p className="muted">Connect a wallet on Ethereum Sepolia. You will sign one message so you can read your own spot, paint and rustles.</p>
+          <button className="primary wide" disabled={busy} onClick={() => onConnect().catch(() => {})}>
             Connect wallet
           </button>
         </>
       ) : !CONTRACT ? (
-        <p>This build has no contract address. Set VITE_CONTRACT_ADDRESS and rebuild. The practice garden still works.</p>
+        <p className="muted">This build has no contract address yet. Practice mode works offline.</p>
       ) : (
-        <p>No browser wallet found. Install MetaMask or Rabby, or play the practice garden.</p>
+        <p className="muted">No browser wallet found. Install MetaMask or Rabby, or play Practice.</p>
       )}
     </div>
   );
 }
 
-function Help({ onClose }: { onClose: () => void }) {
+function Intro({ first, onClose }: { first: boolean; onClose: () => void }) {
   return (
-    <div className="modal" onClick={onClose}>
+    <div className="modal intro" onClick={onClose}>
       <div className="modal-card help" onClick={(e) => e.stopPropagation()}>
-        <h2>How to play</h2>
+        {first && <div className="title">Blendlings</div>}
+        <h2>{first ? "Paint yourself. Vanish." : "How to play"}</h2>
         <ol>
           <li>
-            <b>Hatch.</b> Your egg gets a random skin colour, drawn encrypted onchain. Only you can see it.
+            <b>Hide, 120 seconds.</b> Walk the 3D Atelier, stick to any surface, and paint your body to match it: colour, brightness
+            and pattern. Your spot and paint are encrypted in your browser before they touch the chain.
           </li>
           <li>
-            <b>Hide.</b> Pick a tile. On a tile of your colour you are <i>camouflaged</i>. Elsewhere you are <i>exposed</i>, but
-            seekers may not expect you there. Your spot is encrypted.
-          </li>
-          <li>
-            <b>Earn.</b> Every search anyone makes pays a fee to all hiders. Slip away any time with your bounty. Your spot is
+            <b>Earn.</b> Every seeker pays a fee to everyone hiding. Slip away whenever you like. If you were never caught, your spot is
             never revealed.
           </li>
           <li>
-            <b>Seek.</b> <i>Peek</i> is cheap and catches exposed Blendlings. On a camouflaged one it only <i>rustles</i>, and
-            only you see that. <i>Pounce</i> costs more and catches anything on the tile.
+            <b>Seek, 120 seconds, 5 paint shots.</b> Mark where you think Blendlings hide and fire. The contract checks your encrypted
+            shots against every encrypted hider. Bad paint jobs are caught from further away; a perfect one needs a shot within one
+            cell.
+          </li>
+          <li>
+            <b>Rustles.</b> A shot that lands on a surface where someone hides gives you a private rustle. Only you see it.
           </li>
         </ol>
-        <p className="fine">
-          Why it needs FHE: the contract checks your search against every hidden Blendling while everything stays encrypted.
-          No server, no admin and no block explorer knows where anyone is. A catch is proven with a decryption proof.
+        <p className="muted small">
+          Why FHE: hide-and-seek on a public chain is over the moment someone opens a block explorer. Here the contract compares
+          ciphertexts, so nobody, not the server, not the deployer and not other players, knows where anyone is.
         </p>
-        <button className="primary" onClick={onClose}>
-          Let's play
+        <button className="primary wide" onClick={onClose}>
+          {first ? "Enter the Atelier" : "Got it"}
         </button>
       </div>
     </div>

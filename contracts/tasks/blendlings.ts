@@ -4,9 +4,9 @@ import { task } from "hardhat/config";
 task("blendlings:status", "Prints the public state of the deployed Blendlings garden").setAction(async (_args, hre) => {
   const { address } = await hre.deployments.get("Blendlings");
   const game = await hre.ethers.getContractAt("Blendlings", address);
-  const [slots, pending, probes] = await Promise.all([game.getSlots(), game.pendingProbes(), game.probeCount()]);
+  const [slots, pending, probes] = await Promise.all([game.getSlots(), game.pendingSeeks(), game.seekCount()]);
   console.log(`Blendlings at ${address}`);
-  console.log(`probes: ${probes}, pending: ${pending}`);
+  console.log(`seeks: ${probes}, pending: ${pending}`);
   slots.owners.forEach((o, i) => {
     if (!/^0x0+$/.test(o)) console.log(`  slot ${i}: ${o} bounty ${slots.bounties[i]}`);
   });
