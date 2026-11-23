@@ -1,6 +1,8 @@
 // The 3D room: Three.js scene, camera, picking, Blendling models, shot markers and reveals.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { CELLS, PATCHES, PROPS, ROOM, cellAt, cellPoint, paintHsl, type Patch, type V3 } from "../game/room.ts";
 
 export type Pick = { patch: number; cell: number };
@@ -135,13 +137,19 @@ export class Room {
   private actors = new THREE.Group();
   private idleSpin = true;
   private keys = new Set<string>();
+  private notes = new THREE.Group();
+  private walk = false;
+  private yaw = 0;
+  private pitch = 0;
+  private eye = 1.55;
+  onWalkChange?: (on: boolean, locked: boolean) => void;
   onPick?: (p: Pick, point: THREE.Vector3) => void;
   onHover?: (p: Pick | null) => void;
   hoverEnabled = false;
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -160,7 +168,7 @@ export class Room {
     this.controls.addEventListener("start", () => (this.idleSpin = false));
 
     this.build();
-    this.scene.add(this.markers, this.actors);
+    this.scene.add(this.markers, this.actors, this.notes);
 
     this.hoverMarker = new THREE.Mesh(
       new THREE.RingGeometry(0.42, 0.5, 32),
@@ -172,10 +180,23 @@ export class Room {
 
     const el = this.renderer.domElement;
     let down: { x: number; y: number } | null = null;
-    el.addEventListener("pointerdown", (e) => (down = { x: e.clientX, y: e.clientY }));
+    el.addEventListener("pointerdown", (e) => {
+      if (this.walk && document.pointerLockElement !== el) {
+        el.requestPointerLock?.();
+        down = null;
+        return;
+      }
+      down = { x: e.clientX, y: e.clientY };
+    });
     el.addEventListener("pointerup", (e) => {
-      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) this.handlePick(e);
+      if (down && (this.isLocked() || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6)) this.handlePick(e);
       down = null;
+    });
+    document.addEventListener("pointerlockchange", () => this.onWalkChange?.(this.walk, this.isLocked()));
+    el.addEventListener("mousemove", (e) => {
+      if (!this.isLocked()) return;
+      this.yaw -= e.movementX * 0.0022;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.0022, -1.35, 1.35);
     });
     el.addEventListener("pointermove", (e) => this.handleHover(e));
     el.addEventListener("pointerleave", () => {
@@ -185,7 +206,7 @@ export class Room {
 
     const onKey = (e: KeyboardEvent, down: boolean) => {
       const k = e.key.toLowerCase();
-      if (!["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "q", "e"].includes(k)) return;
+      if (!["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "q", "e", "shift"].includes(k)) return;
       if ((e.target as HTMLElement)?.tagName === "INPUT") return;
       if (down) {
         this.keys.add(k);
@@ -213,40 +234,122 @@ export class Room {
 
   private build() {
     const s = this.scene;
-    s.background = new THREE.Color(0x15241c);
-    s.fog = new THREE.Fog(0x15241c, 12, 22);
+    s.background = new THREE.Color(0x101a14);
 
-    s.add(new THREE.HemisphereLight(0xfff4e0, 0x3a2a1a, 1.1));
-    const sun = new THREE.DirectionalLight(0xfff1d6, 1.6);
-    sun.position.set(-3, 7, 5);
+    // Soft image-based light so painted surfaces read the same everywhere
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    s.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    s.environmentIntensity = 0.35;
+
+    s.add(new THREE.HemisphereLight(0xfff6e8, 0x4a3524, 0.55));
+    const sun = new THREE.DirectionalLight(0xffe7c2, 2.4);
+    sun.position.set(3.5, 6.5, 9);
+    sun.target.position.set(-0.5, 0, -1);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = sun.shadow.camera.bottom = -7;
-    sun.shadow.camera.right = sun.shadow.camera.top = 7;
-    sun.shadow.bias = -0.0005;
-    s.add(sun);
-    const lamp = new THREE.PointLight(0xffc977, 6, 6, 1.6);
-    lamp.position.set(-4.2, 2.1, -1.2);
+    sun.shadow.mapSize.set(1536, 1536);
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -8;
+    sun.shadow.camera.right = sun.shadow.camera.top = 8;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.02;
+    sun.shadow.radius = 4;
+    s.add(sun, sun.target);
+    const lamp = new THREE.PointLight(0xffc477, 7, 7, 1.5);
+    lamp.position.set(-4.2, 2.15, -1.2);
     s.add(lamp);
+    const pendant = new THREE.PointLight(0xfff0d8, 5, 9, 1.4);
+    pendant.position.set(0, 3.2, 0);
+    s.add(pendant);
 
-    // Shell: ceiling and front wall (not hideable)
-    const neutral = new THREE.MeshStandardMaterial({ color: 0xe9e1d3, roughness: 0.95 });
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.w, ROOM.d), neutral);
+    const decor = (m: THREE.Mesh, shadow = true) => {
+      m.userData.decor = true;
+      m.castShadow = shadow;
+      m.receiveShadow = true;
+      s.add(m);
+      return m;
+    };
+    const mat = (color: number | string, roughness = 0.85, extra: THREE.MeshStandardMaterialParameters = {}) =>
+      new THREE.MeshStandardMaterial({ color, roughness, ...extra });
+
+    // Ceiling with beams
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.w, ROOM.d), mat(0xf1ebe0, 0.95));
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.y = ROOM.h;
-    s.add(ceiling);
-    const front = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.w, ROOM.h), new THREE.MeshStandardMaterial({ color: 0xcdbfa8, roughness: 0.95 }));
+    decor(ceiling, false);
+    for (const z of [-3, 0, 3]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(ROOM.w, 0.18, 0.22), mat(0x7a5432, 0.7));
+      beam.position.set(0, ROOM.h - 0.09, z);
+      decor(beam);
+    }
+    // Pendant lamp
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.6), mat(0x222222));
+    cord.position.set(0, ROOM.h - 0.3, 0);
+    decor(cord, false);
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.3, 24, 1, true), mat(0x2f4a3a, 0.5, { side: THREE.DoubleSide }));
+    shade.position.set(0, ROOM.h - 0.68, 0);
+    decor(shade, false);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.08, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfff3d1 }));
+    bulb.position.set(0, ROOM.h - 0.78, 0);
+    decor(bulb, false);
+
+    // Front wall with a window and a door (not hideable)
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.w, ROOM.h), mat(0xd9ccb6, 0.95));
     front.position.set(0, ROOM.h / 2, ROOM.d / 2);
     front.rotation.y = Math.PI;
-    s.add(front);
-    // a window on the front wall
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.4), new THREE.MeshBasicMaterial({ color: 0xbfe3ff }));
-    win.position.set(1.5, 2.4, ROOM.d / 2 - 0.01);
-    win.rotation.y = Math.PI;
-    s.add(win);
+    decor(front, false);
+    const sky = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.6, 1.6),
+      new THREE.MeshBasicMaterial({ color: 0xcfeaff }),
+    );
+    sky.position.set(1.6, 2.35, ROOM.d / 2 - 0.02);
+    sky.rotation.y = Math.PI;
+    decor(sky, false);
+    const frameMat = mat(0xf7f3ea, 0.6);
+    for (const [w, h, x, y] of [
+      [2.8, 0.1, 1.6, 3.2],
+      [2.8, 0.1, 1.6, 1.5],
+      [0.1, 1.8, 0.25, 2.35],
+      [0.1, 1.8, 2.95, 2.35],
+      [0.06, 1.6, 1.6, 2.35],
+      [2.6, 0.06, 1.6, 2.35],
+    ] as const) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), frameMat);
+      b.position.set(x, y, ROOM.d / 2 - 0.04);
+      decor(b, false);
+    }
+    const door = new THREE.Mesh(new RoundedBoxGeometry(1.2, 2.3, 0.08, 3, 0.03), mat(0x8a5a35, 0.6));
+    door.position.set(-2.8, 1.15, ROOM.d / 2 - 0.04);
+    decor(door, false);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 10), mat(0xd9b45a, 0.3, { metalness: 0.8 }));
+    knob.position.set(-2.35, 1.1, ROOM.d / 2 - 0.1);
+    decor(knob, false);
+    // Picture frames on the front wall
+    for (const [x, c] of [[-0.9, 0xe2649a], [4.0, 0x4fae5a]] as const) {
+      const f = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.05), mat(0x3b2a1e, 0.5));
+      f.position.set(x, 2.4, ROOM.d / 2 - 0.03);
+      decor(f, false);
+      const art = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.44), mat(c, 0.9));
+      art.position.set(x, 2.4, ROOM.d / 2 - 0.06);
+      art.rotation.y = Math.PI;
+      decor(art, false);
+    }
+    // Baseboards (do not block shots: decor is ignored by picking)
+    const base = mat(0xf3ede2, 0.6);
+    for (const [w, d, x, z] of [
+      [ROOM.w, 0.04, 0, -ROOM.d / 2 + 0.02],
+      [0.04, ROOM.d, -ROOM.w / 2 + 0.02, 0],
+      [0.04, ROOM.d, ROOM.w / 2 - 0.02, 0],
+      [ROOM.w, 0.04, 0, ROOM.d / 2 - 0.02],
+    ] as const) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), base);
+      b.position.set(x, 0.05, z);
+      decor(b, false);
+    }
 
+    // Furniture bodies, softened
     for (const p of PROPS) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(...p.size), new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.8 }));
+      const r = Math.min(0.04, Math.min(...p.size) / 4);
+      const geo = Math.min(...p.size) > 0.09 ? new RoundedBoxGeometry(p.size[0], p.size[1], p.size[2], 3, r) : new THREE.BoxGeometry(...p.size);
+      const m = new THREE.Mesh(geo, mat(p.color, 0.75));
       m.position.set(...p.center);
       m.castShadow = true;
       m.receiveShadow = true;
@@ -279,12 +382,41 @@ export class Room {
     this.camera.updateProjectionMatrix();
   }
 
+  // Adaptive quality: if frames are slow, drop resolution, then shadows.
+  private slowFrames = 0;
+  private quality = 2;
+  private adapt(raw: number) {
+    if (this.quality === 0) return;
+    this.slowFrames = raw > 0.045 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 1);
+    if (this.slowFrames < 45) return;
+    this.slowFrames = 0;
+    this.quality--;
+    if (this.quality === 1) this.renderer.setPixelRatio(1);
+    if (this.quality === 0) {
+      this.renderer.shadowMap.enabled = false;
+      this.scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+        if (m) m.needsUpdate = true;
+      });
+    }
+    this.resize();
+  }
+
   private tick() {
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const raw = this.clock.getDelta();
+    this.adapt(raw);
+    const dt = Math.min(raw, 0.05);
     const t = this.clock.elapsedTime;
-    if (this.idleSpin) {
+    if (this.idleSpin && !this.walk) {
       const a = t * 0.06;
       this.camera.position.set(Math.sin(a) * 4.2, 2.6, Math.cos(a) * 4.2);
+    }
+    if (this.walk) {
+      this.tickWalk(dt);
+      this.animations = this.animations.filter((a) => a(t, dt));
+      if (this.hoverEnabled && this.isLocked()) this.hoverAt(0, 0);
+      this.renderer.render(this.scene, this.camera);
+      return;
     }
     if (this.keys.size) {
       const fwd = new THREE.Vector3();
@@ -319,13 +451,89 @@ export class Room {
     this.renderer.render(this.scene, this.camera);
   }
 
+  private isLocked() {
+    return document.pointerLockElement === this.renderer.domElement;
+  }
+
+  private tickWalk(dt: number) {
+    const has = (...ks: string[]) => ks.some((k) => this.keys.has(k));
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const mv = new THREE.Vector3();
+    if (has("w", "arrowup")) mv.add(fwd);
+    if (has("s", "arrowdown")) mv.sub(fwd);
+    if (has("d", "arrowright")) mv.add(right);
+    if (has("a", "arrowleft")) mv.sub(right);
+    if (mv.lengthSq()) mv.normalize().multiplyScalar((has("shift") ? 4 : 2.3) * dt);
+    if (has("q")) this.eye = Math.max(0.45, this.eye - 1.8 * dt);
+    if (has("e")) this.eye = Math.min(2.4, this.eye + 1.8 * dt);
+    const pos = this.camera.position;
+    const blocked = (x: number, z: number) =>
+      Math.abs(x) > ROOM.w / 2 - 0.3 ||
+      Math.abs(z) > ROOM.d / 2 - 0.3 ||
+      PROPS.some(
+        (b) =>
+          b.center[1] - b.size[1] / 2 < this.eye &&
+          b.center[1] + b.size[1] / 2 > this.eye - 1.4 &&
+          Math.abs(x - b.center[0]) < b.size[0] / 2 + 0.22 &&
+          Math.abs(z - b.center[2]) < b.size[2] / 2 + 0.22 &&
+          Math.min(b.size[0], b.size[2]) > 0.2,
+      );
+    if (!blocked(pos.x + mv.x, pos.z)) pos.x += mv.x;
+    if (!blocked(pos.x, pos.z + mv.z)) pos.z += mv.z;
+    pos.y += (this.eye - pos.y) * Math.min(1, dt * 10);
+    this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ"));
+  }
+
+  /** First-person walking (desktop). Click the view to look around; Esc releases the mouse. */
+  setWalk(on: boolean) {
+    if (on === this.walk) return;
+    this.walk = on;
+    this.idleSpin = false;
+    this.controls.enabled = !on;
+    if (on) {
+      const p = this.camera.position;
+      p.set(THREE.MathUtils.clamp(p.x, -3.5, 3.5), this.eye, THREE.MathUtils.clamp(p.z, -3.5, 3.5));
+      const dir = this.controls.target.clone().sub(p);
+      this.yaw = Math.atan2(-dir.x, -dir.z);
+      this.pitch = 0;
+    } else {
+      if (this.isLocked()) document.exitPointerLock();
+      const dir = new THREE.Vector3();
+      this.camera.getWorldDirection(dir);
+      this.controls.target.copy(this.camera.position).add(dir.multiplyScalar(1.5));
+    }
+    this.onWalkChange?.(on, this.isLocked());
+  }
+
+  get walking() {
+    return this.walk;
+  }
+
+  private hoverAt(nx: number, ny: number) {
+    const p = this.pickAt(nx, ny);
+    if (!p) {
+      this.hoverMarker.visible = false;
+      this.onHover?.(null);
+      return;
+    }
+    this.orientMarker(this.hoverMarker, PATCHES[p.patch], p.cell, 0.02);
+    this.hoverMarker.visible = true;
+    this.onHover?.({ patch: p.patch, cell: p.cell });
+  }
+
   private pick(e: PointerEvent): (Pick & { point: THREE.Vector3; normal: THREE.Vector3 }) | null {
+    if (this.isLocked()) return this.pickAt(0, 0);
     const r = this.renderer.domElement.getBoundingClientRect();
-    this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    return this.pickAt(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  }
+
+  private pickAt(nx: number, ny: number): (Pick & { point: THREE.Vector3; normal: THREE.Vector3 }) | null {
+    this.pointer.set(nx, ny);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(this.scene.children, true);
     for (const h of hits) {
-      if (h.object === this.hoverMarker || this.markers.children.includes(h.object) || isDescendant(h.object, this.actors)) continue;
+      if (h.object.userData.decor || h.object === this.hoverMarker || isDescendant(h.object, this.markers) || isDescendant(h.object, this.actors) || isDescendant(h.object, this.notes)) continue;
       const id = h.object.userData.patch;
       if (id === undefined) return null; // a prop body or the shell blocks the view
       const patch = PATCHES[id];
@@ -341,7 +549,7 @@ export class Room {
   }
 
   private handleHover(e: PointerEvent) {
-    if (!this.hoverEnabled) return;
+    if (!this.hoverEnabled || this.isLocked()) return;
     const p = this.pick(e);
     if (!p) {
       this.hoverMarker.visible = false;
@@ -405,12 +613,47 @@ export class Room {
         return k < 1;
       });
     }
+    const phase = Math.random() * 6;
+    const born = performance.now();
+    this.animations.push((t) => {
+      if (!g.parent && performance.now() - born > 50) return false;
+      if (!opts.pop || performance.now() - born > 700) g.scale.y = g.scale.x * (1 + Math.sin(t * 2.2 + phase) * 0.03);
+      return true;
+    });
     this.actors.add(g);
     return g;
   }
 
   clearMarkers() {
     this.markers.clear();
+  }
+
+  /** The seeker's private memory: earlier misses and rustles, drawn only on their own screen. */
+  setNotes(notes: { patch: number; cell: number; kind: "miss" | "rustle" }[]) {
+    this.notes.clear();
+    const rustled = new Set<number>();
+    for (const n of notes) {
+      const p = PATCHES[n.patch];
+      if (n.kind === "rustle" && !rustled.has(n.patch)) {
+        rustled.add(n.patch);
+        const outline = new THREE.LineLoop(
+          new THREE.BufferGeometry().setFromPoints(
+            [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) =>
+              v3(p.center).add(v3(p.u).multiplyScalar(a * p.hu * 0.97)).add(v3(p.v).multiplyScalar(b * p.hv * 0.97)).add(v3(p.normal).multiplyScalar(0.015)),
+            ),
+          ),
+          new THREE.LineDashedMaterial({ color: 0x9be7ff, dashSize: 0.12, gapSize: 0.08, depthTest: false, transparent: true }),
+        );
+        outline.computeLineDistances();
+        outline.renderOrder = 8;
+        this.notes.add(outline);
+      }
+      const mark = labelSprite(n.kind === "rustle" ? "?" : "×", n.kind === "rustle" ? "#9be7ff" : "#bbbbbb");
+      mark.position.copy(v3(cellPoint(p, n.cell, 0.12)));
+      mark.scale.setScalar(0.22);
+      (mark.material as THREE.SpriteMaterial).opacity = n.kind === "rustle" ? 0.95 : 0.6;
+      this.notes.add(mark);
+    }
   }
 
   /** A target ring where a shot will land. */
@@ -516,6 +759,7 @@ export class Room {
     this.renderer.domElement.style.filter = on ? "grayscale(1) brightness(0.65) contrast(1.1)" : "";
     this.actors.visible = !on;
     this.markers.visible = !on;
+    this.notes.visible = !on;
   }
 }
 

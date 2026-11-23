@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as E from "../game/engine.ts";
 import { PATCHES, camoError, catchRadius } from "../game/room.ts";
-import { LiveGame, type LiveState, type Step } from "../chain/live.ts";
+import { LiveGame, type Leader, type LiveState, type Step } from "../chain/live.ts";
 import { connectLiveGame } from "../chain/browser.ts";
 
 export type Mode = "practice" | "sepolia";
@@ -24,6 +24,7 @@ export type View = {
   canRefill: boolean;
   othersHiding: number;
   roomFull: boolean;
+  leaders: Leader[];
 };
 
 export type Actions = {
@@ -122,6 +123,10 @@ export function useGame(mode: Mode) {
       canRefill: E.canRefill(w),
       othersHiding: E.others(w, E.ME),
       roomFull: w.slots.every(Boolean),
+      leaders: Object.entries(w.players)
+        .map(([k, p]) => ({ name: p.name, catches: p.catches, escapes: p.escapes, earned: p.seeds - E.START_SEEDS, me: k === E.ME }))
+        .sort((a, b) => b.catches * 3 + b.escapes - (a.catches * 3 + a.escapes) || b.earned - a.earned)
+        .slice(0, 6),
     };
   } else {
     const l = liveState;
@@ -143,6 +148,7 @@ export function useGame(mode: Mode) {
       canRefill: (l?.seeds ?? 0) < E.SEEK_COST,
       othersHiding: slots.filter((x) => x && !x.mine).length,
       roomFull: slots.every(Boolean),
+      leaders: l?.leaders ?? [],
     };
   }
 

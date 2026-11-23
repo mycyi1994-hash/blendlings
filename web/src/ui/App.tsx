@@ -4,6 +4,11 @@ import { HUES, PATCHES, PATTERNS, SHADES, isBlocked, paintHsl } from "../game/ro
 import { CONTRACT, walletAvailable } from "../chain/browser.ts";
 import { Room, type Pick } from "../three/scene.ts";
 import { grade, useGame, type Mode, type View } from "./useGame.ts";
+import { isMuted, setMuted, sfx } from "./sfx.ts";
+
+type Note = { patch: number; cell: number; kind: "miss" | "rustle"; at: number };
+const NOTES_MAX = 24;
+const touch = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
 
 type Screen = "lobby" | "hide" | "seek" | "results";
 
@@ -31,11 +36,33 @@ export default function App() {
   const [result, setResult] = useState<{ shots: Shot[]; r: SeekResult } | null>(null);
   const [deadline, setDeadline] = useState(0);
   const [now, setNow] = useState(Date.now());
+  const [muted, setMutedState] = useState(isMuted());
+  const [walk, setWalk] = useState<{ on: boolean; locked: boolean }>({ on: false, locked: false });
+
+  // The seeker's private memory of earlier shots: kept in this browser only.
+  const notesKey = `blendlings:notes:${mode}:${CONTRACT}:${view.account ?? "practice"}`;
+  const [notes, setNotes] = useState<Note[]>([]);
+  useEffect(() => {
+    try {
+      setNotes(mode === "practice" ? [] : JSON.parse(localStorage.getItem(notesKey) ?? "[]"));
+    } catch {
+      setNotes([]);
+    }
+  }, [notesKey, mode]);
+  const saveNotes = (n: Note[]) => {
+    setNotes(n);
+    try {
+      if (mode !== "practice") localStorage.setItem(notesKey, JSON.stringify(n));
+    } catch {
+      /* ignore */
+    }
+  };
 
   useEffect(() => {
     if (!stage.current) return;
     const r = new Room(stage.current);
     room.current = r;
+    r.onWalkChange = (on, locked) => setWalk({ on, locked });
     (window as any).__room = r;
     return () => r.dispose();
   }, []);
@@ -45,6 +72,13 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
   const left = Math.max(0, Math.ceil((deadline - now) / 1000));
+  const lastTick = useRef(0);
+  useEffect(() => {
+    if ((screen === "hide" || screen === "seek") && left > 0 && left <= 10 && lastTick.current !== left) {
+      lastTick.current = left;
+      sfx.tick();
+    }
+  }, [left, screen]);
 
   const color = paint.hue * 4 + paint.shade;
 
@@ -54,6 +88,7 @@ export default function App() {
     if (!r) return;
     r.setCipher(cipher && screen === "lobby");
     r.hoverEnabled = screen === "hide" || screen === "seek";
+    r.setNotes(screen === "lobby" || screen === "seek" ? notes : []);
     if (screen === "lobby") {
       r.clearMarkers();
       r.clearActors();
@@ -70,16 +105,24 @@ export default function App() {
       r.clearActors();
       shots.forEach((s, i) => r.addTarget(s.patch, s.cell, i + 1));
     }
-  }, [screen, spot, color, paint.pattern, shots, view.mine?.patch, view.mine?.cell, view.mine?.paint, cipher, view.mine, xray.length]);
+  }, [screen, spot, color, paint.pattern, shots, view.mine?.patch, view.mine?.cell, view.mine?.paint, cipher, view.mine, xray.length, notes]);
 
   const onPick = useCallback(
     (p: Pick) => {
-      if (screen === "hide") setSpot(p);
+      if (screen === "hide") {
+        setSpot(p);
+        sfx.click();
+      }
       if (screen === "seek")
         setShots((xs) => {
           const i = xs.findIndex((s) => s.patch === p.patch && s.cell === p.cell);
-          if (i >= 0) return xs.filter((_, k) => k !== i);
-          return xs.length >= SHOTS ? xs : [...xs, p];
+          if (i >= 0) {
+            sfx.unmark();
+            return xs.filter((_, k) => k !== i);
+          }
+          if (xs.length >= SHOTS) return xs;
+          sfx.mark();
+          return [...xs, p];
         });
     },
     [screen],
@@ -103,6 +146,7 @@ export default function App() {
     room.current?.stopIdle();
   };
   const backToLobby = () => {
+    room.current?.setWalk(false);
     setScreen("lobby");
     setResult(null);
     room.current?.overview();
@@ -113,6 +157,7 @@ export default function App() {
     const h: Hider = { patch: spot.patch, cell: spot.cell, paint: color, pattern: paint.pattern };
     try {
       await actions.hide(h);
+      sfx.lock();
       backToLobby();
     } catch {
       /* shown */
@@ -122,17 +167,30 @@ export default function App() {
   const fire = async () => {
     if (!shots.length) return;
     const fired = shots;
+    sfx.fire();
     try {
       const r = await actions.seek(fired);
+      room.current?.setWalk(false);
       setResult({ shots: fired, r });
       setScreen("results");
       const rm = room.current!;
       rm.clearMarkers();
       rm.clearActors();
+      const kinds = fired.map((s, k) => (r.caught.some((c) => c.patch === s.patch) ? "hit" : r.rustles & (1 << k) ? "rustle" : "miss") as "hit" | "rustle" | "miss");
       fired.forEach((s, k) => {
-        const hit = r.caught.some((c) => c.patch === s.patch);
-        rm.splat(s.patch, s.cell, hit ? "hit" : r.rustles & (1 << k) ? "rustle" : "miss", k * 350);
+        rm.splat(s.patch, s.cell, kinds[k], k * 350);
+        sfx.splat(k * 0.35 + 0.45);
+        if (kinds[k] === "rustle") sfx.rustle(k * 0.35 + 0.6);
       });
+      const end = (fired.length * 350 + 500) / 1000;
+      if (r.caught.length) sfx.catch(end);
+      else setTimeout(() => sfx.miss(), end * 1000);
+      // remember misses and rustles privately; forget surfaces where we just caught someone
+      const caughtPatches = new Set(r.caught.map((c) => c.patch));
+      const fresh: Note[] = fired
+        .map((s, k) => ({ ...s, kind: kinds[k], at: Date.now() }))
+        .filter((n): n is Note => n.kind !== "hit" && !caughtPatches.has(n.patch));
+      saveNotes([...fresh, ...notes.filter((n) => !caughtPatches.has(n.patch))].slice(0, NOTES_MAX));
       setTimeout(() => {
         r.caught.forEach((c) => rm.addActor(c.paint, c.pattern, c.patch, c.cell, { pop: true, glow: true }));
         if (r.caught[0]) rm.focus(r.caught[0].patch, r.caught[0].cell);
@@ -158,6 +216,7 @@ export default function App() {
 
   useEffect(() => {
     if (!alert || !room.current) return;
+    sfx.caught();
     const r = room.current;
     r.clearActors();
     r.addActor(alert.hider.paint, alert.hider.pattern, alert.hider.patch, alert.hider.cell);
@@ -182,7 +241,21 @@ export default function App() {
             Click where you think they hide · <b>{SHOTS - shots.length}</b> shots left
           </div>
         )}
-        {(screen === "hide" || screen === "seek") && <div className="controls-hint">Drag to look · Scroll to zoom · WASD to move · Q/E down/up</div>}
+        {(screen === "hide" || screen === "seek") && (
+          <div className="controls-hint">
+            {walk.on
+              ? walk.locked
+                ? "Mouse to look · WASD walk · Shift run · Q/E crouch/stand · Click to select · Esc frees the mouse"
+                : "Click the view to look around"
+              : "Drag to look · Scroll to zoom · WASD to move · Q/E down/up"}
+          </div>
+        )}
+        {(screen === "hide" || screen === "seek") && !touch && (
+          <button className="walk-btn" onClick={() => room.current?.setWalk(!walk.on)}>
+            {walk.on ? "🛰 Orbit view" : "🚶 Walk in first person"}
+          </button>
+        )}
+        {walk.on && walk.locked && <div className="crosshair" />}
         {cipher && screen === "lobby" && (
           <div className="cipher-note">
             What the chain sees: an empty room. Every spot, paint job and shot is a ciphertext handle like 0x7f3a…c41e.
@@ -209,6 +282,16 @@ export default function App() {
           <button className="help-btn" onClick={() => setHelp(true)} aria-label="How to play">
             ?
           </button>
+          <button
+            className="help-btn"
+            onClick={() => {
+              setMuted(!muted);
+              setMutedState(!muted);
+            }}
+            aria-label={muted ? "Unmute" : "Mute"}
+          >
+            {muted ? "🔇" : "🔊"}
+          </button>
         </div>
 
         {needsWallet ? (
@@ -232,7 +315,16 @@ export default function App() {
             seeds={view.seeds}
           />
         ) : screen === "seek" ? (
-          <SeekPanel shots={shots} setShots={setShots} busy={!!busy} onFire={fire} onCancel={backToLobby} others={view.othersHiding} />
+          <SeekPanel
+            shots={shots}
+            setShots={setShots}
+            busy={!!busy}
+            onFire={fire}
+            onCancel={backToLobby}
+            others={view.othersHiding}
+            notes={notes.length}
+            onClearNotes={() => saveNotes([])}
+          />
         ) : screen === "results" && result ? (
           <Results res={result} onDone={backToLobby} />
         ) : (
@@ -241,7 +333,12 @@ export default function App() {
             busy={!!busy}
             onHide={startHide}
             onSeek={startSeek}
-            onSlip={() => actions.slipAway().catch(() => {})}
+            onSlip={() =>
+              actions
+                .slipAway()
+                .then(() => sfx.escape())
+                .catch(() => {})
+            }
             onResolve={() => actions.resolvePending().catch(() => {})}
             onRefill={() => actions.refill().catch(() => {})}
             onFocusMine={() => view.mine && room.current?.focus(view.mine.patch, view.mine.cell)}
@@ -406,6 +503,32 @@ function Lobby(props: {
         <p className="muted small">Bounties are public. Spots and paint are not. Every seek pays all hiders; a catch takes it all.</p>
       </div>
 
+      {view.leaders.some((l) => l.catches || l.escapes) && (
+        <div className="card">
+          <h3>Leaderboard</h3>
+          <table className="leaders">
+            <thead>
+              <tr>
+                <th />
+                <th>🎯 catches</th>
+                <th>🏃 escapes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.leaders.map((l, i) => (
+                <tr key={i} className={l.me ? "me" : ""}>
+                  <td>
+                    {["🥇", "🥈", "🥉"][i] ?? `${i + 1}.`} {l.name}
+                  </td>
+                  <td>{l.catches}</td>
+                  <td>{l.escapes}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       <div className="card feed">
         <h3>Room news</h3>
         <ul>
@@ -445,7 +568,7 @@ function HidePanel(props: {
             key={h}
             className={`sw ${paint.hue === h ? "on" : ""}`}
             style={{ background: css(h * 4 + paint.shade) }}
-            onClick={() => setPaint({ ...paint, hue: h })}
+            onClick={() => (setPaint({ ...paint, hue: h }), sfx.paint())}
             aria-label={`hue ${h}`}
           />
         ))}
@@ -457,7 +580,7 @@ function HidePanel(props: {
             key={s}
             className={`sw ${paint.shade === s ? "on" : ""}`}
             style={{ background: css(paint.hue * 4 + s) }}
-            onClick={() => setPaint({ ...paint, shade: s })}
+            onClick={() => (setPaint({ ...paint, shade: s }), sfx.paint())}
             aria-label={`shade ${s}`}
           />
         ))}
@@ -465,7 +588,7 @@ function HidePanel(props: {
       <label className="lbl">Pattern</label>
       <div className="patterns">
         {PATTERNS.map((p, i) => (
-          <button key={p} className={paint.pattern === i ? "on" : ""} onClick={() => setPaint({ ...paint, pattern: i })}>
+          <button key={p} className={paint.pattern === i ? "on" : ""} onClick={() => (setPaint({ ...paint, pattern: i }), sfx.paint())}>
             {p}
           </button>
         ))}
@@ -483,7 +606,16 @@ function HidePanel(props: {
   );
 }
 
-function SeekPanel(props: { shots: Shot[]; setShots: (s: Shot[]) => void; busy: boolean; onFire: () => void; onCancel: () => void; others: number }) {
+function SeekPanel(props: {
+  shots: Shot[];
+  setShots: (s: Shot[]) => void;
+  busy: boolean;
+  onFire: () => void;
+  onCancel: () => void;
+  others: number;
+  notes: number;
+  onClearNotes: () => void;
+}) {
   return (
     <div className="card">
       <h3>Hunt</h3>
@@ -511,6 +643,15 @@ function SeekPanel(props: { shots: Shot[]; setShots: (s: Shot[]) => void; busy: 
           );
         })}
       </ol>
+      {props.notes > 0 && (
+        <p className="muted small">
+          <span className="note-key">?</span> rustles and <span className="note-key grey">×</span> misses from your earlier hunts are marked in the
+          room. Only you see them.{" "}
+          <button className="link" onClick={props.onClearNotes}>
+            Clear
+          </button>
+        </p>
+      )}
       <button className="primary wide fire" disabled={props.busy || !props.shots.length} onClick={props.onFire}>
         🎯 Fire {props.shots.length || ""} shot{props.shots.length === 1 ? "" : "s"} ({SEEK_COST} seeds)
       </button>

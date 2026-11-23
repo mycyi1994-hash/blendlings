@@ -30,7 +30,10 @@ export type LiveState = {
   pendingSeeks: number;
   feed: FeedItem[];
   reveals: Reveal[];
+  leaders: Leader[];
 };
+
+export type Leader = { name: string; catches: number; escapes: number; earned: number; me: boolean };
 
 export type Step = (label: string) => void;
 
@@ -69,7 +72,7 @@ export class LiveGame {
       const n = (h: string) => Number(v[h.toLowerCase()]);
       mine = { patch: n(hs[0]), cell: n(hs[1]), paint: n(hs[2]), pattern: n(hs[3]), radius: n(hs[4]), bounty: Number(s.bounty) };
     }
-    const { feed, reveals } = await this.history();
+    const { feed, reveals, leaders } = await this.history();
     return {
       account: this.account,
       joined: p.joined,
@@ -82,6 +85,7 @@ export class LiveGame {
       pendingSeeks: Number(pending),
       feed,
       reveals,
+      leaders,
     };
   }
 
@@ -114,7 +118,7 @@ export class LiveGame {
   private name = (a: string) => (a.toLowerCase() === this.account.toLowerCase() ? "You" : short(a));
 
   /** Public event feed: only what anyone can see onchain. */
-  private async history(): Promise<{ feed: FeedItem[]; reveals: Reveal[] }> {
+  private async history(): Promise<{ feed: FeedItem[]; reveals: Reveal[]; leaders: Leader[] }> {
     const latest = await this.provider.getBlockNumber();
     const from = Math.max(this.deployBlock, latest - 45_000);
     const logs: EventLog[] = [];
@@ -124,11 +128,25 @@ export class LiveGame {
     }
     const feed: FeedItem[] = [];
     const reveals: Reveal[] = [];
+    const tally = new Map<string, Leader>();
+    const t = (a: string) => {
+      const k = a.toLowerCase();
+      if (!tally.has(k)) tally.set(k, { name: this.name(a), catches: 0, escapes: 0, earned: 0, me: k === this.account.toLowerCase() });
+      return tally.get(k)!;
+    };
     let id = 0;
     for (const l of logs) {
       const a = l.args;
       if (l.eventName === "Hid") feed.push({ id: ++id, kind: "hide", text: `${this.name(a.player)} vanished into the room.` });
       if (l.eventName === "Sought") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} fired a round of paint shots.` });
+      if (l.eventName === "SlippedAway") {
+        t(a.player).escapes++;
+        t(a.player).earned += Number(a.bounty);
+      }
+      if (l.eventName === "Caught") {
+        t(a.seeker).catches++;
+        t(a.seeker).earned += Number(a.bounty);
+      }
       if (l.eventName === "SlippedAway") feed.push({ id: ++id, kind: "escape", text: `${this.name(a.player)} slipped away with ${a.bounty} seeds.` });
       if (l.eventName === "Caught") {
         const r = await this.decodeCaught(a);
@@ -137,7 +155,8 @@ export class LiveGame {
         feed.push({ id: ++id, kind: "catch", text: `${this.name(a.seeker)} splattered ${this.name(a.hider)}'s Blendling${where} for ${a.bounty} seeds.` });
       }
     }
-    return { feed: feed.reverse().slice(0, 60), reveals: reveals.reverse().slice(0, 8) };
+    const leaders = [...tally.values()].sort((x, y) => y.earned - x.earned).slice(0, 6);
+    return { feed: feed.reverse().slice(0, 60), reveals: reveals.reverse().slice(0, 8), leaders };
   }
 
   private async send(p: Promise<any>, step: Step, label = "Waiting for the block…") {

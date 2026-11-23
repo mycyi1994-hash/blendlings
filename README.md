@@ -49,6 +49,10 @@ Nobody, including the deployer, ever sees where an uncaught Blendling is. Hiders
    - sloppy → radius 3 (anywhere on that surface).
    Catches take the whole bounty and reveal the hider's spot and paint job to everyone.
 4. **Rustles.** A shot that lands on a surface where someone hides gives you a private rustle. Only you can decrypt it.
+   Your earlier rustles and misses stay marked in the room on your screen only, so you can come back and aim closer.
+
+**Also in the box:** first-person walk mode (desktop: WASD, Shift to run, Q/E to crouch and stand), synthesized sound
+effects with a mute toggle, a leaderboard built from public events, and adaptive render quality for weaker devices.
 
 ### Decisions that make it a game
 
