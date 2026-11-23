@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Copies this folder into a fresh git repository, ready to push to a new public GitHub repo.
-# Usage: ./export-repo.sh ../blendlings-game   (the name must not contain "Zama")
+# Copies the committed contents of this folder into a fresh git repository, ready to push to a new public GitHub repo.
+# Usage: ./export-repo.sh ../blendlings-game   (the repo name must not contain "Zama")
 set -euo pipefail
 dest="${1:?usage: ./export-repo.sh <new-folder>}"
 src="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$dest"
-rsync -a --exclude node_modules --exclude dist --exclude artifacts --exclude cache --exclude types \
-  --exclude fhevmTemp --exclude deployments --exclude 'public/fhe/*.wasm' "$src/" "$dest/"
+dest="$(cd "$dest" && pwd)"
+git -C "$src" archive HEAD . | tar -x -C "$dest"
 rm -f "$dest/export-repo.sh"
 cd "$dest"
 git init -q
