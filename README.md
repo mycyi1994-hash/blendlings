@@ -18,7 +18,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 
-![Key art: seven Blendlings hide in plain sight, an eighth just got splattered](docs/keyart.png)
+![Key art: seven Blendlings hide in plain sight, an eighth just got splattered](docs/keyart.jpg)
 
 *Key art rendered in Blender Cycles from the game's own room data, furniture and characters. Can you spot all eight?*
 
@@ -136,10 +136,10 @@ python3 scripts/sync-contract.py                     # room constants -> Blendli
 cd ..
 blender -b --python art/backdrop.py -- art/build/backdrop.png 96                       # view through the window
 blender -b --python art/room_assets.py -- art/room.json art/build/backdrop.png web/public/models/room.glb
-blender -b --python art/characters.py -- web/public/models web/public/img docs/keyart-cast.png
+blender -b --python art/characters.py -- web/public/models web/public/img docs/keyart-cast.jpg
 blender -b --python art/surfaces.py -- web/public/textures                              # pattern detail + normal maps
-blender -b --python art/keyart.py -- art/room.json web/public/models docs/keyart.png 128 wide
-blender -b --python art/keyart.py -- art/room.json web/public/models docs/keyart-closeup.png 128 closeup
+blender -b --python art/keyart.py -- art/room.json web/public/models docs/keyart.jpg 128 wide
+blender -b --python art/keyart.py -- art/room.json web/public/models docs/keyart-closeup.jpg 128 closeup
 ```
 
 | Asset | First Blender pass | Now |
@@ -161,8 +161,8 @@ Rules the scripts follow:
   Their `Skin` material is repainted live with the player's colour and pattern. Body shape is cosmetic only.
 - If any model fails to load, the game falls back to built-in shapes.
 
-![Close-up: two Blendlings, one on the armchair, one on the wall](docs/keyart-closeup.png)
-![The cast](docs/keyart-cast.png)
+![Close-up: two Blendlings, one on the armchair, one on the wall](docs/keyart-closeup.jpg)
+![The cast](docs/keyart-cast.jpg)
 
 ## Threat model and limits
 
