@@ -25,6 +25,7 @@ import math
 import os
 import struct
 import sys
+import time
 
 import bpy
 import bmesh
@@ -39,11 +40,11 @@ GLB = os.path.join(MODELS, "blendling.glb")
 SKIP = set(os.environ.get("MANNEQUIN_SKIP", "").split(","))  # dev shortcut: any of img, check, uv, cast
 FPS = 24
 R = math.radians
-T0 = __import__("time").time()
+T0 = time.time()
 
 
 def log(msg):
-    print(f"[{__import__('time').time() - T0:6.1f}s] {msg}", flush=True)
+    print(f"[{time.time() - T0:6.1f}s] {msg}", flush=True)
 
 
 def lin(hexstr):
@@ -315,8 +316,8 @@ def build():
 # ------------------------------------------------------------------------------------------------ posing
 # A pose spec maps bone -> either an Euler (degrees, XYZ) applied in armature axes relative to the parent's pose,
 # or {"aim": world direction} to point the bone along a direction in armature space.
-# "_ik": {side: (target(J) -> wrist position, pole direction)} places the hands with a two-bone arm IK, where J holds
-# the posed joint positions (J["knee.L"], ...). "_loc" shifts the hips (metres).
+# "_ik": {side: (target(J) -> wrist position, pole direction or None for "elbow out")} places the hands with a
+# two-bone arm IK, where J holds the posed joint positions (J["knee.L"], ...). "_loc" shifts the hips (metres).
 def sym(d):
     out = dict(d)
     for k, v in d.items():
@@ -714,9 +715,9 @@ def studio(scene, center, scale=1.0, transparent=True, size=(512, 512), samples=
         lo.rotation_euler = (center - lo.location).to_track_quat("-Z", "Y").to_euler()
         scene.collection.objects.link(lo)
 
-    light("Key", 170, 1.6, (1.8, -1.9, 2.4))
-    light("Fill", 35, 3.0, (-2.6, -1.6, 0.9))
-    light("Rim", 120, 1.2, (-1.0, 2.4, 1.9))
+    light("Key", 170, 1.6, (-1.6, -2.0, 2.4))
+    light("Fill", 40, 3.0, (2.8, -1.2, 0.9))
+    light("Rim", 130, 1.2, (1.2, 2.4, 1.9))
     world = bpy.data.worlds.new("W")
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs[0].default_value = (0.92, 0.94, 0.97, 1)
@@ -744,7 +745,7 @@ def studio(scene, center, scale=1.0, transparent=True, size=(512, 512), samples=
     return cam
 
 
-def frame_camera(cam, pts, view_dir, fill=0.86, lens=60, aspect=1.0):
+def frame_camera(cam, pts, view_dir, fill=0.86, lens=80, aspect=1.0):
     """Look along -view_dir and fit the points to `fill` of the frame, centred (iterative perspective fit)."""
     cam.data.lens = lens
     cam.data.sensor_fit = "AUTO"
@@ -936,7 +937,7 @@ if BUILD and "cast" not in SKIP:
         dict(Head=("ff9b54", "plain"), Torso=("7a4fa0", "plain"), Arms=("ffd166", "plain"), Legs=("ff9b54", "stripes")),
         dict(Head=("9ecbf2", "plain"), Torso=("f4f1e8", "plain"), Arms=("2b5fa8", "plain"), Legs=("2b5fa8", "plain")),
     ]
-    yaw = [-25, -35, -50, -10, -35, -72]
+    yaw = [-25, -30, -40, -10, -30, -100]
     x, all_pts, eyes = 0.0, [], None
     for i, p in enumerate(POSES):
         before_obj, before_act = set(bpy.data.objects), set(bpy.data.actions)
@@ -970,6 +971,7 @@ if BUILD and "cast" not in SKIP:
                 ev.to_mesh_clear()
             co = np.vstack([eval_points(o) for o in meshes])
             print("REIMPORT stand bounds", co.min(0).round(3).tolist(), co.max(0).round(3).tolist(), "eyes", eyes)
+        rig.rotation_mode = "XYZ"  # the importer leaves objects in quaternion mode
         rig.rotation_euler = (0, 0, R(yaw[i]))
         co = np.vstack([eval_points(o) for o in meshes])
         w = co[:, 0].max() - co[:, 0].min()

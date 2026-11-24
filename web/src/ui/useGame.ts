@@ -215,6 +215,12 @@ export function useGame(mode: Mode) {
     ? world.current.slots.filter((s): s is E.Slot => !!s && s.owner !== E.ME)
     : [];
 
+  // Practice-only test hook: the simulated room (bots' spots are local data in practice mode).
+  if (mode === "practice" && typeof window !== "undefined") {
+    (window as any).__world = world.current;
+    (window as any).__patches = PATCHES;
+  }
+
   return { view, actions, busy, error, setError, alert, setAlert, xray };
 }
 

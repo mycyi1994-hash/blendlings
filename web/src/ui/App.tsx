@@ -925,7 +925,8 @@ function SeekPanel(props: {
 function Results({ res, onDone }: { res: { shots: Shot[]; r: SeekResult }; onDone: () => void }) {
   const { r, shots } = res;
   const total = r.caught.reduce((a, c) => a + c.bounty, 0);
-  const rustled = shots.map((s, k) => ({ s, k })).filter(({ k }) => r.rustles & (1 << k));
+  const caughtOn = new Set(r.caught.map((c) => c.patch));
+  const rustled = shots.map((s, k) => ({ s, k })).filter(({ s, k }) => r.rustles & (1 << k) && !caughtOn.has(s.patch));
   return (
     <div className="card result">
       {r.caught.length ? (

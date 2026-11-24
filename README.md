@@ -222,8 +222,9 @@ hide, which is useful for recording demos. `?relaxed` gives five times the time,
 
 | | |
 |---|---|
+| ![Walking in, first person](docs/screenshots/hide-walk.jpg) | ![Third person, aiming at the couch seat](docs/screenshots/hide-third.jpg) |
 | ![Lobby](docs/screenshots/lobby.jpg) | ![Scan two areas](docs/screenshots/scan.jpg) |
-| ![Scan result, then aim](docs/screenshots/aim.jpg) | ![Caught](docs/screenshots/caught.jpg) |
+| ![Throwing paint balls in third person](docs/screenshots/aim.jpg) | ![Caught: the Blendling pops out and waves](docs/screenshots/caught.jpg) |
 
 ## License
 

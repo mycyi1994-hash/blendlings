@@ -739,7 +739,7 @@ export class Room {
     if (has("d", "arrowright")) mv.add(right);
     if (has("a", "arrowleft")) mv.sub(right);
     mv.addScaledVector(fwd, this.stick.y).addScaledVector(right, this.stick.x);
-    const speed = (has("shift") ? 3.4 : 1.9) * Math.min(1, mv.length());
+    const speed = (has("shift") ? 2.8 : 1.5) * Math.min(1, mv.length());
     if (mv.lengthSq() > 1e-4) mv.normalize().multiplyScalar(speed * dt);
     const pos = p.pos;
     if (!blockedAt(pos.x + mv.x, pos.z, pos.y)) pos.x += mv.x;

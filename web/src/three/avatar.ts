@@ -160,7 +160,8 @@ export class Avatar {
     if (now && !was) this.play("Walk");
     if (!now && was) this.play(poseClip(this.look.pose));
     const walk = this.actions.get("Walk");
-    if (walk && now) walk.timeScale = THREE.MathUtils.clamp(speed / 1.6, 0.6, 2.2);
+    // the walk cycle covers about half a body height per second
+    if (walk && now) walk.timeScale = THREE.MathUtils.clamp(speed / (BODY_H * 0.9), 0.8, 3.2);
   }
 
   wave() {
