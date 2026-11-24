@@ -22,21 +22,35 @@ export type Prop = { center: V3; size: V3; color: string };
 
 export const ROOM = { w: 10, h: 4, d: 10 };
 export const CELLS = 4; // 4 x 4 cells per patch
-export const HUES = 16;
-export const SHADES = 4;
+/** Paint is one byte: hue (0..31) * 8 + shade (0..7). 256 colours, picked with two sliders. */
+export const HUES = 32;
+export const SHADES = 8;
 
-export const col = (hue: number, shade: number) => hue * 4 + shade;
+export const paintOf = (hue: number, shade: number) => (hue & 31) * 8 + (shade & 7);
 
 /** HSL for a paint/patch colour. Same function renders both, so matching is fair. */
 export function paintHsl(c: number): [number, number, number] {
-  const hue = c >> 2;
-  const shade = c & 3;
-  return [(hue * 360) / HUES, 0.55, 0.26 + shade * 0.15];
+  return [((c >> 3) * 360) / HUES, 0.55, 0.22 + (c & 7) * 0.075];
+}
+
+/** Surfaces are authored on a coarse 16 x 4 grid, then nudged per material so they never sit on an obvious
+ *  slider stop: matching them is a matter of eye, not of clicking the same swatch. */
+function nameHash(name: string) {
+  let h = 2166136261;
+  for (const ch of name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+const col = (hue16: number, shade4: number) => ({ hue16, shade4 });
+function surfacePaint(c: { hue16: number; shade4: number }, name: string) {
+  const h = nameHash(name);
+  const hue = (c.hue16 * 2 + [-1, 0, 1][h % 3] + 32) % 32;
+  const shade = Math.max(0, Math.min(7, c.shade4 * 2 + 1 + [-1, 0][(h >> 3) % 2]));
+  return paintOf(hue, shade);
 }
 
 const patches: Patch[] = [];
-const add = (name: string, center: V3, u: V3, v: V3, hu: number, hv: number, normal: V3, color: number, pattern: Pattern) =>
-  patches.push({ id: patches.length, name, center, u, v, hu, hv, normal, color, pattern });
+const add = (name: string, center: V3, u: V3, v: V3, hu: number, hv: number, normal: V3, color: { hue16: number; shade4: number }, pattern: Pattern) =>
+  patches.push({ id: patches.length, name, center, u, v, hu, hv, normal, color: surfacePaint(color, name), pattern });
 
 const X: V3 = [1, 0, 0];
 const Y: V3 = [0, 1, 0];
@@ -71,9 +85,9 @@ export const FURNITURE_FROM = 28;
 
 /** Upper walls: decorated, not hideable. Rendered by the shell (Blender) or the fallback. */
 export const UPPER_WALLS: { name: string; center: V3; size: [number, number]; normal: V3; color: number }[] = [
-  { name: "Blue wall", center: [0, 3, -5], size: [10, 2], normal: Z, color: col(9, 2) },
-  { name: "Green wall", center: [-5, 3, 0], size: [10, 2], normal: X, color: col(5, 2) },
-  { name: "Peach wall", center: [5, 3, 0], size: [10, 2], normal: NX, color: col(1, 3) },
+  { name: "Blue wall", center: [0, 3, -5], size: [10, 2], normal: Z, color: surfacePaint(col(9, 2), "Blue wall") },
+  { name: "Green wall", center: [-5, 3, 0], size: [10, 2], normal: X, color: surfacePaint(col(5, 2), "Green wall") },
+  { name: "Peach wall", center: [5, 3, 0], size: [10, 2], normal: NX, color: surfacePaint(col(1, 3), "Peach wall") },
 ];
 
 // Furniture. (36)
@@ -210,20 +224,33 @@ export function cellAt(p: Patch, point: V3): number {
 }
 
 export const BLOCKED = computeBlocked();
+
+// ---------------------------------------------------------------- zones (for the seeker's scanner)
+
+/** Six areas of the room. A scan privately counts the Blendlings hiding in an area. Mirrored in the contract. */
+export const ZONE_NAMES = ["Couch", "Fig & pouf", "Topiary & table", "Armchair & lamp", "Bookshelf & sideboard", "Easel & crates"];
+/** Six 60-degree sectors around the middle of the room (9 to 13 surfaces each). */
+export function zoneOf(p: Patch): number {
+  const deg = (Math.atan2(p.center[2], p.center[0]) * 180) / Math.PI;
+  return Math.floor(((deg + 360 + 30) % 360) / 60);
+}
+export const ZONE_OF = PATCHES.map(zoneOf);
+export const ZONE_MASKS = ZONE_NAMES.map((_, z) => PATCHES.reduce((m, p) => (ZONE_OF[p.id] === z ? m | (1n << BigInt(p.id)) : m), 0n));
+export const SCAN_ZONES = 2;
 export const isBlocked = (patch: number, cell: number) => ((BLOCKED[patch] >> cell) & 1) === 1;
 
 // ---------------------------------------------------------------- rules (mirror the contract)
 
-/** Camouflage error: circular hue distance + shade distance + pattern mismatch. */
+/** Camouflage error: circular hue distance (of 32) + shade distance (of 8) + 2 for a pattern mismatch. */
 export function camoError(patch: Patch, paint: number, pattern: number) {
-  let dh = Math.abs((paint >> 2) - (patch.color >> 2));
-  if (dh > 8) dh = 16 - dh;
-  const ds = Math.abs((paint & 3) - (patch.color & 3));
-  return dh + ds + (pattern === patch.pattern ? 0 : 1);
+  let dh = Math.abs((paint >> 3) - (patch.color >> 3));
+  if (dh > 16) dh = 32 - dh;
+  const ds = Math.abs((paint & 7) - (patch.color & 7));
+  return dh + ds + (pattern === patch.pattern ? 0 : 2);
 }
 
-/** Catch radius in cells (Chebyshev): 1 for perfect camouflage (3x3), up to 3 (the whole patch). */
-export const catchRadius = (err: number) => 1 + Math.min(err, 2);
+/** Catch radius in cells (Chebyshev): error 0-1 -> 1 (3x3), 2-3 -> 2, 4+ -> 3 (the whole patch). */
+export const catchRadius = (err: number) => 1 + Math.min(err >> 1, 2);
 
 export function isCaught(h: { patch: number; cell: number; radius: number }, shot: { patch: number; cell: number }) {
   if (h.patch !== shot.patch) return false;

@@ -8,14 +8,16 @@ practice room with `?seed=11` is reproducible and `?xray` shows the bots' spots.
 This is Blendlings. You paint yourself to vanish, and even the contract can't see you."
 
 **0:20 – 1:05 · Hide (wallet A)**
-Click Hide. The 120 s timer starts. Pick a body shape (Classic, Puff, Noodle, Crest). Walk the room, click the rug. Paint: pick the pink, the brightness, then Dots.
+Click Hide. The 120 s timer starts. Pick a body shape (Classic, Puff, Noodle, Crest). Tap the rug. Slide colour and light until
+you vanish, then pick Dots. "There's no swatch that equals the rug. You match it by eye."
 "I'm matching the rug: colour, brightness, pattern. When I lock in, my spot and my paint are encrypted in the browser."
 Lock in. Show the "Camouflage: Perfect" card. "Only I can decrypt this. The contract worked out how well I'm hidden
 without ever seeing my colour or where I am."
 Toggle *Show what the chain sees*: "This is all anyone else gets."
 
 **1:05 – 2:05 · Seek (wallet B)**
-"Now I'm a seeker. 120 seconds, five paint shots." Look around, mark the couch, the canvas, the rug, a crate.
+"Now I'm a seeker." Pick two areas and Scan. "The contract counts who hides there without seeing anyone, and only I
+can read the answer: two on the couch side, none by the bookshelf." Mark five spots in the warm area.
 "My targets are encrypted too. Nobody learns where I looked." Fire.
 While it settles: "The contract tests every shot against every hider's encrypted catch region, then decrypts only one
 thing: which hiders got hit, with a proof it verifies onchain."

@@ -1,5 +1,5 @@
 // Prints the Solidity constants for the room. Run: node --experimental-strip-types scripts/gen-room.ts
-import { BLOCKED, PATCHES } from "../src/game/room.ts";
+import { BLOCKED, PATCHES, ZONE_MASKS } from "../src/game/room.ts";
 
 const colors = "0x" + PATCHES.map((p) => p.color.toString(16).padStart(2, "0")).join("");
 const masks = [0, 1, 2].map((pat) => PATCHES.reduce((m, p) => (p.pattern === pat ? m | (1n << BigInt(p.id)) : m), 0n));
@@ -20,3 +20,4 @@ console.log(`ROW_BAND = [${band(1).join(", ")}]`);
 console.log(`COL_BAND = [${band(0).join(", ")}]`);
 console.log(`BLOCKED = [${BLOCKED.join(", ")}]`);
 console.log(`blocked cells: ${BLOCKED.reduce((a, m) => a + m.toString(2).split("1").length - 1, 0)}, fully blocked patches: ${BLOCKED.filter((m) => m === 65535).length}`);
+console.log(`ZONE_MASK = [${ZONE_MASKS.join(", ")}]`);

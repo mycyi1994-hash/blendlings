@@ -96,6 +96,20 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     expect(h.mine).to.eq(null);
   });
 
+  it("scans zones the way the website does", async function () {
+    await hiderGame.join(step);
+    await seekerGame.join(step);
+    const { ZONE_OF } = await esm(web("game/room.ts"));
+    const couch = PATCHES.find((p) => p.name === "Couch seat")!;
+    await hiderGame.hide({ patch: couch.id, cell: 3, paint: 0, pattern: 0 }, step);
+    const z = ZONE_OF[couch.id];
+    const counts = await seekerGame.scan([z, (z + 3) % 6], step);
+    expect(counts).to.deep.eq([1, 0]);
+    const s = await seekerGame.load();
+    expect(s.seeds).to.eq(300 - 10);
+    expect(s.feed[0].text).to.match(/scanned/);
+  });
+
   it("lets a hider slip away and keeps the spot secret", async function () {
     await hiderGame.join(step);
     await seekerGame.join(step);

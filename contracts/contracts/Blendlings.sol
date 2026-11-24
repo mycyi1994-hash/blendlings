@@ -27,10 +27,13 @@ contract Blendlings is ZamaEthereumConfig {
     uint64 public constant HIDE_STAKE = 40;
     uint64 public constant SEEK_COST = 25;
     uint64 public constant SEEK_TIMEOUT = 15 minutes;
+    uint64 public constant SCAN_COST = 10;
+    uint8 public constant ZONES = 6;
+    uint8 public constant SCAN_ZONES = 2;
 
-    /// @notice Colour of every patch: hue (0..15) * 4 + shade (0..3). Generated from web/src/game/room.ts.
+    /// @notice Colour of every patch: hue (0..31) * 8 + shade (0..7). Generated from web/src/game/room.ts.
     bytes public constant PATCH_COLORS =
-        hex"080908090936360808363609090809082525252515151515060606060d0d0c2d2d2d2d2c2c050815150a0a3b1f0e0e0e0e0f000221212020310c011a1a2a083d";
+        hex"2022202222d4d42020d4d4222220222090909090484848481d1d1d1d3b3b28b2b2b8b8b8b81b184a4a2424ee7e2c382c382f08fc7a837878ba28fb5858a018f3";
     uint64 public constant PATTERN_PLAIN = 12030821320557068288;
     uint64 public constant PATTERN_STRIPES = 72591957762767263;
     uint64 public constant PATTERN_DOTS = 6343330795389716064;
@@ -46,6 +49,9 @@ contract Blendlings is ZamaEthereumConfig {
 
     // Cells covered by furniture, per patch (bit = cell). Hiding there is caught by any shot on the patch,
     // so nobody can become unreachable.
+    // Six areas of the room (bit = patch). A scan privately counts the Blendlings hiding in an area.
+    uint64[6] private ZONE_MASK = [135392157696, 8649163084499291136, 8658662457544, 9292614881131888646, 216172783994077233, 288784530029679360];
+
     uint16[64] private BLOCKED = [
         4352, 96, 1904, 1632, 4369, 0, 52428, 0, 1, 0, 0, 16656, 771, 3264, 4080, 1024, 65280, 13311, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 61440, 61440, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     ];
@@ -90,6 +96,12 @@ contract Blendlings is ZamaEthereumConfig {
     Slot[MAX_SLOTS] private _slots;
     mapping(address => Player) private _players;
     Seek[] private _seeks;
+
+    struct Scan {
+        address seeker;
+        euint8[2] counts; // encrypted, readable by the seeker only
+    }
+    Scan[] private _scans;
     uint256 public pendingSeeks;
 
     // ------------------------------------------------------------------
@@ -100,6 +112,7 @@ contract Blendlings is ZamaEthereumConfig {
     event Refilled(address indexed player, uint64 seeds);
     event Hid(address indexed player, uint8 indexed slot, uint32 nonce);
     event Sought(uint256 indexed seekId, address indexed seeker, uint8 targets);
+    event Scanned(uint256 indexed scanId, address indexed seeker, uint8 targets);
     event SeekResolved(uint256 indexed seekId, uint8 caughtMask);
     event Caught(
         uint256 indexed seekId,
@@ -176,7 +189,7 @@ contract Blendlings is ZamaEthereumConfig {
 
         euint8 patch = FHE.and(FHE.fromExternal(encPatch, inputProof), uint8(63));
         euint8 cell = FHE.and(FHE.fromExternal(encCell, inputProof), uint8(15));
-        euint8 paint = FHE.and(FHE.fromExternal(encPaint, inputProof), uint8(63));
+        euint8 paint = FHE.fromExternal(encPaint, inputProof);
         euint8 pattern = FHE.fromExternal(encPattern, inputProof);
         pattern = FHE.select(FHE.lt(pattern, uint8(3)), pattern, FHE.asEuint8(0));
 
@@ -276,15 +289,7 @@ contract Blendlings is ZamaEthereumConfig {
         }
 
         // The fee feeds everyone still hiding.
-        p.seeds -= SEEK_COST;
-        uint64 share = SEEK_COST / targets;
-        uint64 dust = SEEK_COST - share * targets;
-        for (uint8 i = 0; i < MAX_SLOTS; i++) {
-            Slot storage slot = _slots[i];
-            if (slot.owner == address(0) || slot.owner == msg.sender) continue;
-            slot.bounty += share + dust;
-            dust = 0;
-        }
+        _payHiders(p, SEEK_COST, targets);
 
         FHE.allowThis(caught);
         FHE.makePubliclyDecryptable(caught);
@@ -305,6 +310,42 @@ contract Blendlings is ZamaEthereumConfig {
         );
         pendingSeeks += 1;
         emit Sought(id, msg.sender, targets);
+    }
+
+    /// @notice Scan two encrypted zones. Returns, privately to the seeker, how many Blendlings hide in each.
+    ///         Nobody learns which zones were scanned. Invalid zone numbers count zero.
+    function scan(externalEuint8 zoneA, externalEuint8 zoneB, bytes calldata inputProof) external returns (uint256 id) {
+        Player storage p = _players[msg.sender];
+        if (!p.joined) revert NotJoined();
+        if (p.seeds < SCAN_COST) revert NotEnoughSeeds();
+
+        euint64[2] memory masks = [
+            _zoneMask(FHE.fromExternal(zoneA, inputProof)),
+            _zoneMask(FHE.fromExternal(zoneB, inputProof))
+        ];
+        euint8[2] memory counts = [FHE.asEuint8(0), FHE.asEuint8(0)];
+        uint8 targets;
+        for (uint8 i = 0; i < MAX_SLOTS; i++) {
+            Slot storage slot = _slots[i];
+            if (slot.owner == address(0) || slot.owner == msg.sender) continue;
+            targets++;
+            for (uint8 k = 0; k < SCAN_ZONES; k++) {
+                ebool inZone = FHE.ne(FHE.and(FHE.shr(masks[k], slot.patch), uint64(1)), uint64(0));
+                counts[k] = FHE.add(counts[k], FHE.select(inZone, FHE.asEuint8(1), FHE.asEuint8(0)));
+            }
+        }
+        if (targets == 0) revert NothingToSeek();
+        _payHiders(p, SCAN_COST, targets);
+
+        id = _scans.length;
+        Scan storage sc = _scans.push();
+        sc.seeker = msg.sender;
+        for (uint8 k = 0; k < SCAN_ZONES; k++) {
+            FHE.allowThis(counts[k]);
+            FHE.allow(counts[k], msg.sender);
+            sc.counts[k] = counts[k];
+        }
+        emit Scanned(id, msg.sender, targets);
     }
 
     /// @notice Settle a seek with the KMS public decryption of its caught-mask. Anyone can call it.
@@ -410,6 +451,15 @@ contract Blendlings is ZamaEthereumConfig {
         }
     }
 
+    function scanCount() external view returns (uint256) {
+        return _scans.length;
+    }
+
+    function getScan(uint256 id) external view returns (address seeker, euint8 countA, euint8 countB) {
+        Scan storage sc = _scans[id];
+        return (sc.seeker, sc.counts[0], sc.counts[1]);
+    }
+
     function seekCount() external view returns (uint256) {
         return _seeks.length;
     }
@@ -429,6 +479,27 @@ contract Blendlings is ZamaEthereumConfig {
     // Internal
     // ------------------------------------------------------------------
 
+    /// @dev Splits a seeker's fee across every other hider (dust to the first).
+    function _payHiders(Player storage p, uint64 cost, uint8 targets) private {
+        p.seeds -= cost;
+        uint64 share = cost / targets;
+        uint64 dust = cost - share * targets;
+        for (uint8 i = 0; i < MAX_SLOTS; i++) {
+            Slot storage slot = _slots[i];
+            if (slot.owner == address(0) || slot.owner == msg.sender) continue;
+            slot.bounty += share + dust;
+            dust = 0;
+        }
+    }
+
+    function _zoneMask(euint8 zone) private returns (euint64) {
+        euint64 mask = FHE.asEuint64(0);
+        for (uint8 z = 0; z < ZONES; z++) {
+            mask = FHE.select(FHE.eq(zone, z), FHE.asEuint64(ZONE_MASK[z]), mask);
+        }
+        return mask;
+    }
+
     function _freeSlot() private view returns (uint8) {
         for (uint8 i = 0; i < MAX_SLOTS; i++) {
             if (_slots[i].owner == address(0)) return i;
@@ -436,20 +507,22 @@ contract Blendlings is ZamaEthereumConfig {
         revert RoomFull();
     }
 
-    /// @dev 1 + min(hueDistance + shadeDistance + patternMismatch, 2), all encrypted.
+    /// @dev Paint and colours are hue (0..31) * 8 + shade (0..7).
+    ///      error = circular hue distance + shade distance + 2 for a pattern mismatch;
+    ///      radius = 1 + min(error / 2, 2), all encrypted.
     function _radius(euint8 patch, euint8 paint, euint8 pattern) private returns (euint8) {
-        euint8 colorErr = FHE.min(_colorError(_lookupColor(patch), paint), uint8(2));
-        euint8 err = FHE.add(colorErr, FHE.select(_patternOk(patch, pattern), FHE.asEuint8(0), FHE.asEuint8(1)));
-        return FHE.add(FHE.min(err, uint8(2)), uint8(1));
+        euint8 colorErr = FHE.min(_colorError(_lookupColor(patch), paint), uint8(8));
+        euint8 err = FHE.add(colorErr, FHE.select(_patternOk(patch, pattern), FHE.asEuint8(0), FHE.asEuint8(2)));
+        return FHE.add(FHE.min(FHE.shr(err, uint8(1)), uint8(2)), uint8(1));
     }
 
     function _colorError(euint8 color, euint8 paint) private returns (euint8) {
-        return FHE.add(_hueDistance(color, paint), _absDiff(FHE.and(paint, uint8(3)), FHE.and(color, uint8(3))));
+        return FHE.add(_hueDistance(color, paint), _absDiff(FHE.and(paint, uint8(7)), FHE.and(color, uint8(7))));
     }
 
     function _hueDistance(euint8 color, euint8 paint) private returns (euint8) {
-        euint8 dh = _absDiff(FHE.shr(paint, uint8(2)), FHE.shr(color, uint8(2)));
-        return FHE.select(FHE.gt(dh, uint8(8)), FHE.sub(uint8(16), dh), dh);
+        euint8 dh = _absDiff(FHE.shr(paint, uint8(3)), FHE.shr(color, uint8(3)));
+        return FHE.select(FHE.gt(dh, uint8(16)), FHE.sub(uint8(32), dh), dh);
     }
 
     function _absDiff(euint8 a, euint8 b) private returns (euint8) {

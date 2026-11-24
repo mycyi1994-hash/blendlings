@@ -239,6 +239,31 @@
    {
     "indexed": true,
     "internalType": "uint256",
+    "name": "scanId",
+    "type": "uint256"
+   },
+   {
+    "indexed": true,
+    "internalType": "address",
+    "name": "seeker",
+    "type": "address"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "targets",
+    "type": "uint8"
+   }
+  ],
+  "name": "Scanned",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
     "name": "seekId",
     "type": "uint256"
    }
@@ -460,6 +485,32 @@
  },
  {
   "inputs": [],
+  "name": "SCAN_COST",
+  "outputs": [
+   {
+    "internalType": "uint64",
+    "name": "",
+    "type": "uint64"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "SCAN_ZONES",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
   "name": "SEEK_COST",
   "outputs": [
    {
@@ -505,6 +556,19 @@
     "internalType": "uint64",
     "name": "",
     "type": "uint64"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "ZONES",
+  "outputs": [
+   {
+    "internalType": "uint8",
+    "name": "",
+    "type": "uint8"
    }
   ],
   "stateMutability": "view",
@@ -580,6 +644,35 @@
     "internalType": "uint64",
     "name": "bestEscape",
     "type": "uint64"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   }
+  ],
+  "name": "getScan",
+  "outputs": [
+   {
+    "internalType": "address",
+    "name": "seeker",
+    "type": "address"
+   },
+   {
+    "internalType": "euint8",
+    "name": "countA",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "countB",
+    "type": "bytes32"
    }
   ],
   "stateMutability": "view",
@@ -792,6 +885,48 @@
   "name": "resolveSeek",
   "outputs": [],
   "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "externalEuint8",
+    "name": "zoneA",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "externalEuint8",
+    "name": "zoneB",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "bytes",
+    "name": "inputProof",
+    "type": "bytes"
+   }
+  ],
+  "name": "scan",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "scanCount",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "view",
   "type": "function"
  },
  {

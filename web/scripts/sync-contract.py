@@ -18,5 +18,7 @@ for name in ("PATTERN_PLAIN", "PATTERN_STRIPES", "PATTERN_DOTS"):
     sol = re.sub(rf"({name} = )\d+", rf"\g<1>{v}", sol)
 blocked = re.search(r"BLOCKED = \[(.*?)\]", out).group(1)
 sol = re.sub(r"(uint16\[64\] private BLOCKED = \[\s*)[^\]]*?(\s*\];)", rf"\g<1>{blocked}\g<2>", sol, flags=re.S)
+zones = re.search(r"ZONE_MASK = \[(.*?)\]", out).group(1)
+sol = re.sub(r"(uint64\[6\] private ZONE_MASK = \[)[^\]]*(\];)", rf"\g<1>{zones}\g<2>", sol)
 sol_path.write_text(sol)
 print("synced", sol_path)

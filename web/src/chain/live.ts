@@ -139,6 +139,7 @@ export class LiveGame {
       const a = l.args;
       if (l.eventName === "Hid") feed.push({ id: ++id, kind: "hide", text: `${this.name(a.player)} vanished into the room.` });
       if (l.eventName === "Sought") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} fired a round of paint shots.` });
+      if (l.eventName === "Scanned") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} scanned two areas.` });
       if (l.eventName === "SlippedAway") {
         t(a.player).escapes++;
         t(a.player).earned += Number(a.bounty);
@@ -201,6 +202,20 @@ export class LiveGame {
     step("Reading your private rustles…");
     const v = lower(await this.fhe.userDecrypt(this.contract, this.account, [sk.rustles]));
     return { caught, rustles: Number(v[(sk.rustles as string).toLowerCase()] ?? 0) };
+  }
+
+  /** Scans one or two zones; the counts are decrypted for this player only. */
+  async scan(zones: number[], step: Step): Promise<number[]> {
+    step("Encrypting the areas you scan…");
+    const e = await this.fhe.encrypt8s(this.contract, this.account, [zones[0] ?? 255, zones[1] ?? 255]);
+    step("Confirm in your wallet…");
+    const receipt = await this.send(this.game.scan(e.handles[0], e.handles[1], e.proof), step, "Counting hiders under encryption…");
+    const ev = receipt.logs.map((l: any) => this.game.interface.parseLog(l)).find((x: any) => x?.name === "Scanned");
+    const sc = await this.game.getScan(ev.args.scanId);
+    step("Reading your private result…");
+    const v = lower(await this.fhe.userDecrypt(this.contract, this.account, [sc.countA, sc.countB]));
+    const counts = [Number(v[(sc.countA as string).toLowerCase()] ?? 0), Number(v[(sc.countB as string).toLowerCase()] ?? 0)];
+    return counts.slice(0, zones.length);
   }
 
   /** Settles a stuck seek so hiders can leave. */

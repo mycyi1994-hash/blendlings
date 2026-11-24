@@ -1,26 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HIDE_SECONDS, HIDE_STAKE, SEEK_COST, SEEK_SECONDS, SHOTS, type Hider, type SeekResult, type Shot } from "../game/engine.ts";
-import { HUES, PATCHES, PATTERNS, SHADES, isBlocked, paintHsl } from "../game/room.ts";
+import { HIDE_SECONDS, HIDE_STAKE, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type Hider, type SeekResult, type Shot } from "../game/engine.ts";
+import { HUES, PATCHES, PATTERNS, SCAN_ZONES, SHADES, ZONE_NAMES, ZONE_OF, isBlocked, paintHsl, paintOf } from "../game/room.ts";
 import { CONTRACT, walletAvailable } from "../chain/browser.ts";
 import { Room, VARIANTS, VARIANT_NAMES, variantOf, type Pick } from "../three/scene.ts";
 import { grade, useGame, type Mode, type View } from "./useGame.ts";
 import { isMuted, setMuted, sfx } from "./sfx.ts";
 
 type Note = { patch: number; cell: number; kind: "miss" | "rustle"; at: number };
+type Screen = "lobby" | "hide" | "seek" | "results";
+type ScanResult = { zones: number[]; counts: number[] };
+
 const NOTES_MAX = 24;
 const touch = typeof window !== "undefined" && matchMedia("(pointer: coarse)").matches;
-
-type Screen = "lobby" | "hide" | "seek" | "results";
+const TINT_PICK = 0xffd166;
+const TINT_WARM = 0xff7a3d;
+const TINT_COLD = 0x5a7fbf;
 
 const css = (c: number) => {
   const [h, s, l] = paintHsl(c);
   return `hsl(${h} ${s * 100}% ${l * 100}%)`;
 };
-const where = (p: number) => PATCHES[p].name;
+const where = (p: number) => PATCHES[p].name.toLowerCase();
 const portrait = (v: number) => `${import.meta.env.BASE_URL}img/blendling-${VARIANTS[v % VARIANTS.length]}.png`;
 
 function Avatar({ v, size = 26 }: { v: number; size?: number }) {
   return <img className="avatar" src={portrait(v)} width={size} height={size} alt="" />;
+}
+
+function Steps({ items, at }: { items: string[]; at: number }) {
+  return (
+    <ol className="steps">
+      {items.map((s, i) => (
+        <li key={s} className={i < at ? "done" : i === at ? "now" : ""}>
+          <span>{i < at ? "✓" : i + 1}</span>
+          {s}
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 export default function App() {
@@ -33,14 +50,19 @@ export default function App() {
   const room = useRef<Room | null>(null);
   const stage = useRef<HTMLDivElement>(null);
 
-  // hide state
+  // hide
   const [spot, setSpot] = useState<Pick | null>(null);
-  const [paint, setPaint] = useState({ hue: 0, shade: 2, pattern: 0 });
-  // seek state
+  const [paint, setPaint] = useState({ hue: 0, shade: 4, pattern: 0 });
+  // seek
+  const [seekStep, setSeekStep] = useState<"scan" | "aim">("scan");
+  const [scanPick, setScanPick] = useState<number[]>([]);
+  const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [shots, setShots] = useState<Shot[]>([]);
   const [result, setResult] = useState<{ shots: Shot[]; r: SeekResult } | null>(null);
+  // timer (pauses while the chain is working)
   const [deadline, setDeadline] = useState(0);
   const [now, setNow] = useState(Date.now());
+  const busySince = useRef<number | null>(null);
   const [muted, setMutedState] = useState(isMuted());
   const [walk, setWalk] = useState<{ on: boolean; locked: boolean }>({ on: false, locked: false });
   const [assets, setAssets] = useState(false);
@@ -93,7 +115,16 @@ export default function App() {
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, []);
-  const left = Math.max(0, Math.ceil((deadline - now) / 1000));
+  // waiting on the chain does not eat the player's 120 seconds
+  useEffect(() => {
+    if (busy && busySince.current == null) busySince.current = Date.now();
+    if (!busy && busySince.current != null) {
+      const paused = Date.now() - busySince.current;
+      busySince.current = null;
+      setDeadline((d) => (d ? d + paused : d));
+    }
+  }, [busy]);
+  const left = Math.max(0, Math.ceil((deadline - (busySince.current ?? now)) / 1000));
   const lastTick = useRef(0);
   useEffect(() => {
     if ((screen === "hide" || screen === "seek") && left > 0 && left <= 10 && lastTick.current !== left) {
@@ -102,7 +133,7 @@ export default function App() {
     }
   }, [left, screen]);
 
-  const color = paint.hue * 4 + paint.shade;
+  const color = paintOf(paint.hue, paint.shade);
 
   // ---- scene sync
   useEffect(() => {
@@ -111,23 +142,21 @@ export default function App() {
     r.setCipher(cipher && screen === "lobby");
     r.hoverEnabled = screen === "hide" || screen === "seek";
     r.setNotes(screen === "lobby" || screen === "seek" ? notes : []);
+    const tints: Record<number, number | null> = {};
+    if (screen === "seek") {
+      if (seekStep === "scan") for (const z of scanPick) tints[z] = TINT_PICK;
+      if (scanResult) scanResult.zones.forEach((z, k) => (tints[z] = scanResult.counts[k] > 0 ? TINT_WARM : TINT_COLD));
+    }
+    r.setZones(tints);
+    r.clearMarkers();
+    r.clearActors();
     if (screen === "lobby") {
-      r.clearMarkers();
-      r.clearActors();
       if (view.mine) r.addActor(view.mine.paint, view.mine.pattern, view.mine.patch, view.mine.cell, { glow: true, variant: myVariant });
       for (const x of xray) r.addActor(x.paint, x.pattern, x.patch, x.cell, { variant: variantOf(x.owner) });
     }
-    if (screen === "hide") {
-      r.clearMarkers();
-      r.clearActors();
-      if (spot) r.addActor(color, paint.pattern, spot.patch, spot.cell, { variant: myVariant });
-    }
-    if (screen === "seek") {
-      r.clearMarkers();
-      r.clearActors();
-      shots.forEach((s, i) => r.addTarget(s.patch, s.cell, i + 1));
-    }
-  }, [screen, spot, color, paint.pattern, shots, view.mine?.patch, view.mine?.cell, view.mine?.paint, cipher, view.mine, xray.length, notes, assets, myVariant]);
+    if (screen === "hide" && spot) r.addActor(color, paint.pattern, spot.patch, spot.cell, { variant: myVariant });
+    if (screen === "seek") shots.forEach((s, i) => r.addTarget(s.patch, s.cell, i + 1));
+  }, [screen, spot, color, paint.pattern, shots, view.mine, cipher, xray.length, notes, assets, myVariant, seekStep, scanPick, scanResult]);
 
   const onPick = useCallback(
     (p: Pick) => {
@@ -135,7 +164,12 @@ export default function App() {
         setSpot(p);
         sfx.click();
       }
-      if (screen === "seek")
+      if (screen === "seek" && seekStep === "scan") {
+        const z = ZONE_OF[p.patch];
+        setScanPick((zs) => (zs.includes(z) ? zs.filter((x) => x !== z) : [...zs, z].slice(-SCAN_ZONES)));
+        sfx.mark();
+      }
+      if (screen === "seek" && seekStep === "aim")
         setShots((xs) => {
           const i = xs.findIndex((s) => s.patch === p.patch && s.cell === p.cell);
           if (i >= 0) {
@@ -147,7 +181,7 @@ export default function App() {
           return [...xs, p];
         });
     },
-    [screen],
+    [screen, seekStep],
   );
   useEffect(() => {
     if (room.current) room.current.onPick = onPick;
@@ -156,13 +190,16 @@ export default function App() {
   // ---- flows
   const startHide = () => {
     setSpot(null);
-    setPaint({ hue: Math.floor(Math.random() * HUES), shade: 2, pattern: 0 });
+    setPaint({ hue: Math.floor(Math.random() * HUES), shade: 4, pattern: 0 });
     setDeadline(Date.now() + HIDE_SECONDS * 1000);
     setScreen("hide");
     room.current?.stopIdle();
   };
   const startSeek = () => {
     setShots([]);
+    setScanPick([]);
+    setScanResult(null);
+    setSeekStep("scan");
     setDeadline(Date.now() + SEEK_SECONDS * 1000);
     setScreen("seek");
     room.current?.stopIdle();
@@ -186,6 +223,19 @@ export default function App() {
     }
   };
 
+  const doScan = async () => {
+    if (!scanPick.length) return;
+    try {
+      const counts = await actions.scan(scanPick);
+      setScanResult({ zones: scanPick, counts });
+      if (counts.some((c) => c > 0)) sfx.rustle();
+      else sfx.miss();
+      setSeekStep("aim");
+    } catch {
+      /* shown */
+    }
+  };
+
   const fire = async () => {
     if (!shots.length) return;
     const fired = shots;
@@ -196,6 +246,7 @@ export default function App() {
       setResult({ shots: fired, r });
       setScreen("results");
       const rm = room.current!;
+      rm.setZones({});
       rm.clearMarkers();
       rm.clearActors();
       const kinds = fired.map((s, k) => (r.caught.some((c) => c.patch === s.patch) ? "hit" : r.rustles & (1 << k) ? "rustle" : "miss") as "hit" | "rustle" | "miss");
@@ -207,7 +258,6 @@ export default function App() {
       const end = (fired.length * 350 + 500) / 1000;
       if (r.caught.length) sfx.catch(end);
       else setTimeout(() => sfx.miss(), end * 1000);
-      // remember misses and rustles privately; forget surfaces where we just caught someone
       const caughtPatches = new Set(r.caught.map((c) => c.patch));
       const fresh: Note[] = fired
         .map((s, k) => ({ ...s, kind: kinds[k], at: Date.now() }))
@@ -222,7 +272,7 @@ export default function App() {
     }
   };
 
-  // timers
+  // time is up: hide where you are / fire what you have
   useEffect(() => {
     if (left > 0 || busy) return;
     if (screen === "hide") {
@@ -248,80 +298,71 @@ export default function App() {
 
   (window as any).__xray = xray;
   const needsWallet = mode === "sepolia" && !view.ready;
+  const playing = screen === "hide" || screen === "seek";
+
+  const stageHint =
+    screen === "hide"
+      ? spot
+        ? `On the ${where(spot.patch)}. Paint yourself to match.`
+        : "Tap any surface to hide there"
+      : screen === "seek"
+        ? seekStep === "scan"
+          ? "Tap the room to pick up to two areas to scan"
+          : `Tap where they hide · ${SHOTS - shots.length} shots left`
+        : null;
 
   return (
     <div className="app">
       <div className="stage" ref={stage}>
-        {screen !== "lobby" && screen !== "results" && (
-          <div className={`timer ${left <= 15 ? "hurry" : ""}`}>
-            <b>{left}</b>s
+        {playing && (
+          <div className={`timer ${left <= 15 ? "hurry" : ""} ${busy ? "paused" : ""}`}>
+            <b>{left}</b>s{busy && <small> paused</small>}
           </div>
         )}
-        {screen === "hide" && <div className="hint-top">{spot ? `On the ${where(spot.patch).toLowerCase()}. Paint yourself to match.` : "Click any surface to hide there"}</div>}
-        {screen === "seek" && (
-          <div className="hint-top">
-            Click where you think they hide · <b>{SHOTS - shots.length}</b> shots left
-          </div>
-        )}
-        {(screen === "hide" || screen === "seek") && (
-          <div className="controls-hint">
-            {walk.on
-              ? walk.locked
-                ? "Mouse to look · WASD walk · Shift run · Q/E crouch/stand · Click to select · Esc frees the mouse"
-                : "Click the view to look around"
-              : "Drag to look · Scroll to zoom · WASD to move · Q/E down/up"}
-          </div>
-        )}
-        {(screen === "hide" || screen === "seek") && !touch && (
-          <button className="walk-btn" onClick={() => room.current?.setWalk(!walk.on)}>
-            {walk.on ? "🛰 Orbit view" : "🚶 Walk in first person"}
+        {stageHint && <div className="hint-top">{stageHint}</div>}
+        {playing && !touch && (
+          <button className="walk-btn" onClick={() => room.current?.setWalk(!walk.on)} title={walk.on ? "" : "WASD to move, mouse to look"}>
+            {walk.on ? "🛰 Orbit" : "🚶 Walk"}
           </button>
         )}
         {walk.on && walk.locked && <div className="crosshair" />}
         {cipher && screen === "lobby" && (
-          <div className="cipher-note">
-            What the chain sees: an empty room. Every spot, paint job and shot is a ciphertext handle like 0x7f3a…c41e.
-          </div>
+          <div className="cipher-note">What the chain sees: an empty room. Every spot, paint job, scan and shot is ciphertext.</div>
         )}
       </div>
 
       <aside className="panel">
-        <header className="brand">
-          <div className="logo">🦎</div>
-          <div>
+        <header className="top">
+          <div className="brand">
+            <span className="logo">🦎</span>
             <h1>Blendlings</h1>
-            <p>Paint yourself. Vanish. Even the chain can't see you.</p>
+          </div>
+          <div className="top-actions">
+            <button className={`pill ${mode === "sepolia" ? "live" : ""}`} onClick={() => (setMode(mode === "practice" ? "sepolia" : "practice"), backToLobby())}>
+              {mode === "practice" ? "Practice" : "Sepolia"}
+            </button>
+            <button className="icon" onClick={() => setHelp(true)} aria-label="How to play">
+              ?
+            </button>
+            <button
+              className="icon"
+              onClick={() => {
+                setMuted(!muted);
+                setMutedState(!muted);
+              }}
+              aria-label={muted ? "Unmute" : "Mute"}
+            >
+              {muted ? "🔇" : "🔊"}
+            </button>
           </div>
         </header>
-
-        <div className="seg" role="tablist">
-          <button className={mode === "practice" ? "on" : ""} onClick={() => (setMode("practice"), backToLobby())}>
-            Practice
-          </button>
-          <button className={mode === "sepolia" ? "on" : ""} onClick={() => (setMode("sepolia"), backToLobby())}>
-            Sepolia (live)
-          </button>
-          <button className="help-btn" onClick={() => setHelp(true)} aria-label="How to play">
-            ?
-          </button>
-          <button
-            className="help-btn"
-            onClick={() => {
-              setMuted(!muted);
-              setMutedState(!muted);
-            }}
-            aria-label={muted ? "Unmute" : "Mute"}
-          >
-            {muted ? "🔇" : "🔊"}
-          </button>
-        </div>
 
         {needsWallet ? (
           <Connect onConnect={actions.connect} busy={!!busy} />
         ) : mode === "sepolia" && !view.joined ? (
           <div className="card">
-            <h3>Welcome to the Atelier</h3>
-            <p className="muted">Claim starter seeds to play. Seeds are game points with no value.</p>
+            <h3>Welcome</h3>
+            <p className="muted">Claim starter seeds. They are game points with no value.</p>
             <button className="primary wide" disabled={!!busy} onClick={() => actions.join().catch(() => {})}>
               Claim 300 seeds
             </button>
@@ -331,6 +372,7 @@ export default function App() {
             spot={spot}
             paint={paint}
             setPaint={setPaint}
+            color={color}
             busy={!!busy}
             onLock={lockIn}
             onCancel={backToLobby}
@@ -340,12 +382,19 @@ export default function App() {
           />
         ) : screen === "seek" ? (
           <SeekPanel
+            step={seekStep}
+            setStep={setSeekStep}
+            scanPick={scanPick}
+            setScanPick={setScanPick}
+            scanResult={scanResult}
+            onScan={doScan}
             shots={shots}
             setShots={setShots}
             busy={!!busy}
             onFire={fire}
             onCancel={backToLobby}
             others={view.othersHiding}
+            seeds={view.seeds}
             notes={notes.length}
             onClearNotes={() => saveNotes([])}
           />
@@ -373,17 +422,15 @@ export default function App() {
         )}
 
         <footer className="foot">
-          <p>
-            Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5.
-            {CONTRACT && (
-              <>
-                {" "}
-                <a href={`https://sepolia.etherscan.io/address/${CONTRACT}`} target="_blank" rel="noreferrer">
-                  Contract
-                </a>
-              </>
-            )}
-          </p>
+          Zama Protocol (FHEVM) · Developer Program Season 5
+          {CONTRACT && (
+            <>
+              {" · "}
+              <a href={`https://sepolia.etherscan.io/address/${CONTRACT}`} target="_blank" rel="noreferrer">
+                contract
+              </a>
+            </>
+          )}
           <p className="disclaimer">This project is not audited, endorsed or operated by Zama. Use at your own risk.</p>
         </footer>
       </aside>
@@ -405,8 +452,7 @@ export default function App() {
             <div className="big">🎯</div>
             <h2>You got splattered!</h2>
             <p>
-              {alert.by} found you on the {where(alert.hider.patch).toLowerCase()} and took {alert.bounty} seeds. Your spot and
-              paint are now public.
+              {alert.by} found you on the {where(alert.hider.patch)} and took {alert.bounty} seeds.
             </p>
             <button className="primary">OK</button>
           </div>
@@ -425,7 +471,7 @@ export default function App() {
   );
 }
 
-// ------------------------------------------------------------------ panels
+// ------------------------------------------------------------------ lobby
 
 function Lobby(props: {
   myVariant: number;
@@ -445,46 +491,27 @@ function Lobby(props: {
   const g = m ? grade(m.radius) : null;
   return (
     <>
-      <div className="stats">
-        <div>
-          <b>{view.seeds}</b>
-          <span>seeds</span>
-        </div>
-        <div>
-          <b>{view.catches}</b>
-          <span>catches</span>
-        </div>
-        <div>
-          <b>{view.escapes}</b>
-          <span>escapes</span>
-        </div>
-        <div>
-          <b>{view.best}</b>
-          <span>best escape</span>
-        </div>
+      <div className="chips">
+        <span title="seeds">🌱 {view.seeds}</span>
+        <span title="catches">🎯 {view.catches}</span>
+        <span title="escapes">🏃 {view.escapes}</span>
+        {view.canRefill && (
+          <button className="link" disabled={busy} onClick={props.onRefill}>
+            refill
+          </button>
+        )}
       </div>
-      {view.canRefill && (
-        <button className="ghost wide" disabled={busy} onClick={props.onRefill}>
-          Out of seeds? Refill
-        </button>
-      )}
 
       {m ? (
         <div className="card mine">
           <div className="row">
-            <span className="swatch big" style={{ background: css(m.paint) }} />
+            <Avatar v={props.myVariant} size={48} />
             <div>
-              <b>Hiding on the {where(m.patch).toLowerCase()}</b>
+              <b>You're hiding on the {where(m.patch)}</b>
               <p className={`grade ${g!.tone}`}>
-                Camouflage: {g!.label} · {PATTERNS[m.pattern]}
+                {g!.label} camouflage · bounty <b>{m.bounty}</b>
               </p>
             </div>
-          </div>
-          <p className="muted small">
-            Only you can see this. A seeker must land within {m.radius} cell{m.radius > 1 ? "s" : ""} of you on this surface.
-          </p>
-          <div className="bounty">
-            Bounty <b>{m.bounty}</b>
           </div>
           <div className="two">
             <button className="ghost" onClick={props.onFocusMine}>
@@ -496,7 +523,7 @@ function Lobby(props: {
           </div>
           {view.pendingSeeks > 0 && (
             <p className="muted small">
-              A seek is being settled. You can leave right after.{" "}
+              A shot is being settled.{" "}
               <button className="link" disabled={busy} onClick={props.onResolve}>
                 Settle now
               </button>
@@ -506,18 +533,16 @@ function Lobby(props: {
       ) : (
         <button className="big-btn hide" disabled={busy || view.roomFull || view.seeds < HIDE_STAKE} onClick={props.onHide}>
           <span>🎨 Hide</span>
-          <small>{view.roomFull ? "Room is full" : `120 s to pick a spot and paint yourself · stake ${HIDE_STAKE}`}</small>
+          <small>{view.roomFull ? "The room is full" : `Paint yourself into the room · ${HIDE_STAKE} seeds`}</small>
         </button>
       )}
       <button className="big-btn seek" disabled={busy || view.othersHiding === 0 || view.seeds < SEEK_COST} onClick={props.onSeek}>
         <span>🎯 Seek</span>
-        <small>
-          {view.othersHiding === 0 ? "Nobody else is hiding" : `${view.othersHiding} hiding · 120 s · ${SHOTS} paint shots · ${SEEK_COST} seeds`}
-        </small>
+        <small>{view.othersHiding === 0 ? "Nobody else is hiding" : `${view.othersHiding} hiding · scan, then 5 paint shots`}</small>
       </button>
 
-      <div className="card">
-        <h3>In the room</h3>
+      <details className="card more">
+        <summary>Room activity</summary>
         <ul className="slots">
           {view.slots.map((s, i) => (
             <li key={i} className={s ? (s.mine ? "me" : "") : "empty"}>
@@ -529,57 +554,43 @@ function Lobby(props: {
             </li>
           ))}
         </ul>
-        <p className="muted small">Bounties are public. Spots and paint are not. Every seek pays all hiders; a catch takes it all.</p>
-      </div>
-
-      {view.leaders.some((l) => l.catches || l.escapes) && (
-        <div className="card">
-          <h3>Leaderboard</h3>
+        {view.leaders.some((l) => l.catches || l.escapes) && (
           <table className="leaders">
-            <thead>
-              <tr>
-                <th />
-                <th>🎯 catches</th>
-                <th>🏃 escapes</th>
-              </tr>
-            </thead>
             <tbody>
-              {view.leaders.map((l, i) => (
+              {view.leaders.slice(0, 5).map((l, i) => (
                 <tr key={i} className={l.me ? "me" : ""}>
                   <td>
                     {["🥇", "🥈", "🥉"][i] ?? `${i + 1}.`} {l.name}
                   </td>
-                  <td>{l.catches}</td>
-                  <td>{l.escapes}</td>
+                  <td>🎯 {l.catches}</td>
+                  <td>🏃 {l.escapes}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-      )}
-
-      <div className="card feed">
-        <h3>Room news</h3>
-        <ul>
-          {view.feed.slice(0, 10).map((f) => (
+        )}
+        <ul className="news">
+          {view.feed.slice(0, 8).map((f) => (
             <li key={f.id} className={f.kind}>
               {f.text}
             </li>
           ))}
-          {!view.feed.length && <li>Quiet for now…</li>}
         </ul>
-      </div>
-      <label className="toggle">
-        <input type="checkbox" checked={props.cipher} onChange={(e) => props.setCipher(e.target.checked)} /> Show what the chain sees
-      </label>
+        <label className="toggle">
+          <input type="checkbox" checked={props.cipher} onChange={(e) => props.setCipher(e.target.checked)} /> Show what the chain sees
+        </label>
+      </details>
     </>
   );
 }
+
+// ------------------------------------------------------------------ hide
 
 function HidePanel(props: {
   spot: Pick | null;
   paint: { hue: number; shade: number; pattern: number };
   setPaint: (p: { hue: number; shade: number; pattern: number }) => void;
+  color: number;
   busy: boolean;
   onLock: () => void;
   onCancel: () => void;
@@ -587,59 +598,67 @@ function HidePanel(props: {
   variant: number;
   setVariant: (v: number) => void;
 }) {
-  const { paint, setPaint } = props;
+  const { paint, setPaint, spot } = props;
+  const hueTrack = `linear-gradient(90deg, ${[...Array(HUES + 1).keys()].map((h) => css(paintOf(h % HUES, paint.shade))).join(",")})`;
+  const shadeTrack = `linear-gradient(90deg, ${[...Array(SHADES).keys()].map((s) => css(paintOf(paint.hue, s))).join(",")})`;
   return (
-    <div className="card">
-      <h3>Pick your Blendling</h3>
-      <div className="variants">
-        {VARIANTS.map((v, i) => (
-          <button key={v} className={props.variant === i ? "on" : ""} onClick={() => (props.setVariant(i), sfx.click())}>
-            <Avatar v={i} size={58} />
-            <span>{VARIANT_NAMES[v]}</span>
+    <div className="card flow">
+      <Steps items={["Spot", "Paint", "Hide"]} at={spot ? 1 : 0} />
+      {!spot ? (
+        <>
+          <p className="lead">Tap any surface in the room.</p>
+          <div className="variants">
+            {VARIANTS.map((v, i) => (
+              <button key={v} className={props.variant === i ? "on" : ""} onClick={() => (props.setVariant(i), sfx.click())}>
+                <Avatar v={i} size={52} />
+                <span>{VARIANT_NAMES[v]}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="lead">
+            Match the <b>{where(spot.patch)}</b> by eye.
+          </p>
+          {isBlocked(spot.patch, spot.cell) && <p className="warn-box">Under furniture: any shot on this surface finds you.</p>}
+          <label className="slider">
+            <span>Colour</span>
+            <input
+              type="range"
+              min={0}
+              max={HUES - 1}
+              value={paint.hue}
+              style={{ background: hueTrack }}
+              onChange={(e) => setPaint({ ...paint, hue: Number(e.target.value) })}
+              onPointerUp={() => sfx.paint()}
+            />
+          </label>
+          <label className="slider">
+            <span>Light</span>
+            <input
+              type="range"
+              min={0}
+              max={SHADES - 1}
+              value={paint.shade}
+              style={{ background: shadeTrack }}
+              onChange={(e) => setPaint({ ...paint, shade: Number(e.target.value) })}
+              onPointerUp={() => sfx.paint()}
+            />
+          </label>
+          <div className="patterns">
+            {PATTERNS.map((p, i) => (
+              <button key={p} className={paint.pattern === i ? "on" : ""} onClick={() => (setPaint({ ...paint, pattern: i }), sfx.paint())}>
+                <i className={`pat pat-${i}`} style={{ background: css(props.color) }} />
+                {p}
+              </button>
+            ))}
+          </div>
+          <button className="primary wide" disabled={props.busy || props.seeds < HIDE_STAKE} onClick={props.onLock}>
+            Hide here · {HIDE_STAKE} seeds
           </button>
-        ))}
-      </div>
-      <p className="muted small">Just looks. Every shape hides by the same rules.</p>
-      <h3 style={{ marginTop: 12 }}>Paint yourself</h3>
-      <p className="muted small">Match the surface under you: colour, brightness and pattern. Nobody, not even the game server, will see the result.</p>
-      <label className="lbl">Colour</label>
-      <div className="hues">
-        {[...Array(HUES).keys()].map((h) => (
-          <button
-            key={h}
-            className={`sw ${paint.hue === h ? "on" : ""}`}
-            style={{ background: css(h * 4 + paint.shade) }}
-            onClick={() => (setPaint({ ...paint, hue: h }), sfx.paint())}
-            aria-label={`hue ${h}`}
-          />
-        ))}
-      </div>
-      <label className="lbl">Brightness</label>
-      <div className="shades">
-        {[...Array(SHADES).keys()].map((s) => (
-          <button
-            key={s}
-            className={`sw ${paint.shade === s ? "on" : ""}`}
-            style={{ background: css(paint.hue * 4 + s) }}
-            onClick={() => (setPaint({ ...paint, shade: s }), sfx.paint())}
-            aria-label={`shade ${s}`}
-          />
-        ))}
-      </div>
-      <label className="lbl">Pattern</label>
-      <div className="patterns">
-        {PATTERNS.map((p, i) => (
-          <button key={p} className={paint.pattern === i ? "on" : ""} onClick={() => (setPaint({ ...paint, pattern: i }), sfx.paint())}>
-            {p}
-          </button>
-        ))}
-      </div>
-      {props.spot && isBlocked(props.spot.patch, props.spot.cell) && (
-        <p className="warn-box">This spot is under furniture. Any shot on this surface will catch you. Pick a visible spot.</p>
+        </>
       )}
-      <button className="primary wide" disabled={props.busy || !props.spot || props.seeds < HIDE_STAKE} onClick={props.onLock}>
-        {props.spot ? `Lock in and hide (stake ${HIDE_STAKE})` : "Click a surface first"}
-      </button>
       <button className="link center" onClick={props.onCancel}>
         Cancel
       </button>
@@ -647,61 +666,94 @@ function HidePanel(props: {
   );
 }
 
+// ------------------------------------------------------------------ seek
+
 function SeekPanel(props: {
+  step: "scan" | "aim";
+  setStep: (s: "scan" | "aim") => void;
+  scanPick: number[];
+  setScanPick: (z: number[]) => void;
+  scanResult: ScanResult | null;
+  onScan: () => void;
   shots: Shot[];
   setShots: (s: Shot[]) => void;
   busy: boolean;
   onFire: () => void;
   onCancel: () => void;
   others: number;
+  seeds: number;
   notes: number;
   onClearNotes: () => void;
 }) {
+  const { step, scanPick, scanResult } = props;
+  const toggle = (z: number) =>
+    props.setScanPick(scanPick.includes(z) ? scanPick.filter((x) => x !== z) : [...scanPick, z].slice(-SCAN_ZONES));
   return (
-    <div className="card">
-      <h3>Hunt</h3>
-      <p className="muted small">
-        {props.others} Blendling{props.others === 1 ? " is" : "s are"} hiding somewhere, painted to match. Mark up to {SHOTS} spots, then fire. Your
-        targets are encrypted: nobody learns where you looked.
-      </p>
-      <ol className="shots">
-        {[...Array(SHOTS).keys()].map((i) => {
-          const s = props.shots[i];
-          return (
-            <li key={i} className={s ? "" : "empty"}>
-              <span className="n">{i + 1}</span>
-              {s ? (
-                <>
-                  <span>{where(s.patch)}</span>
-                  <button className="x" onClick={() => props.setShots(props.shots.filter((_, k) => k !== i))} aria-label="remove">
-                    ✕
-                  </button>
-                </>
-              ) : (
-                <span className="muted">click the room</span>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-      {props.notes > 0 && (
-        <p className="muted small">
-          <span className="note-key">?</span> rustles and <span className="note-key grey">×</span> misses from your earlier hunts are marked in the
-          room. Only you see them.{" "}
-          <button className="link" onClick={props.onClearNotes}>
-            Clear
+    <div className="card flow">
+      <Steps items={["Scan", "Aim", "Fire"]} at={step === "scan" ? 0 : props.shots.length ? 2 : 1} />
+      {step === "scan" ? (
+        <>
+          <p className="lead">
+            Pick up to two areas. The chain counts who hides there, and <b>only you</b> see the number.
+          </p>
+          <div className="zones">
+            {ZONE_NAMES.map((n, z) => (
+              <button key={n} className={scanPick.includes(z) ? "on" : ""} onClick={() => toggle(z)}>
+                {n}
+              </button>
+            ))}
+          </div>
+          <button className="primary wide" disabled={props.busy || !scanPick.length || props.seeds < SCAN_COST + SEEK_COST} onClick={props.onScan}>
+            Scan · {SCAN_COST} seeds
           </button>
-        </p>
+          <button className="link center" onClick={() => props.setStep("aim")}>
+            Skip the scan
+          </button>
+        </>
+      ) : (
+        <>
+          {scanResult && (
+            <ul className="scan-result">
+              {scanResult.zones.map((z, k) => (
+                <li key={z} className={scanResult.counts[k] ? "warm" : "cold"}>
+                  <span>{ZONE_NAMES[z]}</span>
+                  <b>{scanResult.counts[k] ? `${scanResult.counts[k]} hiding` : "empty"}</b>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="lead">Tap up to {SHOTS} spots, then fire.</p>
+          <div className="ammo">
+            {[...Array(SHOTS).keys()].map((i) => (
+              <span key={i} className={i < props.shots.length ? "on" : ""} />
+            ))}
+            {props.shots.length > 0 && (
+              <button className="link" onClick={() => props.setShots([])}>
+                clear
+              </button>
+            )}
+          </div>
+          <button className="primary wide fire" disabled={props.busy || !props.shots.length} onClick={props.onFire}>
+            🎯 Fire · {SEEK_COST} seeds
+          </button>
+          {props.notes > 0 && (
+            <p className="muted small">
+              ? and × mark your earlier rustles and misses (only you see them).{" "}
+              <button className="link" onClick={props.onClearNotes}>
+                Forget
+              </button>
+            </p>
+          )}
+        </>
       )}
-      <button className="primary wide fire" disabled={props.busy || !props.shots.length} onClick={props.onFire}>
-        🎯 Fire {props.shots.length || ""} shot{props.shots.length === 1 ? "" : "s"} ({SEEK_COST} seeds)
-      </button>
       <button className="link center" onClick={props.onCancel}>
         Cancel
       </button>
     </div>
   );
 }
+
+// ------------------------------------------------------------------ results
 
 function Results({ res, onDone }: { res: { shots: Shot[]; r: SeekResult }; onDone: () => void }) {
   const { r, shots } = res;
@@ -713,14 +765,13 @@ function Results({ res, onDone }: { res: { shots: Shot[]; r: SeekResult }; onDon
         <>
           <div className="big">🎉</div>
           <h2>
-            Splat! You caught {r.caught.length} Blendling{r.caught.length > 1 ? "s" : ""}
+            Caught {r.caught.length}! +{total}
           </h2>
-          <p className="muted">+{total} seeds. Their spot and paint job are now revealed to everyone.</p>
           <ul className="caught">
             {r.caught.map((c, i) => (
               <li key={i}>
                 <Avatar v={variantOf(c.owner)} size={34} />
-                <span className="swatch" style={{ background: css(c.paint) }} /> {c.name} on the {where(c.patch).toLowerCase()} · {c.bounty}
+                <span className="swatch" style={{ background: css(c.paint) }} /> {c.name} · {where(c.patch)}
               </li>
             ))}
           </ul>
@@ -728,16 +779,11 @@ function Results({ res, onDone }: { res: { shots: Shot[]; r: SeekResult }; onDon
       ) : (
         <>
           <div className="big">🍃</div>
-          <h2>All shots missed</h2>
-          <p className="muted">Your fee went to the hiders. Nobody else learned where you aimed.</p>
+          <h2>All missed</h2>
+          <p className="muted">Your fee went to the hiders. Nobody saw where you aimed.</p>
         </>
       )}
-      {rustled.length > 0 && (
-        <p className="rustle">
-          ✨ Shot{rustled.length > 1 ? "s" : ""} {rustled.map((x) => `#${x.k + 1}`).join(", ")} landed on a surface where someone is hiding. Only you
-          know this. Come back and aim closer.
-        </p>
-      )}
+      {rustled.length > 0 && <p className="rustle">✨ {rustled.length} shot{rustled.length > 1 ? "s" : ""} landed on a surface where someone hides. Aim closer next time.</p>}
       <button className="primary wide" onClick={onDone}>
         Back to the room
       </button>
@@ -751,13 +797,13 @@ function Connect({ onConnect, busy }: { onConnect: () => Promise<void>; busy: bo
       <h3>Play on Sepolia</h3>
       {walletAvailable() ? (
         <>
-          <p className="muted">Connect a wallet on Ethereum Sepolia. You will sign one message so you can read your own spot, paint and rustles.</p>
+          <p className="muted">Connect a wallet on Ethereum Sepolia. You'll sign once to read your own spot, paint and scans.</p>
           <button className="primary wide" disabled={busy} onClick={() => onConnect().catch(() => {})}>
             Connect wallet
           </button>
         </>
       ) : !CONTRACT ? (
-        <p className="muted">This build has no contract address yet. Practice mode works offline.</p>
+        <p className="muted">This build has no contract address yet. Practice works offline.</p>
       ) : (
         <p className="muted">No browser wallet found. Install MetaMask or Rabby, or play Practice.</p>
       )}
@@ -773,35 +819,27 @@ function Intro({ first, onClose }: { first: boolean; onClose: () => void }) {
         {first && (
           <div className="cast">
             {VARIANTS.map((v, i) => (
-              <Avatar key={v} v={i} size={92} />
+              <Avatar key={v} v={i} size={84} />
             ))}
           </div>
         )}
-        <h2>{first ? "Paint yourself. Vanish." : "How to play"}</h2>
-        <ol>
+        <ul className="how">
           <li>
-            <b>Hide, 120 seconds.</b> Walk the 3D Atelier, stick to any surface, and paint your body to match it: colour, brightness
-            and pattern. Your spot and paint are encrypted in your browser before they touch the chain.
+            <b>🎨 Hide</b> Stick to any surface and paint yourself to match it, by eye.
           </li>
           <li>
-            <b>Earn.</b> Every seeker pays a fee to everyone hiding. Slip away whenever you like. If you were never caught, your spot is
-            never revealed.
+            <b>🔍 Scan</b> Seekers ask the chain how many hide in two areas. Only they see the answer.
           </li>
           <li>
-            <b>Seek, 120 seconds, 5 paint shots.</b> Mark where you think Blendlings hide and fire. The contract checks your encrypted
-            shots against every encrypted hider. Bad paint jobs are caught from further away; a perfect one needs a shot within one
-            cell.
+            <b>🎯 Shoot</b> Five paint shots. Good camouflage means they must land very close.
           </li>
-          <li>
-            <b>Rustles.</b> A shot that lands on a surface where someone hides gives you a private rustle. Only you see it.
-          </li>
-        </ol>
+        </ul>
         <p className="muted small">
-          Why FHE: hide-and-seek on a public chain is over the moment someone opens a block explorer. Here the contract compares
-          ciphertexts, so nobody, not the server, not the deployer and not other players, knows where anyone is.
+          Spots, paint, scans and shots are all encrypted. The contract compares ciphertexts, so nobody, not even the game, knows where
+          anyone is. Only a catch is revealed.
         </p>
         <button className="primary wide" onClick={onClose}>
-          {first ? "Enter the Atelier" : "Got it"}
+          {first ? "Play" : "Got it"}
         </button>
       </div>
     </div>

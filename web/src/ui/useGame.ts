@@ -33,6 +33,7 @@ export type Actions = {
   refill: () => Promise<void>;
   hide: (h: E.Hider) => Promise<void>;
   seek: (shots: E.Shot[]) => Promise<E.SeekResult>;
+  scan: (zones: number[]) => Promise<number[]>;
   slipAway: () => Promise<void>;
   resolvePending: () => Promise<void>;
 };
@@ -185,6 +186,7 @@ export function useGame(mode: Mode) {
             reveals.current = [...r.caught, ...reveals.current].slice(0, 8);
             return r;
           }),
+        scan: (zones) => practice("Scanning", ["Encrypting the areas…", "Counting hiders under encryption…"], () => E.scan(w(), E.ME, zones)),
         slipAway: () => practice("Slipping away", ["Sneaking out…"], () => void E.slipAway(w(), E.ME)),
         resolvePending: async () => {},
       };
@@ -202,6 +204,7 @@ export function useGame(mode: Mode) {
       refill: () => chain("Refill", (g, s) => g.refill(s)),
       hide: (h) => chain("Hide", (g, s) => g.hide(h, s)),
       seek: (shots) => chain("Seek", (g, s) => g.seek(shots, s)),
+      scan: (zones) => chain("Scan", (g, s) => g.scan(zones, s)),
       slipAway: () => chain("Slip away", (g, s) => g.slipAway(s)),
       resolvePending: () => chain("Settle", (g, s) => g.resolvePending(s)),
     };

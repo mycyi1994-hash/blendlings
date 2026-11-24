@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --no-warnings src/game/engine.test.ts"
+    "test": "node --experimental-strip-types --no-warnings src/game/engine.test.ts",
+    "start": "vite --open",
+    "bundle": "npm run build && node scripts/make-bundle.mjs"
   },
   "dependencies": {
     "@zama-fhe/relayer-sdk": "0.4.5",

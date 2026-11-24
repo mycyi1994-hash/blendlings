@@ -22,7 +22,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 
 *Key art rendered in Blender Cycles from the game's own room data, furniture and characters. Can you spot all eight?*
 
-![Painting yourself to match the rug](docs/screenshots/hide-paint.jpg)
+![Painting yourself to match the armchair with two sliders](docs/screenshots/hide-paint.jpg)
 
 ## Why this game can't exist without FHE
 
@@ -42,29 +42,37 @@ Nobody, including the deployer, ever sees where an uncaught Blendling is. Hiders
 
 ## How to play
 
-1. **Hide (120 s).** Explore the Atelier in 3D (drag, scroll, WASD). Click any surface: floor, walls, bookshelf,
-   couch, armchair, canvas, crates, pouf and more. 64 surfaces, 1,024 spots. Paint your body with 16 hues × 4 brightness levels × 3
-   patterns, live, on the actual surface. Lock in. Stake 40 seeds.
-2. **Earn.** Every seek pays 25 seeds, split among everyone hiding. Slip away whenever you like with your bounty.
-3. **Seek (120 s, 5 shots).** Mark up to five spots, then fire. A hider is caught when a shot lands on its surface within
-   its catch radius:
-   - perfect paint → radius 1 (a 3 × 3 cell area),
-   - one step off → radius 2,
-   - sloppy → radius 3 (anywhere on that surface).
-   Catches take the whole bounty and reveal the hider's spot and paint job to everyone.
-4. **Rustles.** A shot that lands on a surface where someone hides gives you a private rustle. Only you can decrypt it.
-   Your earlier rustles and misses stay marked in the room on your screen only, so you can come back and aim closer.
+**Hide (120 s): spot → paint → hide.** Tap any of 64 surfaces (1,024 spots): floor, wainscot, bookshelf, couch,
+armchair, canvas, crates, pouf and more. Then paint your body **by eye** with two sliders, colour (32 hues) and light
+(8 levels), plus a pattern (plain, stripes, dots). Your Blendling previews live on the real surface, under the room's
+light. There is no swatch that equals the wall: surfaces sit between slider stops, so matching is a skill. Stake 40 seeds.
 
-**Also in the box:** first-person walk mode (desktop: WASD, Shift to run, Q/E to crouch and stand), synthesized sound
-effects with a mute toggle, a leaderboard built from public events, and adaptive render quality for weaker devices.
+**Seek (120 s): scan → aim → fire.**
+1. **Scan** two of six areas (10 seeds). The contract counts, under encryption, how many Blendlings hide in each, and
+   only you can decrypt the numbers. Nobody learns which areas you scanned.
+2. **Aim** up to five paint shots. Scanned areas stay tinted, warm for occupied and cool for empty.
+3. **Fire** (25 seeds). A hider is caught when a shot lands on its surface within its catch radius:
+   - near-perfect paint (0–1 steps off) → radius 1 (a 3 × 3 cell area),
+   - 2–3 steps off → radius 2,
+   - sloppy or wrong pattern → radius 3 (anywhere on that surface).
+
+Catches take the whole bounty and reveal the hider's spot and paint job. A shot that lands on the right surface but
+misses gives you a private **rustle**. Your rustles and misses stay marked in the room, on your screen only.
+
+**Earn.** Every scan and seek pays its fee to everyone hiding. Slip away whenever you like with your bounty, and your
+spot is never revealed.
+
+The timer pauses while the chain is working, so waiting for a block never costs you time.
+
+**Also in the box:** four body shapes, first-person walk mode (desktop), synthesized sound, a leaderboard from public
+events, and adaptive render quality.
 
 ### Decisions that make it a game
 
-- **Hiders:** big flat surfaces are easy to paint for but obvious. Small props and odd corners are clever but there are
-  fewer of them. A great paint job shrinks your hitbox; a bad one makes you a target for anyone who guesses the surface.
-  The longer you stay, the bigger your bounty and the more people hunting.
-- **Seekers:** read the room like a person. Where would *you* hide? Spread shots to fish for rustles, or stack them on
-  one surface to cover it. Every miss pays your rivals.
+- **Hiders:** a perfect paint job shrinks your hitbox, but only your eye tells you how close you are. Busy areas get
+  scanned and shot at; quiet corners pay less but last longer. The longer you stay, the bigger your bounty.
+- **Seekers:** spend seeds on information or on shots. Scan two areas, then commit five shots where the numbers say,
+  or skip the scan and gamble. Every miss pays your rivals.
 
 ## What stays secret
 
@@ -74,6 +82,7 @@ effects with a mute toggle, a leaderboard built from public events, and adaptive
 | Paint (hue, brightness, pattern) | The hider. Public only if caught |
 | Camouflage score / catch radius | The hider |
 | Where a seeker shot | Nobody. Encrypted inputs |
+| Which areas a seeker scanned, and the counts | Only that seeker |
 | Rustles | The seeker who fired |
 | Which hiders a seek caught | Everyone, after a KMS decryption proof |
 | Seeds, bounties, who hid, who sought | Everyone (plaintext game points) |
@@ -82,11 +91,11 @@ effects with a mute toggle, a leaderboard built from public events, and adaptive
 
 | Criterion | Evidence |
 |---|---|
-| Gameplay and UX | Full 3D room, 120 s rounds, live painting on the real surface, splat reveals. Practice mode with bots needs no wallet. Works on phones |
+| Gameplay and UX | Three-step flows (spot → paint → hide, scan → aim → fire), painting by eye with two sliders, a private scanner that turns guessing into deduction, splat reveals. Practice mode with bots that also scan. No wallet needed to try it; works on phones |
 | Confidentiality design | The table above. "Show what the chain sees" turns the room into what an observer gets. Make the state public and the game is over |
 | Fairness | Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. Spots under furniture are caught by any shot on that surface, so nobody can become unreachable |
 | Functionality | `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
-| Code quality | 19 contract tests on the FHEVM mock including HCU budgets; 2 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 10 engine tests including room-contract parity; typed frontend |
+| Code quality | 23 contract tests on the FHEVM mock including HCU budgets and the scanner; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 12 engine tests including room-contract parity; typed frontend |
 
 ## Architecture
 
@@ -111,8 +120,8 @@ blendlings/
 
 1. Clamp inputs (`and`, `select`).
 2. Look up the surface colour with an encrypted index: a 6-level binary tree of `FHE.select` over the 64 public colours.
-3. Camouflage error = circular hue distance + brightness distance (capped at 2) + pattern mismatch (bitmask lookup with
-   `shr`). Radius = 1 + min(error, 2).
+3. Camouflage error = circular hue distance (of 32) + brightness distance (of 8), capped, + 2 for a pattern mismatch
+   (bitmask lookup with `shr`). Radius = 1 + min(error / 2, 2).
 4. Catch region = row band ∩ column band around the cell (two 16-entry encrypted lookups), or the whole surface if the
    cell is under furniture.
 5. Store all of it encrypted. The hider can decrypt their own values.
@@ -123,8 +132,11 @@ into one `euint8` made publicly decryptable, rustle bits into one `euint8` share
 **resolveSeek(id, cleartexts, proof)**: anyone settles with the KMS proof. Bounties move and the caught hiders' spots
 and paint become publicly decryptable for the reveal.
 
-**Measured on the FHEVM mock:** `hide` 12.9 M HCU, `seek` with 6 hiders × 5 shots 11.2 M HCU (depth 0.6 M). Both
-are under the 20 M per-transaction limit.
+**scan(2 encrypted zones)**: each zone number selects a public zone bitmask under encryption; for each hider
+`inZone = bit(mask, patch)` adds to a per-zone count. The counts are shared with the seeker only.
+
+**Measured on the FHEVM mock:** `hide` 12.9 M HCU, `seek` with 6 hiders × 5 shots 11.2 M HCU (depth 0.6 M), `scan`
+2.3 M HCU. All under the 20 M per-transaction limit.
 
 ## Art pipeline (Blender)
 
@@ -193,9 +205,8 @@ hide, which is useful for recording demos.
 
 | | |
 |---|---|
-| ![Hidden](docs/screenshots/hidden.jpg) | ![Aiming](docs/screenshots/seek-aim.jpg) |
-| ![Caught](docs/screenshots/caught.jpg) | ![What the chain sees](docs/screenshots/chain-view.jpg) |
-| ![Pick a body shape, paint to match the armchair](docs/screenshots/hide-picker.jpg) | ![Painting on the rug](docs/screenshots/hide-paint.jpg) |
+| ![Lobby](docs/screenshots/lobby.jpg) | ![Scan two areas](docs/screenshots/scan.jpg) |
+| ![Scan result, then aim](docs/screenshots/aim.jpg) | ![Caught](docs/screenshots/caught.jpg) |
 
 ## License
 

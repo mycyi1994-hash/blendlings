@@ -39,9 +39,9 @@ def srgb_to_linear(c):
 
 def paint_image(color, pattern, name):
     """Same look as the game's paintTexture(): base colour, darker stripes or dots."""
-    hue = (color >> 2) * 360 / 16
-    shade = color & 3
-    l = 0.26 + shade * 0.15
+    hue = (color >> 3) * 360 / 32
+    shade = color & 7
+    l = 0.22 + shade * 0.075
     base = hsl_to_rgb(hue, 0.55, l)
     dark = hsl_to_rgb(hue, 0.55, max(0, l - 0.09))
     n = 128
@@ -177,7 +177,7 @@ for name, k, cell, yaw in (
     blendling(p["id"], cell, p["color"], p["pattern"], yaw, variant=hash(name) % 4 if False else len(name) % 4)
 # A sloppy one on the blue panelling, just splattered
 back = named("Blue wall panelling", 3)
-blendling(back["id"], 9, (1 << 2) | 3, 0, 0.0, variant=3)
+blendling(back["id"], 9, (2 << 3) | 6, 0, 0.0, variant=3)
 splat_at = cell_point(back, 9, 0.004)
 
 # ---------------------------------------------------------------- paint splat and flying shots

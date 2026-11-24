@@ -1,7 +1,7 @@
 // Offline practice room. Same rules and numbers as contracts/Blendlings.sol, with bot hiders and
 // bot seekers, so anyone can play a full round in the browser without a wallet.
 // Bots only act on information a real player would have onchain.
-import { CELLS, FURNITURE_FROM, PATCHES, camoError, catchRadius, isBlocked, isCaught } from "./room.ts";
+import { CELLS, FURNITURE_FROM, PATCHES, SCAN_ZONES, ZONE_NAMES, ZONE_OF, camoError, catchRadius, isBlocked, isCaught } from "./room.ts";
 
 export const ME = "you";
 export const MAX_SLOTS = 6;
@@ -10,6 +10,7 @@ export const START_SEEDS = 300;
 export const REFILL_SEEDS = 150;
 export const HIDE_STAKE = 40;
 export const SEEK_COST = 25;
+export const SCAN_COST = 10;
 export const HIDE_SECONDS = 120;
 export const SEEK_SECONDS = 120;
 
@@ -83,6 +84,31 @@ export function hide(w: World, owner: string, h: Hider) {
   return w.slots[free]!;
 }
 
+/** Splits a fee across the other hiders, dust to the first (same as the contract). */
+function payHiders(w: World, seeker: string, cost: number) {
+  const targets = w.slots.filter((s) => s && s.owner !== seeker) as Slot[];
+  if (!targets.length) throw new Error("Nobody else is hiding right now.");
+  const p = w.players[seeker];
+  if (p.seeds < cost) throw new Error("Not enough seeds.");
+  p.seeds -= cost;
+  const share = Math.floor(cost / targets.length);
+  let dust = cost - share * targets.length;
+  for (const t of targets) {
+    t.bounty += share + dust;
+    dust = 0;
+  }
+}
+
+/** Same logic as Blendlings.scan: how many others hide in each zone. Private to the seeker. */
+export function scan(w: World, seeker: string, zones: number[]): number[] {
+  if (zones.length < 1 || zones.length > SCAN_ZONES) throw new Error("Scan one or two areas.");
+  payHiders(w, seeker, SCAN_COST);
+  const counts = zones.map((z) => w.slots.filter((s) => s && s.owner !== seeker && ZONE_OF[s.patch] === z).length);
+  if (seeker !== ME) return counts;
+  log(w, "seek", `You scanned ${zones.map((z) => ZONE_NAMES[z]).join(" and ")}.`);
+  return counts;
+}
+
 /** Same logic as Blendlings.seek + resolveSeek. */
 export function seek(w: World, seeker: string, shots: Shot[]): SeekResult {
   const p = w.players[seeker];
@@ -142,16 +168,33 @@ function botHide(w: World, rng: Rng, bot: string) {
   let cell = Math.floor(rng() * CELLS * CELLS);
   while (isBlocked(patch.id, cell)) cell = Math.floor(rng() * CELLS * CELLS);
   const q = rng();
+  const nudge = (k: number) => Math.floor(rng() * k) + 1;
   let paint = patch.color;
   let pattern = patch.pattern as number;
-  if (q > 0.35) paint = ((((patch.color >> 2) + (rng() < 0.5 ? 1 : 15)) % 16) << 2) | (patch.color & 3);
-  if (q > 0.7) pattern = (pattern + 1) % 3;
+  // a third paint almost perfectly, a third a few steps off, a third sloppy
+  if (q > 0.33) {
+    const hue = ((patch.color >> 3) + (rng() < 0.5 ? nudge(q > 0.66 ? 5 : 2) : 32 - nudge(q > 0.66 ? 5 : 2))) % 32;
+    const shade = Math.max(0, Math.min(7, (patch.color & 7) + (rng() < 0.5 ? 1 : -1) * nudge(q > 0.66 ? 3 : 1)));
+    paint = hue * 8 + shade;
+  } else if (rng() < 0.5) {
+    paint = (patch.color & ~7) | Math.max(0, Math.min(7, (patch.color & 7) + (rng() < 0.5 ? 1 : -1)));
+  }
+  if (q > 0.8) pattern = (pattern + 1) % 3;
   hide(w, bot, { patch: patch.id, cell, paint, pattern });
 }
 
 function botSeek(w: World, rng: Rng, bot: string) {
   const weighted = PATCHES.flatMap((p) => (p.id >= FURNITURE_FROM ? [p.id, p.id] : [p.id]));
-  const shots: Shot[] = [...Array(SHOTS)].map(() => ({ patch: pick(rng, weighted), cell: Math.floor(rng() * 16) }));
+  // Scan two areas first when affordable, then aim at the busy one.
+  let pool = weighted;
+  if (w.players[bot].seeds >= SCAN_COST + SEEK_COST && rng() < 0.7) {
+    const zones = [Math.floor(rng() * 6), Math.floor(rng() * 6)];
+    if (zones[0] === zones[1]) zones[1] = (zones[1] + 1) % 6;
+    const counts = scan(w, bot, zones);
+    const busy = zones.filter((_, k) => counts[k] > 0);
+    if (busy.length) pool = weighted.filter((id) => busy.includes(ZONE_OF[id]));
+  }
+  const shots: Shot[] = [...Array(SHOTS)].map(() => ({ patch: pick(rng, pool), cell: Math.floor(rng() * 16) }));
   return seek(w, bot, shots);
 }
 

@@ -4,7 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CELLS, PATCHES, PROPS, ROOM, UPPER_WALLS, cellAt, cellPoint, paintHsl, type Patch, type V3 } from "../game/room.ts";
+import { CELLS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, cellAt, cellPoint, paintHsl, type Patch, type V3 } from "../game/room.ts";
 
 export type Pick = { patch: number; cell: number };
 
@@ -798,6 +798,21 @@ export class Room {
 
   clearMarkers() {
     this.markers.clear();
+  }
+
+  /** Tints the hideable surfaces of zones (zone -> colour), e.g. scan selection and scan results. */
+  setZones(tints: Record<number, number | null>) {
+    for (const m of this.patchMeshes) {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      const c = tints[ZONE_OF[m.userData.patch as number]];
+      if (c == null) {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      } else {
+        mat.emissive.setHex(c);
+        mat.emissiveIntensity = 0.28;
+      }
+    }
   }
 
   /** The seeker's private memory: earlier misses and rustles, drawn only on their own screen. */
