@@ -61,21 +61,22 @@ for (let i = 0; i < 4; i++)
     );
   }
 
-// Walls: plain upper, striped wainscot below. (24)
-for (let i = 0; i < 4; i++) {
-  add("Back wall panelling", [-3.75 + 2.5 * i, 1, -5], X, Y, 1.25, 1, Z, col(9, 1), 1);
-  add("Back wall", [-3.75 + 2.5 * i, 3, -5], X, Y, 1.25, 1, Z, col(9, 2), 0);
-}
-for (let i = 0; i < 4; i++) {
-  add("Green wall panelling", [-5, 1, -3.75 + 2.5 * i], Z, Y, 1.25, 1, X, col(5, 1), 1);
-  add("Green wall", [-5, 3, -3.75 + 2.5 * i], Z, Y, 1.25, 1, X, col(5, 2), 0);
-}
-for (let i = 0; i < 4; i++) {
-  add("Peach wall panelling", [5, 1, -3.75 + 2.5 * i], Z, Y, 1.25, 1, NX, col(1, 2), 1);
-  add("Peach wall", [5, 3, -3.75 + 2.5 * i], Z, Y, 1.25, 1, NX, col(1, 3), 0);
-}
+// Walls: the striped wainscot (up to 2 m) is hideable. The upper walls are decorated and off limits. (12)
+for (let i = 0; i < 4; i++) add("Blue wall panelling", [-3.75 + 2.5 * i, 1, -5], X, Y, 1.25, 1, Z, col(9, 1), 1);
+for (let i = 0; i < 4; i++) add("Green wall panelling", [-5, 1, -3.75 + 2.5 * i], Z, Y, 1.25, 1, X, col(5, 1), 1);
+for (let i = 0; i < 4; i++) add("Peach wall panelling", [5, 1, -3.75 + 2.5 * i], Z, Y, 1.25, 1, NX, col(1, 2), 1);
 
-// Props. (24)
+/** Patches from this id on belong to furniture. */
+export const FURNITURE_FROM = 28;
+
+/** Upper walls: decorated, not hideable. Rendered by the shell (Blender) or the fallback. */
+export const UPPER_WALLS: { name: string; center: V3; size: [number, number]; normal: V3; color: number }[] = [
+  { name: "Blue wall", center: [0, 3, -5], size: [10, 2], normal: Z, color: col(9, 2) },
+  { name: "Green wall", center: [-5, 3, 0], size: [10, 2], normal: X, color: col(5, 2) },
+  { name: "Peach wall", center: [5, 3, 0], size: [10, 2], normal: NX, color: col(1, 3) },
+];
+
+// Furniture. (36)
 const props: Prop[] = [];
 const box = (center: V3, size: V3, color: string) => props.push({ center, size, color });
 const e = 0.006; // lift patches off their box faces
@@ -136,6 +137,39 @@ add("Lamp base", [-4.2, 0.1 + e, -1.2], X, Z, 0.35, 0.35, Y, col(0, 0), 0);
 // Paint bucket
 box([2.2, 0.3, 3.9], [0.6, 0.6, 0.6], "#cfd3da");
 add("Paint bucket", [2.2, 0.6 + e, 3.9], X, Z, 0.3, 0.3, Y, col(0, 2), 2);
+
+// Teal velvet armchair by the green wall
+box([-3.85, 0.22, 0.9], [1.0, 0.44, 1.0], "#1f5e5a");
+box([-4.5, 0.55, 0.9], [0.3, 1.1, 1.4], "#1f5e5a");
+box([-4.0, 0.35, 0.3], [1.3, 0.7, 0.2], "#1f5e5a");
+box([-4.0, 0.35, 1.5], [1.3, 0.7, 0.2], "#1f5e5a");
+add("Armchair seat", [-3.85, 0.44 + e, 0.9], X, Z, 0.5, 0.5, Y, col(8, 1), 0);
+add("Armchair back", [-4.35 + e, 0.77, 0.9], Z, Y, 0.5, 0.33, X, col(8, 1), 0);
+add("Armchair arm", [-3.85, 0.7 + e, 0.3], X, Z, 0.5, 0.1, Y, col(8, 0), 0);
+add("Armchair arm", [-3.85, 0.7 + e, 1.5], X, Z, 0.5, 0.1, Y, col(8, 0), 0);
+
+// Louvered sideboard under the window
+box([-0.3, 0.45, -4.72], [1.6, 0.9, 0.5], "#4a3340");
+add("Sideboard", [-0.3, 0.45, -4.47 + e], X, Y, 0.8, 0.45, Z, col(12, 1), 1);
+add("Sideboard top", [-0.3, 0.9 + e, -4.72], X, Z, 0.8, 0.25, Y, col(3, 0), 0);
+
+// Painter's stool
+box([0.4, 0.59, -2.4], [0.45, 0.06, 0.45], "#8f2f2f");
+add("Stool", [0.4, 0.62 + e, -2.4], X, Z, 0.225, 0.225, Y, col(0, 1), 0);
+
+// Knitted pouf
+box([1.2, 0.22, 2.7], [0.8, 0.44, 0.8], "#3d7a4f");
+add("Pouf", [1.2, 0.44 + e, 2.7], X, Z, 0.4, 0.4, Y, col(6, 2), 2);
+add("Pouf", [1.2, 0.22, 3.1 + e], X, Y, 0.4, 0.22, Z, col(6, 2), 2);
+
+// Fiddle-leaf fig in a ceramic pot
+box([4.3, 0.35, 3.85], [0.6, 0.7, 0.6], "#3a5f9a");
+add("Ceramic pot", [4.3, 0.35, 4.15 + e], X, Y, 0.3, 0.35, Z, col(10, 2), 0);
+add("Potting soil", [4.3, 0.7 + e, 3.85], X, Z, 0.3, 0.3, Y, col(2, 0), 2);
+
+// Drum side table
+box([-4.4, 0.3, 2.3], [0.5, 0.6, 0.5], "#6a2f5e");
+add("Side table", [-4.4, 0.6 + e, 2.3], X, Z, 0.25, 0.25, Y, col(15, 1), 0);
 
 export const PATCHES = patches;
 export const PROPS = props;

@@ -1,7 +1,7 @@
 // Offline practice room. Same rules and numbers as contracts/Blendlings.sol, with bot hiders and
 // bot seekers, so anyone can play a full round in the browser without a wallet.
 // Bots only act on information a real player would have onchain.
-import { CELLS, PATCHES, camoError, catchRadius, isBlocked, isCaught } from "./room.ts";
+import { CELLS, FURNITURE_FROM, PATCHES, camoError, catchRadius, isBlocked, isCaught } from "./room.ts";
 
 export const ME = "you";
 export const MAX_SLOTS = 6;
@@ -137,7 +137,7 @@ export function slipAway(w: World, owner: string) {
 
 /** Bots like props and corners, and paint well about a third of the time. */
 function botHide(w: World, rng: Rng, bot: string) {
-  const weighted = PATCHES.flatMap((p) => (p.id >= 40 ? [p.id, p.id, p.id] : [p.id]));
+  const weighted = PATCHES.flatMap((p) => (p.id >= FURNITURE_FROM ? [p.id, p.id, p.id] : [p.id]));
   const patch = PATCHES[pick(rng, weighted)];
   let cell = Math.floor(rng() * CELLS * CELLS);
   while (isBlocked(patch.id, cell)) cell = Math.floor(rng() * CELLS * CELLS);
@@ -150,7 +150,7 @@ function botHide(w: World, rng: Rng, bot: string) {
 }
 
 function botSeek(w: World, rng: Rng, bot: string) {
-  const weighted = PATCHES.flatMap((p) => (p.id >= 40 ? [p.id, p.id] : [p.id]));
+  const weighted = PATCHES.flatMap((p) => (p.id >= FURNITURE_FROM ? [p.id, p.id] : [p.id]));
   const shots: Shot[] = [...Array(SHOTS)].map(() => ({ patch: pick(rng, weighted), cell: Math.floor(rng() * 16) }));
   return seek(w, bot, shots);
 }

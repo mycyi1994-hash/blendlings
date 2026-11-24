@@ -8,7 +8,7 @@ practice room with `?seed=11` is reproducible and `?xray` shows the bots' spots.
 This is Blendlings. You paint yourself to vanish, and even the contract can't see you."
 
 **0:20 – 1:05 · Hide (wallet A)**
-Click Hide. The 120 s timer starts. Walk the room, click the rug. Paint: pick the pink, the brightness, then Dots.
+Click Hide. The 120 s timer starts. Pick a body shape (Classic, Puff, Noodle, Crest). Walk the room, click the rug. Paint: pick the pink, the brightness, then Dots.
 "I'm matching the rug: colour, brightness, pattern. When I lock in, my spot and my paint are encrypted in the browser."
 Lock in. Show the "Camouflage: Perfect" card. "Only I can decrypt this. The contract worked out how well I'm hidden
 without ever seeing my colour or where I am."

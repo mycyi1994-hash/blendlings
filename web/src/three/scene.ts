@@ -4,7 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CELLS, PATCHES, PROPS, ROOM, cellAt, cellPoint, paintHsl, type Patch, type V3 } from "../game/room.ts";
+import { CELLS, PATCHES, PROPS, ROOM, UPPER_WALLS, cellAt, cellPoint, paintHsl, type Patch, type V3 } from "../game/room.ts";
 
 export type Pick = { patch: number; cell: number };
 
@@ -12,48 +12,131 @@ const v3 = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
 
 // ---------------------------------------------------------------- textures
 
-const texCache = new Map<string, THREE.Texture>();
+const PAINT_PX = 512;
+type PaintEntry = { canvas: HTMLCanvasElement; color: number; pattern: number; texture: THREE.Texture };
+const texCache = new Map<string, PaintEntry>();
+// Detail (multiply) and normal maps per pattern, made in Blender (art/surfaces.py). Shared by surfaces and skins.
+const detailImages: (HTMLImageElement | null)[] = [null, null, null];
+const normalBase: (THREE.Texture | null)[] = [null, null, null];
+const normalCache = new Map<string, THREE.Texture>();
+const PATTERN_FILES = ["plain", "stripes", "dots"];
+
+function drawPaint(e: PaintEntry) {
+  const g = e.canvas.getContext("2d")!;
+  const [h, s, l] = paintHsl(e.color);
+  g.globalCompositeOperation = "source-over";
+  g.fillStyle = `hsl(${h} ${s * 100}% ${l * 100}%)`;
+  g.fillRect(0, 0, PAINT_PX, PAINT_PX);
+  g.fillStyle = `hsl(${h} ${s * 100}% ${Math.max(0, l - 0.09) * 100}%)`;
+  if (e.pattern === 1) for (let x = 0; x < PAINT_PX; x += 128) g.fillRect(x, 0, 56, PAINT_PX);
+  if (e.pattern === 2)
+    for (let y = 64; y < PAINT_PX + 128; y += 128)
+      for (let x = 64; x < PAINT_PX + 128; x += 128)
+        for (const [sx, sy] of [[0, 0], [-PAINT_PX, 0], [0, -PAINT_PX], [-PAINT_PX, -PAINT_PX]]) {
+          g.beginPath();
+          g.arc(x + ((y - 64) / 128) % 2 * 32 + sx, y + sy, 28, 0, Math.PI * 2);
+          g.fill();
+        }
+  const detail = detailImages[e.pattern];
+  if (detail) {
+    g.globalCompositeOperation = "multiply";
+    g.drawImage(detail, 0, 0, PAINT_PX, PAINT_PX);
+    g.globalCompositeOperation = "source-over";
+  }
+  e.texture.needsUpdate = true;
+}
 
 /** Paint colour + pattern texture. Patches and Blendlings use the same function, so a match looks like a match. */
 export function paintTexture(color: number, pattern: number, repeat = 1): THREE.Texture {
   const key = `${color}:${pattern}:${repeat}`;
   const hit = texCache.get(key);
-  if (hit) return hit;
-  const c = document.createElement("canvas");
-  c.width = c.height = 128;
-  const g = c.getContext("2d")!;
-  const [h, s, l] = paintHsl(color);
-  g.fillStyle = `hsl(${h} ${s * 100}% ${l * 100}%)`;
-  g.fillRect(0, 0, 128, 128);
-  g.fillStyle = `hsl(${h} ${s * 100}% ${Math.max(0, l - 0.09) * 100}%)`;
-  if (pattern === 1) for (let x = 0; x < 128; x += 32) g.fillRect(x, 0, 14, 128);
-  if (pattern === 2)
-    for (let y = 16; y < 128; y += 32)
-      for (let x = 16; x < 128; x += 32) {
-        g.beginPath();
-        g.arc(x + ((y / 32) % 2) * 8, y, 7, 0, Math.PI * 2);
-        g.fill();
-      }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(repeat, repeat);
-  t.anisotropy = 4;
-  texCache.set(key, t);
+  if (hit) return hit.texture;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = PAINT_PX;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeat, repeat);
+  texture.anisotropy = 8;
+  const e = { canvas, color, pattern, texture };
+  drawPaint(e);
+  texCache.set(key, e);
+  return texture;
+}
+
+function normalFor(pattern: number, repeat: number): THREE.Texture | null {
+  const base = normalBase[pattern];
+  if (!base) return null;
+  const key = `${pattern}:${repeat}`;
+  let t = normalCache.get(key);
+  if (!t) {
+    t = base.clone();
+    t.repeat.set(repeat, repeat);
+    t.needsUpdate = true;
+    normalCache.set(key, t);
+  }
   return t;
 }
 
-const surfaceMaterial = (map: THREE.Texture) => new THREE.MeshStandardMaterial({ map, roughness: 0.85, metalness: 0 });
+const surfaceMats = new Set<{ m: THREE.MeshStandardMaterial; pattern: number; repeat: number }>();
 
-// ---------------------------------------------------------------- Blendling model
+function surfaceMaterial(map: THREE.Texture, pattern = 0, repeat = 1) {
+  const m = new THREE.MeshStandardMaterial({ map, roughness: 0.85, metalness: 0 });
+  const n = normalFor(pattern, repeat);
+  if (n) {
+    m.normalMap = n;
+    m.normalScale.set(0.6, 0.6);
+  }
+  surfaceMats.add({ m, pattern, repeat });
+  return m;
+}
 
-// The Blender-made character (web/public/models/blendling.glb). Until it loads, a procedural stand-in is used.
-let blendlingTemplate: THREE.Object3D | null = null;
+/** Loads the pattern detail/normal maps and refreshes every surface painted so far. */
+async function loadSurfaceMaps(base: string) {
+  const loader = new THREE.TextureLoader();
+  await Promise.all(
+    PATTERN_FILES.map(async (name, i) => {
+      const img = new Image();
+      img.src = new URL(`textures/detail-${name}.png`, base).href;
+      await img.decode();
+      detailImages[i] = img;
+      const n = await loader.loadAsync(new URL(`textures/normal-${name}.png`, base).href);
+      n.wrapS = n.wrapT = THREE.RepeatWrapping;
+      normalBase[i] = n;
+    }),
+  );
+  for (const e of texCache.values()) drawPaint(e);
+  for (const s of surfaceMats) {
+    const n = normalFor(s.pattern, s.repeat);
+    if (n && !s.m.normalMap) {
+      s.m.normalMap = n;
+      s.m.normalScale.set(0.6, 0.6);
+      s.m.needsUpdate = true;
+    }
+  }
+}
 
-function makeBlendlingFromModel(color: number, pattern: number): THREE.Group {
+// ---------------------------------------------------------------- Blendling models
+
+/** Cosmetic body shapes made in Blender (art/characters.py). */
+export const VARIANTS = ["classic", "puff", "noodle", "crest"] as const;
+export type Variant = (typeof VARIANTS)[number];
+export const VARIANT_NAMES: Record<Variant, string> = { classic: "Classic", puff: "Puff", noodle: "Noodle", crest: "Crest" };
+
+/** Stable cosmetic variant for a player or address. */
+export function variantOf(id: string): number {
+  let h = 2166136261;
+  for (const ch of id.toLowerCase()) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return (h >>> 0) % VARIANTS.length;
+}
+
+type Template = { scene: THREE.Object3D; clips: THREE.AnimationClip[] };
+const templates: (Template | null)[] = [null, null, null, null];
+
+function makeBlendlingFromModel(t: Template, color: number, pattern: number): THREE.Group {
   const g = new THREE.Group();
-  const model = blendlingTemplate!.clone(true);
-  const skin = surfaceMaterial(paintTexture(color, pattern, 3));
+  const model = t.scene.clone(true);
+  const skin = surfaceMaterial(paintTexture(color, pattern, 3), pattern, 3);
   skin.roughness = 0.55;
   model.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -64,17 +147,26 @@ function makeBlendlingFromModel(color: number, pattern: number): THREE.Group {
     if (name === "Skin") m.material = skin;
   });
   model.scale.setScalar(0.85);
-  model.position.y = 0.0;
   g.add(model);
+  if (t.clips.length) {
+    const mixer = new THREE.AnimationMixer(model);
+    for (const clip of t.clips) {
+      const a = mixer.clipAction(clip);
+      a.time = Math.random() * clip.duration;
+      a.play();
+    }
+    g.userData.mixer = mixer;
+  }
   g.userData.skin = skin;
   return g;
 }
 
 /** A round little chameleon. Local frame: up = +Y, forward = +X. About 1 unit long. */
-export function makeBlendling(color: number, pattern: number): THREE.Group {
-  if (blendlingTemplate) return makeBlendlingFromModel(color, pattern);
+export function makeBlendling(color: number, pattern: number, variant = 0): THREE.Group {
+  const t = templates[variant % VARIANTS.length] ?? templates.find(Boolean);
+  if (t) return makeBlendlingFromModel(t, color, pattern);
   const g = new THREE.Group();
-  const skin = surfaceMaterial(paintTexture(color, pattern, 2));
+  const skin = surfaceMaterial(paintTexture(color, pattern, 2), pattern, 2);
   const dark = new THREE.MeshStandardMaterial({ color: 0x1d1d1f, roughness: 0.4 });
   const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
 
@@ -152,7 +244,9 @@ export class Room {
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
   private patchMeshes: THREE.Mesh[] = [];
-  private propMeshes: THREE.Mesh[] = [];
+  /** Built-in stand-ins (shell and furniture) replaced once the Blender models load. */
+  private fallback: THREE.Object3D[] = [];
+  private mixers = new Set<THREE.AnimationMixer>();
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private frame = 0;
@@ -184,7 +278,7 @@ export class Room {
     host.appendChild(this.renderer.domElement);
 
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.05, 100);
-    this.camera.position.set(3.2, 2.6, 4.2);
+    this.camera.position.set(1.2, 2.8, 4.3);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(0, 1.1, 0);
     this.controls.enableDamping = true;
@@ -268,9 +362,10 @@ export class Room {
     s.environmentIntensity = 0.35;
 
     s.add(new THREE.HemisphereLight(0xfff6e8, 0x4a3524, 0.55));
-    const sun = new THREE.DirectionalLight(0xffe7c2, 2.4);
-    sun.position.set(3.5, 6.5, 9);
-    sun.target.position.set(-0.5, 0, -1);
+    // Afternoon sun coming in through the window in the blue wall
+    const sun = new THREE.DirectionalLight(0xffe2b8, 2.4);
+    sun.position.set(2.5, 7, -9);
+    sun.target.position.set(0, 0, 1);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1536, 1536);
     sun.shadow.camera.left = sun.shadow.camera.bottom = -8;
@@ -282,20 +377,30 @@ export class Room {
     const lamp = new THREE.PointLight(0xffc477, 7, 7, 1.5);
     lamp.position.set(-4.2, 2.15, -1.2);
     s.add(lamp);
-    const pendant = new THREE.PointLight(0xfff0d8, 5, 9, 1.4);
-    pendant.position.set(0, 3.2, 0);
-    s.add(pendant);
+    const mat = (color: number | string, roughness = 0.85, extra: THREE.MeshStandardMaterialParameters = {}) =>
+      new THREE.MeshStandardMaterial({ color, roughness, ...extra });
+    for (const x of [-2.4, 0.9, 3.4]) {
+      const pendant = new THREE.PointLight(0xffe6c4, 2.6, 7, 1.5);
+      pendant.position.set(x, 2.9, 0);
+      s.add(pendant);
+    }
 
     const decor = (m: THREE.Mesh, shadow = true) => {
       m.userData.decor = true;
       m.castShadow = shadow;
       m.receiveShadow = true;
       s.add(m);
+      this.fallback.push(m);
       return m;
     };
-    const mat = (color: number | string, roughness = 0.85, extra: THREE.MeshStandardMaterialParameters = {}) =>
-      new THREE.MeshStandardMaterial({ color, roughness, ...extra });
-
+    // Upper walls (not hideable)
+    for (const w of UPPER_WALLS) {
+      const [h, sat, l] = paintHsl(w.color);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w.size[0], w.size[1]), mat(new THREE.Color().setHSL(h / 360, sat, l).getHex(), 0.95));
+      m.position.set(...w.center);
+      m.lookAt(new THREE.Vector3(...w.center).add(v3(w.normal)));
+      decor(m, false);
+    }
     // Ceiling with beams
     const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.w, ROOM.d), mat(0xf1ebe0, 0.95));
     ceiling.rotation.x = Math.PI / 2;
@@ -379,14 +484,14 @@ export class Room {
       m.position.set(...p.center);
       m.castShadow = true;
       m.receiveShadow = true;
-      this.propMeshes.push(m);
+      this.fallback.push(m);
       s.add(m);
     }
 
     for (const p of PATCHES) {
       const geo = new THREE.PlaneGeometry(p.hu * 2, p.hv * 2);
       const repeat = Math.max(1, Math.round(Math.max(p.hu, p.hv)));
-      const mesh = new THREE.Mesh(geo, surfaceMaterial(paintTexture(p.color, p.pattern, repeat)));
+      const mesh = new THREE.Mesh(geo, surfaceMaterial(paintTexture(p.color, p.pattern, repeat), p.pattern, repeat));
       const u = v3(p.u);
       const n = v3(p.normal);
       // PlaneGeometry spans x/y with normal +z; map x -> u, z -> n, y -> n x u (right-handed)
@@ -436,11 +541,12 @@ export class Room {
     const t = this.clock.elapsedTime;
     if (this.idleSpin && !this.walk) {
       const a = t * 0.06;
-      this.camera.position.set(Math.sin(a) * 4.2, 2.6, Math.cos(a) * 4.2);
+      this.camera.position.set(Math.sin(a) * 3.0, 2.5, Math.cos(a) * 3.0);
     }
     if (this.walk) {
       this.tickWalk(dt);
       this.animations = this.animations.filter((a) => a(t, dt));
+      for (const m of this.mixers) m.update(dt);
       if (this.hoverEnabled && this.isLocked()) this.hoverAt(0, 0);
       this.renderer.render(this.scene, this.camera);
       return;
@@ -475,6 +581,7 @@ export class Room {
     c.z = THREE.MathUtils.clamp(c.z, -ROOM.d / 2 + 0.25, ROOM.d / 2 - 0.25);
     c.y = THREE.MathUtils.clamp(c.y, 0.25, ROOM.h - 0.2);
     this.animations = this.animations.filter((a) => a(t, dt));
+    for (const m of this.mixers) m.update(dt);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -512,34 +619,40 @@ export class Room {
     this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ"));
   }
 
-  /** Swaps in the Blender-made furniture and character. Falls back silently to the procedural versions. */
+  /** Swaps in the Blender-made room, furniture, characters and surface maps. Falls back silently to the built-in shapes. */
   async loadAssets(base: string): Promise<boolean> {
     const loader = new GLTFLoader();
+    const url = (f: string) => new URL(f, base).href;
+    const surfaces = loadSurfaceMaps(base).catch((e) => console.warn("Blendlings: surface maps failed to load", e));
+    const characters = Promise.all(
+      VARIANTS.map((v, i) =>
+        loader
+          .loadAsync(url(`models/blendling-${v}.glb`))
+          .then((g) => (templates[i] = { scene: g.scene, clips: g.animations }))
+          .catch((e) => console.warn(`Blendlings: ${v} failed to load`, e)),
+      ),
+    );
     try {
-      const [room, blendling] = await Promise.all([
-        loader.loadAsync(new URL("models/room.glb", base).href),
-        loader.loadAsync(new URL("models/blendling.glb", base).href),
-      ]);
-      for (const m of this.propMeshes) m.removeFromParent();
-      this.propMeshes = [];
+      const room = await loader.loadAsync(url("models/room.glb"));
+      for (const m of this.fallback) m.removeFromParent();
+      this.fallback = [];
       room.scene.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
-        m.castShadow = true;
-        m.receiveShadow = true;
-        let x: THREE.Object3D | null = m;
-        while (x) {
-          if (x.name.startsWith("decor_")) m.userData.decor = true;
-          x = x.parent;
-        }
+        let decor = false;
+        for (let x: THREE.Object3D | null = m; x; x = x.parent) if (x.name.startsWith("decor_")) decor = true;
+        const matName = (Array.isArray(m.material) ? m.material[0] : m.material)?.name ?? "";
+        m.userData.decor = decor;
+        // Big shell surfaces must not shade the room; everything else casts soft shadows.
+        m.castShadow = !/^Plaster|^WindowView/.test(matName);
+        m.receiveShadow = !/^WindowView|^FairyLight|^Bulb/.test(matName);
       });
       this.scene.add(room.scene);
-      blendlingTemplate = blendling.scene;
-      return true;
     } catch (e) {
-      console.warn("Blendlings: 3D models failed to load, using built-in shapes", e);
-      return false;
+      console.warn("Blendlings: room model failed to load, using built-in shapes", e);
     }
+    await Promise.all([surfaces, characters]);
+    return templates.some(Boolean);
   }
 
   /** First-person walking (desktop). Click the view to look around; Esc releases the mouse. */
@@ -644,10 +757,12 @@ export class Room {
 
   clearActors() {
     this.actors.clear();
+    this.mixers.clear();
   }
 
-  addActor(color: number, pattern: number, patch: number, cell: number, opts: { pop?: boolean; glow?: boolean } = {}) {
-    const g = makeBlendling(color, pattern);
+  addActor(color: number, pattern: number, patch: number, cell: number, opts: { pop?: boolean; glow?: boolean; variant?: number } = {}) {
+    const g = makeBlendling(color, pattern, opts.variant ?? 0);
+    if (g.userData.mixer) this.mixers.add(g.userData.mixer);
     placeOn(g, PATCHES[patch], cell);
     if (opts.glow) {
       const ring = new THREE.Mesh(
@@ -795,7 +910,7 @@ export class Room {
   }
 
   overview() {
-    this.focusPoint(new THREE.Vector3(3.2, 2.6, 4.2), new THREE.Vector3(0, 1.1, 0));
+    this.focusPoint(new THREE.Vector3(1.2, 2.8, 4.3), new THREE.Vector3(-0.6, 1.0, -1.2));
   }
 
   private focusPoint(eye: THREE.Vector3, target: THREE.Vector3) {

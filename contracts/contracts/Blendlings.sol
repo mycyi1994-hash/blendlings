@@ -30,10 +30,10 @@ contract Blendlings is ZamaEthereumConfig {
 
     /// @notice Colour of every patch: hue (0..15) * 4 + shade (0..3). Generated from web/src/game/room.ts.
     bytes public constant PATCH_COLORS =
-        hex"080908090936360808363609090809082526252625262526151615161516151606070607060706070d0d0c2d2d2d2d2c2c050815150a0a3b1f0e0e0e0e0f0002";
-    uint64 public constant PATTERN_PLAIN = 6990708856547049472;
-    uint64 public constant PATTERN_STRIPES = 2188753083940862367;
-    uint64 public constant PATTERN_DOTS = 9267282133221639776;
+        hex"080908090936360808363609090809082525252515151515060606060d0d0c2d2d2d2d2c2c050815150a0a3b1f0e0e0e0e0f000221212020310c011a1a2a083d";
+    uint64 public constant PATTERN_PLAIN = 12030821320557068288;
+    uint64 public constant PATTERN_STRIPES = 72591957762767263;
+    uint64 public constant PATTERN_DOTS = 6343330795389716064;
 
     // Catch region = rows within r of the hider's row AND columns within r of its column.
     // Index = centre * 4 + r, bit = cell (row * 4 + column).
@@ -47,7 +47,7 @@ contract Blendlings is ZamaEthereumConfig {
     // Cells covered by furniture, per patch (bit = cell). Hiding there is caught by any shot on the patch,
     // so nobody can become unreachable.
     uint16[64] private BLOCKED = [
-        4352, 96, 0, 1632, 17, 0, 52428, 0, 0, 0, 0, 16384, 771, 3264, 4080, 0, 65280, 4352, 255, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 61440, 61440, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        4352, 96, 1904, 1632, 4369, 0, 52428, 0, 1, 0, 0, 16656, 771, 3264, 4080, 1024, 65280, 13311, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 61440, 61440, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     ];
 
     // ------------------------------------------------------------------

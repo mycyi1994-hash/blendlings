@@ -13,6 +13,8 @@ ROOM = json.load(open(argv[0]))
 MODELS = argv[1]
 OUT = argv[2]
 SAMPLES = int(argv[3]) if len(argv) > 3 else 64
+VIEW = argv[4] if len(argv) > 4 else "wide"
+VARIANTS = ["classic", "puff", "noodle", "crest"]
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -114,23 +116,8 @@ for p in P:
     repeat = max(1, round(max(p["hu"], p["hv"])))
     ob.data.materials.append(paint_material(p["color"], p["pattern"], repeat))
 
-# ---------------------------------------------------------------- shell: ceiling, beams, front wall
+# The shell, decor and furniture all come from the game's own room.glb.
 W, H, D = ROOM["room"]["w"], ROOM["room"]["h"], ROOM["room"]["d"]
-bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 0, H))
-ceil = bpy.context.active_object
-ceil.scale = (W, D, 1)
-ceil.rotation_euler = (math.pi, 0, 0)
-ceil.data.materials.append(plain("Ceiling", (0.94, 0.92, 0.88)))
-for z in (-3, 0, 3):
-    bpy.ops.mesh.primitive_cube_add(size=1, location=b([0, H - 0.09, z]))
-    beam = bpy.context.active_object
-    beam.scale = (W, 0.22, 0.18)
-    beam.data.materials.append(plain("Beam", (0.48, 0.33, 0.2), 0.6))
-for x in (-1, 1):
-    bpy.ops.mesh.primitive_cube_add(size=1, location=b([0, 0.05, -D / 2 + 0.02]))
-    bb = bpy.context.active_object
-    bb.scale = (W, 0.04, 0.1)
-    bb.data.materials.append(plain("Base", (0.95, 0.93, 0.89), 0.5))
 
 # ---------------------------------------------------------------- furniture from the game's GLB
 bpy.ops.import_scene.gltf(filepath=f"{MODELS}/room.glb")
@@ -145,10 +132,10 @@ def cell_point(p, cell, lift=0.0):
     return b(p["center"]) + b(p["u"]) * (fu * p["hu"]) + b(p["v"]) * (fv * p["hv"]) + b(p["normal"]) * lift
 
 
-def blendling(patch_id, cell, color, pattern, yaw=0.0):
+def blendling(patch_id, cell, color, pattern, yaw=0.0, variant=0):
     p = P[patch_id]
     before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=f"{MODELS}/blendling.glb")
+    bpy.ops.import_scene.gltf(filepath=f"{MODELS}/blendling-{VARIANTS[variant % 4]}.glb")
     new = [o for o in bpy.data.objects if o not in before]
     root = bpy.data.objects.new(f"B{patch_id}", None)
     scene.collection.objects.link(root)
@@ -172,19 +159,26 @@ def by_name(name):
     return next(p for p in P if p["name"] == name)
 
 
-rug = [p for p in P if p["name"] == "Rug"]
+def named(name, k=0):
+    return [p for p in P if p["name"] == name][k]
+
+
 # Perfectly camouflaged ones, hard to spot
-blendling(rug[0]["id"], 6, rug[0]["color"], rug[0]["pattern"], 0.6)
-shelf = [p for p in P if p["name"] == "Bookshelf"][1]
-blendling(shelf["id"], 9, shelf["color"], shelf["pattern"], 1.57)
-green = [p for p in P if p["name"] == "Green wall panelling"][2]
-blendling(green["id"], 6, green["color"], green["pattern"], 0.3)
-seat = [p for p in P if p["name"] == "Couch seat"][1]
-blendling(seat["id"], 5, seat["color"], seat["pattern"], 2.4)
-# A sloppy one on the back wall, just splattered
-back = [p for p in P if p["name"] == "Back wall"][2]
-blendling(back["id"], 5, (1 << 2) | 3, 0, 0.0)
-splat_at = cell_point(back, 5, 0.004)
+for name, k, cell, yaw in (
+    ("Rug", 0, 6, 0.6),
+    ("Bookshelf", 1, 9, 1.57),
+    ("Green wall panelling", 1, 6, 0.3),
+    ("Couch seat", 1, 5, 2.4),
+    ("Armchair seat", 0, 5, 1.0),
+    ("Pouf", 0, 9, -0.6),
+    ("Sideboard", 0, 10, 0.0),
+):
+    p = named(name, k)
+    blendling(p["id"], cell, p["color"], p["pattern"], yaw, variant=hash(name) % 4 if False else len(name) % 4)
+# A sloppy one on the blue panelling, just splattered
+back = named("Blue wall panelling", 3)
+blendling(back["id"], 9, (1 << 2) | 3, 0, 0.0, variant=3)
+splat_at = cell_point(back, 9, 0.004)
 
 # ---------------------------------------------------------------- paint splat and flying shots
 splat_mat = plain("Splat", (1.0, 0.82, 0.3), 0.25)
@@ -208,10 +202,10 @@ sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
 sun.data.energy = 6
 sun.data.color = (1.0, 0.9, 0.75)
 sun.data.angle = math.radians(3)
-sun.rotation_euler = (Vector((0, 0, 0)) - b([3.5, 6.5, 9])).to_track_quat("-Z", "Y").to_euler()
+sun.rotation_euler = (Vector((0, 0, 0)) - b([-3.0, 5.0, -9.0])).to_track_quat("-Z", "Y").to_euler()
 scene.collection.objects.link(sun)
 area = bpy.data.objects.new("Fill", bpy.data.lights.new("Fill", "AREA"))
-area.data.energy = 2200
+area.data.energy = 1400
 area.data.size = 5
 area.location = (0, 0, H - 0.3)
 scene.collection.objects.link(area)
@@ -228,10 +222,14 @@ scene.world = world
 
 cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
 scene.collection.objects.link(cam)
-cam.location = b([3.6, 2.5, 4.4])
-target = b([-0.6, 0.9, -1.4])
+if VIEW == "closeup":
+    cam.location = b([-1.6, 1.25, 2.9])
+    target = b([-4.0, 0.55, 0.9])
+else:
+    cam.location = b([3.4, 2.6, 4.5])
+    target = b([-0.8, 1.0, -1.8])
 cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
-cam.data.lens = 20
+cam.data.lens = 32 if VIEW == "closeup" else 20
 cam.data.dof.use_dof = False
 scene.camera = cam
 

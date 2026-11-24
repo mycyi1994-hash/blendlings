@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { HIDE_SECONDS, HIDE_STAKE, SEEK_COST, SEEK_SECONDS, SHOTS, type Hider, type SeekResult, type Shot } from "../game/engine.ts";
 import { HUES, PATCHES, PATTERNS, SHADES, isBlocked, paintHsl } from "../game/room.ts";
 import { CONTRACT, walletAvailable } from "../chain/browser.ts";
-import { Room, type Pick } from "../three/scene.ts";
+import { Room, VARIANTS, VARIANT_NAMES, variantOf, type Pick } from "../three/scene.ts";
 import { grade, useGame, type Mode, type View } from "./useGame.ts";
 import { isMuted, setMuted, sfx } from "./sfx.ts";
 
@@ -17,6 +17,11 @@ const css = (c: number) => {
   return `hsl(${h} ${s * 100}% ${l * 100}%)`;
 };
 const where = (p: number) => PATCHES[p].name;
+const portrait = (v: number) => `${import.meta.env.BASE_URL}img/blendling-${VARIANTS[v % VARIANTS.length]}.png`;
+
+function Avatar({ v, size = 26 }: { v: number; size?: number }) {
+  return <img className="avatar" src={portrait(v)} width={size} height={size} alt="" />;
+}
 
 export default function App() {
   const [mode, setMode] = useState<Mode>("practice");
@@ -39,6 +44,21 @@ export default function App() {
   const [muted, setMutedState] = useState(isMuted());
   const [walk, setWalk] = useState<{ on: boolean; locked: boolean }>({ on: false, locked: false });
   const [assets, setAssets] = useState(false);
+  const [myVariant, setMyVariantState] = useState(() => {
+    try {
+      return Number(localStorage.getItem("blendlings:variant") ?? 0) % VARIANTS.length;
+    } catch {
+      return 0;
+    }
+  });
+  const setMyVariant = (v: number) => {
+    setMyVariantState(v);
+    try {
+      localStorage.setItem("blendlings:variant", String(v));
+    } catch {
+      /* ignore */
+    }
+  };
 
   // The seeker's private memory of earlier shots: kept in this browser only.
   const notesKey = `blendlings:notes:${mode}:${CONTRACT}:${view.account ?? "practice"}`;
@@ -94,20 +114,20 @@ export default function App() {
     if (screen === "lobby") {
       r.clearMarkers();
       r.clearActors();
-      if (view.mine) r.addActor(view.mine.paint, view.mine.pattern, view.mine.patch, view.mine.cell, { glow: true });
-      for (const x of xray) r.addActor(x.paint, x.pattern, x.patch, x.cell);
+      if (view.mine) r.addActor(view.mine.paint, view.mine.pattern, view.mine.patch, view.mine.cell, { glow: true, variant: myVariant });
+      for (const x of xray) r.addActor(x.paint, x.pattern, x.patch, x.cell, { variant: variantOf(x.owner) });
     }
     if (screen === "hide") {
       r.clearMarkers();
       r.clearActors();
-      if (spot) r.addActor(color, paint.pattern, spot.patch, spot.cell);
+      if (spot) r.addActor(color, paint.pattern, spot.patch, spot.cell, { variant: myVariant });
     }
     if (screen === "seek") {
       r.clearMarkers();
       r.clearActors();
       shots.forEach((s, i) => r.addTarget(s.patch, s.cell, i + 1));
     }
-  }, [screen, spot, color, paint.pattern, shots, view.mine?.patch, view.mine?.cell, view.mine?.paint, cipher, view.mine, xray.length, notes, assets]);
+  }, [screen, spot, color, paint.pattern, shots, view.mine?.patch, view.mine?.cell, view.mine?.paint, cipher, view.mine, xray.length, notes, assets, myVariant]);
 
   const onPick = useCallback(
     (p: Pick) => {
@@ -194,7 +214,7 @@ export default function App() {
         .filter((n): n is Note => n.kind !== "hit" && !caughtPatches.has(n.patch));
       saveNotes([...fresh, ...notes.filter((n) => !caughtPatches.has(n.patch))].slice(0, NOTES_MAX));
       setTimeout(() => {
-        r.caught.forEach((c) => rm.addActor(c.paint, c.pattern, c.patch, c.cell, { pop: true, glow: true }));
+        r.caught.forEach((c) => rm.addActor(c.paint, c.pattern, c.patch, c.cell, { pop: true, glow: true, variant: variantOf(c.owner) }));
         if (r.caught[0]) rm.focus(r.caught[0].patch, r.caught[0].cell);
       }, fired.length * 350 + 500);
     } catch {
@@ -221,7 +241,7 @@ export default function App() {
     sfx.caught();
     const r = room.current;
     r.clearActors();
-    r.addActor(alert.hider.paint, alert.hider.pattern, alert.hider.patch, alert.hider.cell);
+    r.addActor(alert.hider.paint, alert.hider.pattern, alert.hider.patch, alert.hider.cell, { variant: myVariant });
     r.splat(alert.hider.patch, alert.hider.cell, "hit", 200);
     r.focus(alert.hider.patch, alert.hider.cell);
   }, [alert]);
@@ -315,6 +335,8 @@ export default function App() {
             onLock={lockIn}
             onCancel={backToLobby}
             seeds={view.seeds}
+            variant={myVariant}
+            setVariant={setMyVariant}
           />
         ) : screen === "seek" ? (
           <SeekPanel
@@ -331,6 +353,7 @@ export default function App() {
           <Results res={result} onDone={backToLobby} />
         ) : (
           <Lobby
+            myVariant={myVariant}
             view={view}
             busy={!!busy}
             onHide={startHide}
@@ -405,6 +428,7 @@ export default function App() {
 // ------------------------------------------------------------------ panels
 
 function Lobby(props: {
+  myVariant: number;
   view: View;
   busy: boolean;
   onHide: () => void;
@@ -497,7 +521,10 @@ function Lobby(props: {
         <ul className="slots">
           {view.slots.map((s, i) => (
             <li key={i} className={s ? (s.mine ? "me" : "") : "empty"}>
-              <span>{s ? (s.mine ? "🦎 You" : `🦎 ${s.label}`) : "empty"}</span>
+              <span className="who">
+                {s && <Avatar v={s.mine ? props.myVariant : variantOf(s.label)} />}
+                {s ? (s.mine ? "You" : s.label) : "empty"}
+              </span>
               {s && <b>{s.bounty}</b>}
             </li>
           ))}
@@ -557,11 +584,23 @@ function HidePanel(props: {
   onLock: () => void;
   onCancel: () => void;
   seeds: number;
+  variant: number;
+  setVariant: (v: number) => void;
 }) {
   const { paint, setPaint } = props;
   return (
     <div className="card">
-      <h3>Paint yourself</h3>
+      <h3>Pick your Blendling</h3>
+      <div className="variants">
+        {VARIANTS.map((v, i) => (
+          <button key={v} className={props.variant === i ? "on" : ""} onClick={() => (props.setVariant(i), sfx.click())}>
+            <Avatar v={i} size={58} />
+            <span>{VARIANT_NAMES[v]}</span>
+          </button>
+        ))}
+      </div>
+      <p className="muted small">Just looks. Every shape hides by the same rules.</p>
+      <h3 style={{ marginTop: 12 }}>Paint yourself</h3>
       <p className="muted small">Match the surface under you: colour, brightness and pattern. Nobody, not even the game server, will see the result.</p>
       <label className="lbl">Colour</label>
       <div className="hues">
@@ -680,6 +719,7 @@ function Results({ res, onDone }: { res: { shots: Shot[]; r: SeekResult }; onDon
           <ul className="caught">
             {r.caught.map((c, i) => (
               <li key={i}>
+                <Avatar v={variantOf(c.owner)} size={34} />
                 <span className="swatch" style={{ background: css(c.paint) }} /> {c.name} on the {where(c.patch).toLowerCase()} · {c.bounty}
               </li>
             ))}
@@ -730,6 +770,13 @@ function Intro({ first, onClose }: { first: boolean; onClose: () => void }) {
     <div className="modal intro" onClick={onClose}>
       <div className="modal-card help" onClick={(e) => e.stopPropagation()}>
         {first && <div className="title">Blendlings</div>}
+        {first && (
+          <div className="cast">
+            {VARIANTS.map((v, i) => (
+              <Avatar key={v} v={i} size={92} />
+            ))}
+          </div>
+        )}
         <h2>{first ? "Paint yourself. Vanish." : "How to play"}</h2>
         <ol>
           <li>

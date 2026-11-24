@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import { HIDE_STAKE, ME, SEEK_COST, START_SEEDS, hide, mulberry32, newWorld, seek, slipAway, tick, type World } from "./engine.ts";
 import { readFileSync } from "node:fs";
-import { BLOCKED, PATCHES, camoError, catchRadius, cellAt, cellPoint, isCaught } from "./room.ts";
+import { BLOCKED, FURNITURE_FROM, PATCHES, camoError, catchRadius, cellAt, cellPoint, isCaught } from "./room.ts";
+
+// Patches with no furniture over them, so the plain radius rules apply.
+const CLEAR = PATCHES.filter((p) => BLOCKED[p.id] === 0).map((p) => p.id);
+const CLEAR_FURNITURE = CLEAR.filter((id) => id >= FURNITURE_FROM);
 
 let passed = 0;
 const it = (name: string, fn: () => void) => {
@@ -40,6 +44,11 @@ it("a hider under furniture is caught anywhere on that patch", () => {
   assert.equal(isCaught({ patch, cell, radius: 1 }, { patch, cell: far }), true);
 });
 
+it("the new furniture adds hideable surfaces: 28 room surfaces + 36 on furniture", () => {
+  assert.equal(PATCHES.filter((p) => p.id >= FURNITURE_FROM).length, 36);
+  assert.ok(CLEAR_FURNITURE.length >= 30);
+});
+
 it("cellAt inverts cellPoint on every patch", () => {
   for (const p of PATCHES) for (let c = 0; c < 16; c++) assert.equal(cellAt(p, cellPoint(p, c)), c, `${p.id}/${c}`);
 });
@@ -55,22 +64,23 @@ it("camouflage: perfect paint gives radius 1, sloppy gives 3", () => {
 });
 
 it("catch region is a Chebyshev square of the radius", () => {
-  const h = { patch: 2, cell: 5, radius: 1 }; // row 1, col 1 (patch 2 has no covered cells)
-  assert.equal(isCaught(h, { patch: 2, cell: 10 }), true);
-  assert.equal(isCaught(h, { patch: 2, cell: 15 }), false);
-  assert.equal(isCaught(h, { patch: 5, cell: 5 }), false);
-  assert.equal(isCaught({ ...h, radius: 3 }, { patch: 2, cell: 15 }), true);
+  const [a, b] = CLEAR;
+  const h = { patch: a, cell: 5, radius: 1 }; // row 1, col 1
+  assert.equal(isCaught(h, { patch: a, cell: 10 }), true);
+  assert.equal(isCaught(h, { patch: a, cell: 15 }), false);
+  assert.equal(isCaught(h, { patch: b, cell: 5 }), false);
+  assert.equal(isCaught({ ...h, radius: 3 }, { patch: a, cell: 15 }), true);
 });
 
 it("a full round: hide, get found, bounty and fees add up", () => {
   const rng = mulberry32(1);
   const w = newWorld(rng, 0);
-  const p = PATCHES[45];
-  hide(w, ME, { patch: 45, cell: 5, paint: p.color, pattern: p.pattern });
-  const miss = seek(w, "Pip", [{ patch: 45, cell: 15 }]);
+  const p = PATCHES[CLEAR_FURNITURE[0]];
+  hide(w, ME, { patch: p.id, cell: 5, paint: p.color, pattern: p.pattern });
+  const miss = seek(w, "Pip", [{ patch: p.id, cell: 15 }]);
   assert.equal(miss.caught.length, 0);
   assert.equal(miss.rustles, 1);
-  const hit = seek(w, "Pip", [{ patch: 1, cell: 0 }, { patch: 45, cell: 6 }]);
+  const hit = seek(w, "Pip", [{ patch: CLEAR[0], cell: 0 }, { patch: p.id, cell: 6 }]);
   assert.equal(hit.caught.length, 1);
   assert.equal(hit.caught[0].bounty, HIDE_STAKE + 2 * SEEK_COST);
   assert.equal(hit.rustles, 0b10);
@@ -79,8 +89,8 @@ it("a full round: hide, get found, bounty and fees add up", () => {
 it("slipping away pays the bounty", () => {
   const rng = mulberry32(3);
   const w = newWorld(rng, 0);
-  hide(w, ME, { patch: 5, cell: 0, paint: 0, pattern: 0 });
-  seek(w, "Pip", [{ patch: 6, cell: 0 }]);
+  hide(w, ME, { patch: CLEAR[0], cell: 0, paint: 0, pattern: 0 });
+  seek(w, "Pip", [{ patch: CLEAR[1], cell: 0 }]);
   assert.equal(slipAway(w, ME), HIDE_STAKE + SEEK_COST);
   assert.equal(w.players[ME].seeds, START_SEEDS + SEEK_COST);
 });
