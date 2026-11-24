@@ -6,20 +6,22 @@
 
 ## 게임 한 줄 요약
 
-메챠카멜레온처럼 몸에 색을 칠해서 3D 방에 녹아드는 숨바꼭질. 숨기 120초, 찾기 120초에 물감탄 5발.
-숨은 위치, 칠한 색, 쏜 위치는 전부 암호화되고, 위장을 얼마나 잘했는지도 컨트랙트가 암호화된 채로 계산함.
+통통한 폴리곤 마네킹(Blendling)이 되어 1인칭/3인칭(V키)으로 3D 방을 걸어다니다가, 아무 면에나 달라붙어서
+머리·몸통·팔·다리를 부위별로 칠하고 포즈를 잡아 숨는 숨바꼭질. 다리는 밟고 있는 면, 나머지는 등 뒤 배경과 맞춰야 함.
+숨기 120초, 찾기 120초에 물감공 5발. 숨은 위치, 부위별 색, 포즈, 던진 위치는 전부 암호화되고,
+위장을 얼마나 잘했는지(가장 못 칠한 부위 기준)도 컨트랙트가 암호화된 채로 계산함. 포즈는 보이기만 하고 판정에 안 들어감.
 
 ## 이미 된 것
 
-- 컨트랙트 `contracts/contracts/Blendlings.sol`: 테스트 19개 통과(FHEVM mock). Sepolia 연산 한도(HCU) 안인 것도 측정함
-  - 숨기 1,290만 / 한도 2,000만
+- 컨트랙트 `contracts/contracts/Blendlings.sol`: 테스트 25개 통과(FHEVM mock). Sepolia 연산 한도(HCU) 안인 것도 측정함
+  - 숨기(4부위) 1,670만 / 한도 2,000만 (깊이 200만 / 한도 500만)
   - 6명에게 5발 판정 1,120만
-- 3D 웹게임 `web/`: Three.js 방(숨을 면 64개), 실시간 칠하기 미리보기, 120초 타이머, 물감탄 연출, 잡힌 캐릭터 공개, 모바일 대응
-- 연습 모드: 지갑 없이 봇과 플레이. 엔진 테스트 10개 통과(방 데이터와 컨트랙트 상수 일치 검사 포함)
+- 3D 웹게임 `web/`: Three.js 방(숨을 면 64개), 1인칭/3인칭 이동(WASD·마우스·점프·V), 면에 달라붙기, 부위별 칠하기와 포즈, 물감공 던지기, 120초 타이머, 잡힌 캐릭터 공개(포즈 그대로 튀어나와 손 흔듦), 모바일 조이스틱
+- 연습 모드: 지갑 없이 봇과 플레이. 엔진 테스트 13개 통과(방 데이터와 컨트랙트 상수 일치 검사 포함)
 - Sepolia 모드: 지갑 연결, 암호화 입력, 내 정보 복호화, 결과 증명 검증 코드. 웹의 Sepolia 로직(live.ts)을 FHEVM mock에 연결해서 한 판 전체(숨기→부스럭→잡기→공개 복원→빠져나가기)를 자동 테스트로 통과시킴. 실제 relayer·지갑 연결 부분만 미검증
 - README(영문, 심사 기준 대응표), 데모 대본, 스크린샷
 - 재미 개선: 술래 스캔(구역 2곳의 숨은 수를 암호화된 채 세고 본인만 확인), 슬라이더로 눈대중 칠하기(256색, 벽색이 슬라이더 칸에 딱 맞지 않음), 3단계 단순 UI
-- Blender 에셋 파이프라인(전부 스크립트로 재생성 가능): 방 694개 오브젝트·48개 텍스처, 가구 14종, 캐릭터 4종(애니메이션 포함)과 초상화, 무늬 디테일/노멀 맵, 창밖 풍경, 키 아트 3장
+- Blender 에셋 파이프라인(전부 스크립트로 재생성 가능): 방 694개 오브젝트·48개 텍스처, 가구 14종, 리깅된 마네킹(걷기·손흔들기·포즈 6종)과 초상화·포즈 썸네일, 무늬 디테일/노멀 맵, 창밖 풍경, 키 아트 3장
 
 ## 네가 해야 할 것
 
@@ -45,14 +47,15 @@
 
 ## X 게시물 초안
 
-> Blendlings 🦎🎨 hide-and-seek where you paint yourself to vanish, and even the chain can't see you.
-> 120s to hide anywhere in a 3D room and match your colour, brightness and pattern. Seekers get 5 paint shots.
-> Spots, paint and shots are all encrypted; @zama FHEVM scores your camouflage without ever seeing it. Only a catch is revealed, with a proof.
+> Blendlings 🎨 hide-and-seek where you paint yourself to vanish, and even the chain can't see you.
+> Walk a 3D room as a chubby mannequin, stick to any surface, paint head, torso, arms and legs to blend in. Seekers get 5 paint balls.
+> Spots, paint, poses and shots are all encrypted; @zama FHEVM scores your camouflage without ever seeing it. Only a catch is revealed, with a proof.
 > Play: [URL] · Code: [REPO] · Video: [VIDEO] #ZamaDeveloperProgram
 
 ## 남은 리스크
 
 - **Sepolia 모드 실지갑 미검증.** relayer SDK 0.4.5 기준으로 작성했고, 다른 참가작의 동작 패턴을 참고했어.
+- **포인터 잠금.** 데스크톱에서 방을 한 번 클릭하면 마우스가 잠기고 Esc로 풀려. 잠금이 막힌 환경이면 자동으로 드래그 시점 + 클릭 조작으로 바뀜.
 - **찾기 한 번에 약 30초~1분.** 트랜잭션 2번과 복호화 대기 때문이야. 결과 화면 연출로 기다림을 덮도록 해놨어.
 - **타이머는 클라이언트 쪽 규칙.** 컨트랙트는 규칙, 비용, 5발 제한은 강제하지만 시간은 강제하지 않아.
 - **면책 문구 확인.** 참가자 공통 문장을 넣었어. 폼에서 지정한 문구와 같은지 확인해.

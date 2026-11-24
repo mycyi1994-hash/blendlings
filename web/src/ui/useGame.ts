@@ -116,7 +116,7 @@ export function useGame(mode: Mode) {
       catches: me.catches,
       escapes: me.escapes,
       best: me.best,
-      mine: s ? { patch: s.patch, cell: s.cell, paint: s.paint, pattern: s.pattern, radius: s.radius, bounty: s.bounty } : null,
+      mine: s ? { patch: s.patch, cell: s.cell, paints: s.paints, patterns: s.patterns, pose: s.pose, radius: s.radius, bounty: s.bounty } : null,
       slots: w.slots.map((x) => (x ? { label: w.players[x.owner].name, bounty: x.bounty, mine: x.owner === E.ME } : null)),
       feed: w.feed,
       reveals: reveals.current,
@@ -179,7 +179,7 @@ export function useGame(mode: Mode) {
         connect: async () => {},
         join: async () => {},
         refill: () => practice("Refill", [], () => E.refill(w())),
-        hide: (h) => practice("Hiding", ["Encrypting your spot and paint…", "Hiding…"], () => void E.hide(w(), E.ME, h)),
+        hide: (h) => practice("Hiding", ["Encrypting your spot, paint and pose…", "Hiding…"], () => void E.hide(w(), E.ME, h)),
         seek: (shots) =>
           practice("Firing", ["Encrypting your shots…", "Checking every hiding spot under encryption…", "Verifying the proof…"], () => {
             const r = E.seek(w(), E.ME, shots);
@@ -223,4 +223,4 @@ export function grade(radius: number) {
   return radius <= 1 ? { label: "Perfect", tone: "good" } : radius === 2 ? { label: "Good", tone: "ok" } : { label: "Sloppy", tone: "warn" };
 }
 
-export const previewRadius = (h: E.Hider) => catchRadius(camoError(PATCHES[h.patch], h.paint, h.pattern));
+export const previewRadius = (h: E.Hider) => catchRadius(camoError(PATCHES[h.patch], h));

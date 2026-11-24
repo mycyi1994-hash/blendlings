@@ -11,11 +11,8 @@ out = subprocess.run(
 sol_path = Path("../contracts/contracts/Blendlings.sol")
 sol = sol_path.read_text()
 
-colors = re.search(r'PATCH_COLORS = hex"([0-9a-f]+)"', out).group(1)
-sol = re.sub(r'(PATCH_COLORS =\s*hex")[0-9a-f]+(")', rf"\g<1>{colors}\g<2>", sol)
-for name in ("PATTERN_PLAIN", "PATTERN_STRIPES", "PATTERN_DOTS"):
-    v = re.search(rf"{name} = (\d+)", out).group(1)
-    sol = re.sub(rf"({name} = )\d+", rf"\g<1>{v}", sol)
+spots = re.search(r'SPOTS = hex"([0-9a-f]+)"', out).group(1)
+sol = re.sub(r'(SPOTS =\s*hex")[0-9a-f]+(")', rf"\g<1>{spots}\g<2>", sol)
 blocked = re.search(r"BLOCKED = \[(.*?)\]", out).group(1)
 sol = re.sub(r"(uint16\[64\] private BLOCKED = \[\s*)[^\]]*?(\s*\];)", rf"\g<1>{blocked}\g<2>", sol, flags=re.S)
 zones = re.search(r"ZONE_MASK = \[(.*?)\]", out).group(1)

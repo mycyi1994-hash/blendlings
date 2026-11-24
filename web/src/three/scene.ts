@@ -1,240 +1,105 @@
-// The 3D room: Three.js scene, camera, picking, Blendling models, shot markers and reveals.
+// The 3D room: Three.js scene, the player's Blendling in first or third person, picking, shots and reveals.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CELLS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, cellAt, cellPoint, paintHsl, type Patch, type V3 } from "../game/room.ts";
+import { CELLS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, cellAt, cellPoint, paintHsl, type Look, type Patch, type V3 } from "../game/room.ts";
+import { Avatar, BODY_H, loadAvatarModel } from "./avatar.ts";
+import { loadSurfaceMaps, paintTexture, surfaceMaterial } from "./paint.ts";
+
+export { paintTexture } from "./paint.ts";
 
 export type Pick = { patch: number; cell: number };
+export type PlayPick = Pick & { dist: number; flat: boolean };
+export type Role = "hide" | "seek";
+export type ViewMode = "first" | "third";
+export type PlayStatus = { view: ViewMode; locked: boolean; perched: boolean; hopping: boolean; aim: PlayPick | null };
 
 const v3 = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
+const UP = new THREE.Vector3(0, 1, 0);
 
-// ---------------------------------------------------------------- textures
+/** How far a Blendling can hop to stick to a surface (metres from its chest). */
+export const REACH = 3.2;
+const EYE = BODY_H * 0.86;
+const RADIUS = 0.18;
+const STEP = 0.12;
+const SPAWN = new THREE.Vector3(-2.8, 0, 4.1);
 
-const PAINT_PX = 512;
-type PaintEntry = { canvas: HTMLCanvasElement; color: number; pattern: number; texture: THREE.Texture };
-const texCache = new Map<string, PaintEntry>();
-// Detail (multiply) and normal maps per pattern, made in Blender (art/surfaces.py). Shared by surfaces and skins.
-const detailImages: (HTMLImageElement | null)[] = [null, null, null];
-const normalBase: (THREE.Texture | null)[] = [null, null, null];
-const normalCache = new Map<string, THREE.Texture>();
-const PATTERN_FILES = ["plain", "stripes", "dots"];
+// ---------------------------------------------------------------- where a Blendling sits on a spot
 
-function drawPaint(e: PaintEntry) {
-  const g = e.canvas.getContext("2d")!;
-  const [h, s, l] = paintHsl(e.color);
-  g.globalCompositeOperation = "source-over";
-  g.fillStyle = `hsl(${h} ${s * 100}% ${l * 100}%)`;
-  g.fillRect(0, 0, PAINT_PX, PAINT_PX);
-  g.fillStyle = `hsl(${h} ${s * 100}% ${Math.max(0, l - 0.09) * 100}%)`;
-  if (e.pattern === 1) for (let x = 0; x < PAINT_PX; x += 128) g.fillRect(x, 0, 56, PAINT_PX);
-  if (e.pattern === 2)
-    for (let y = 64; y < PAINT_PX + 128; y += 128)
-      for (let x = 64; x < PAINT_PX + 128; x += 128)
-        for (const [sx, sy] of [[0, 0], [-PAINT_PX, 0], [0, -PAINT_PX], [-PAINT_PX, -PAINT_PX]]) {
-          g.beginPath();
-          g.arc(x + ((y - 64) / 128) % 2 * 32 + sx, y + sy, 28, 0, Math.PI * 2);
-          g.fill();
-        }
-  const detail = detailImages[e.pattern];
-  if (detail) {
-    g.globalCompositeOperation = "multiply";
-    g.drawImage(detail, 0, 0, PAINT_PX, PAINT_PX);
-    g.globalCompositeOperation = "source-over";
-  }
-  e.texture.needsUpdate = true;
+/** World transform of a Blendling hiding on a spot: standing on flat surfaces, clinging to vertical ones. */
+export function spotTransform(patch: Patch, cell: number, pose: number) {
+  const f = v3(patch.facing);
+  const yaw = Math.atan2(f.x, f.z);
+  const q = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
+  if (patch.flat) return { pos: v3(cellPoint(patch, cell, 0.004)), quat: q, yaw };
+  const pos = v3(cellPoint(patch, cell, 0.1));
+  if (pose === 5) {
+    // lying flat against the wall, face out
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+    pos.y -= BODY_H * 0.1;
+  } else pos.y = Math.max(0, pos.y - BODY_H * 0.5);
+  return { pos, quat: q, yaw };
 }
 
-/** Paint colour + pattern texture. Patches and Blendlings use the same function, so a match looks like a match. */
-export function paintTexture(color: number, pattern: number, repeat = 1): THREE.Texture {
-  const key = `${color}:${pattern}:${repeat}`;
-  const hit = texCache.get(key);
-  if (hit) return hit.texture;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = PAINT_PX;
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(repeat, repeat);
-  texture.anisotropy = 8;
-  const e = { canvas, color, pattern, texture };
-  drawPaint(e);
-  texCache.set(key, e);
-  return texture;
+function placeAvatar(a: Avatar, patch: Patch, cell: number, pose: number) {
+  const t = spotTransform(patch, cell, pose);
+  a.root.position.copy(t.pos);
+  a.root.quaternion.copy(t.quat);
 }
 
-function normalFor(pattern: number, repeat: number): THREE.Texture | null {
-  const base = normalBase[pattern];
-  if (!base) return null;
-  const key = `${pattern}:${repeat}`;
-  let t = normalCache.get(key);
-  if (!t) {
-    t = base.clone();
-    t.repeat.set(repeat, repeat);
-    t.needsUpdate = true;
-    normalCache.set(key, t);
-  }
-  return t;
+// ---------------------------------------------------------------- collision with furniture
+
+type Box = { min: THREE.Vector3; max: THREE.Vector3 };
+const SOLIDS: Box[] = PROPS.filter((b) => Math.min(b.size[0], b.size[2]) > 0.2).map((b) => ({
+  min: new THREE.Vector3(b.center[0] - b.size[0] / 2, b.center[1] - b.size[1] / 2, b.center[2] - b.size[2] / 2),
+  max: new THREE.Vector3(b.center[0] + b.size[0] / 2, b.center[1] + b.size[1] / 2, b.center[2] + b.size[2] / 2),
+}));
+const LIMIT = ROOM.w / 2 - 0.25;
+
+function groundAt(x: number, z: number, y: number) {
+  let g = 0;
+  for (const b of SOLIDS)
+    if (x > b.min.x - 0.05 && x < b.max.x + 0.05 && z > b.min.z - 0.05 && z < b.max.z + 0.05 && b.max.y <= y + STEP) g = Math.max(g, b.max.y);
+  return g;
 }
-
-const surfaceMats = new Set<{ m: THREE.MeshStandardMaterial; pattern: number; repeat: number }>();
-
-function surfaceMaterial(map: THREE.Texture, pattern = 0, repeat = 1) {
-  const m = new THREE.MeshStandardMaterial({ map, roughness: 0.85, metalness: 0 });
-  const n = normalFor(pattern, repeat);
-  if (n) {
-    m.normalMap = n;
-    m.normalScale.set(0.6, 0.6);
-  }
-  surfaceMats.add({ m, pattern, repeat });
-  return m;
-}
-
-/** Loads the pattern detail/normal maps and refreshes every surface painted so far. */
-async function loadSurfaceMaps(base: string) {
-  const loader = new THREE.TextureLoader();
-  await Promise.all(
-    PATTERN_FILES.map(async (name, i) => {
-      const img = new Image();
-      img.src = new URL(`textures/detail-${name}.png`, base).href;
-      await img.decode();
-      detailImages[i] = img;
-      const n = await loader.loadAsync(new URL(`textures/normal-${name}.png`, base).href);
-      n.wrapS = n.wrapT = THREE.RepeatWrapping;
-      normalBase[i] = n;
-    }),
+function blockedAt(x: number, z: number, y: number) {
+  if (Math.abs(x) > LIMIT || Math.abs(z) > LIMIT) return true;
+  return SOLIDS.some(
+    (b) => x > b.min.x - RADIUS && x < b.max.x + RADIUS && z > b.min.z - RADIUS && z < b.max.z + RADIUS && b.max.y > y + STEP && b.min.y < y + BODY_H,
   );
-  for (const e of texCache.values()) drawPaint(e);
-  for (const s of surfaceMats) {
-    const n = normalFor(s.pattern, s.repeat);
-    if (n && !s.m.normalMap) {
-      s.m.normalMap = n;
-      s.m.normalScale.set(0.6, 0.6);
-      s.m.needsUpdate = true;
-    }
+}
+/** Pulls a camera back toward its target so it never ends up inside furniture or outside the room. */
+function clipCamera(target: THREE.Vector3, want: THREE.Vector3) {
+  const d = want.clone().sub(target);
+  let t = 1;
+  const ray = new THREE.Ray(target, d.clone().normalize());
+  const len = d.length();
+  const hit = new THREE.Vector3();
+  for (const b of SOLIDS) {
+    if (target.x > b.min.x && target.x < b.max.x && target.z > b.min.z && target.z < b.max.z && target.y > b.min.y && target.y < b.max.y) continue;
+    if (ray.intersectBox(new THREE.Box3(b.min, b.max), hit)) t = Math.min(t, (hit.distanceTo(target) - 0.12) / len);
   }
+  const out = target.clone().add(d.multiplyScalar(Math.max(0.15, t)));
+  out.x = THREE.MathUtils.clamp(out.x, -ROOM.w / 2 + 0.12, ROOM.w / 2 - 0.12);
+  out.z = THREE.MathUtils.clamp(out.z, -ROOM.d / 2 + 0.12, ROOM.d / 2 - 0.12);
+  out.y = THREE.MathUtils.clamp(out.y, 0.12, ROOM.h - 0.12);
+  return out;
 }
 
-// ---------------------------------------------------------------- Blendling models
-
-/** Cosmetic body shapes made in Blender (art/characters.py). */
-export const VARIANTS = ["classic", "puff", "noodle", "crest"] as const;
-export type Variant = (typeof VARIANTS)[number];
-export const VARIANT_NAMES: Record<Variant, string> = { classic: "Classic", puff: "Puff", noodle: "Noodle", crest: "Crest" };
-
-/** Stable cosmetic variant for a player or address. */
-export function variantOf(id: string): number {
-  let h = 2166136261;
-  for (const ch of id.toLowerCase()) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return (h >>> 0) % VARIANTS.length;
-}
-
-type Template = { scene: THREE.Object3D; clips: THREE.AnimationClip[] };
-const templates: (Template | null)[] = [null, null, null, null];
-
-function makeBlendlingFromModel(t: Template, color: number, pattern: number): THREE.Group {
-  const g = new THREE.Group();
-  const model = t.scene.clone(true);
-  const skin = surfaceMaterial(paintTexture(color, pattern, 3), pattern, 3);
-  skin.roughness = 0.55;
-  model.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    m.castShadow = true;
-    m.receiveShadow = true;
-    const name = (Array.isArray(m.material) ? m.material[0] : m.material)?.name;
-    if (name === "Skin") m.material = skin;
-  });
-  model.scale.setScalar(0.85);
-  g.add(model);
-  if (t.clips.length) {
-    const mixer = new THREE.AnimationMixer(model);
-    for (const clip of t.clips) {
-      const a = mixer.clipAction(clip);
-      a.time = Math.random() * clip.duration;
-      a.play();
-    }
-    g.userData.mixer = mixer;
-  }
-  g.userData.skin = skin;
-  return g;
-}
-
-/** A round little chameleon. Local frame: up = +Y, forward = +X. About 1 unit long. */
-export function makeBlendling(color: number, pattern: number, variant = 0): THREE.Group {
-  const t = templates[variant % VARIANTS.length] ?? templates.find(Boolean);
-  if (t) return makeBlendlingFromModel(t, color, pattern);
-  const g = new THREE.Group();
-  const skin = surfaceMaterial(paintTexture(color, pattern, 2), pattern, 2);
-  const dark = new THREE.MeshStandardMaterial({ color: 0x1d1d1f, roughness: 0.4 });
-  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
-
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.5, 24, 16), skin);
-  body.scale.set(0.95, 0.42, 0.6);
-  body.position.y = 0.2;
-  g.add(body);
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 14), skin);
-  head.position.set(0.5, 0.3, 0);
-  g.add(head);
-
-  const crest = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.22, 10), skin);
-  crest.position.set(0.42, 0.52, 0);
-  crest.rotation.z = 0.5;
-  g.add(crest);
-
-  for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.09, 14, 10), skin);
-    eye.position.set(0.6, 0.38, 0.14 * side);
-    g.add(eye);
-    const white1 = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), white);
-    white1.position.set(0.66, 0.4, 0.17 * side);
-    g.add(white1);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), dark);
-    pupil.position.set(0.71, 0.41, 0.19 * side);
-    g.add(pupil);
-    for (const front of [-1, 1]) {
-      const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.12, 4, 8), skin);
-      leg.position.set(0.25 * front, 0.06, 0.26 * side);
-      leg.rotation.x = (Math.PI / 2.8) * side;
-      g.add(leg);
-    }
-  }
-
-  const tail = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.06, 10, 24, Math.PI * 1.6), skin);
-  tail.position.set(-0.55, 0.25, 0);
-  tail.rotation.z = Math.PI * 0.35;
-  g.add(tail);
-
-  g.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh) {
-      o.castShadow = true;
-      o.receiveShadow = true;
-    }
-  });
-  g.userData.skin = skin;
-  return g;
-}
-
-export function repaint(g: THREE.Group, color: number, pattern: number) {
-  const m = g.userData.skin as THREE.MeshStandardMaterial;
-  m.map = paintTexture(color, pattern, 2);
-  m.needsUpdate = true;
-}
-
-/** Puts a Blendling flat on a patch cell: up = surface normal, forward = patch u axis. */
-export function placeOn(g: THREE.Object3D, patch: Patch, cell: number) {
-  const cellSize = Math.min(patch.hu, patch.hv) * (2 / CELLS);
-  const scale = THREE.MathUtils.clamp(cellSize * 1.25, 0.28, 0.75);
-  const n = v3(patch.normal);
-  const fwd = v3(patch.u);
-  const z = new THREE.Vector3().crossVectors(fwd, n).normalize();
-  const m = new THREE.Matrix4().makeBasis(fwd, n, z);
-  g.quaternion.setFromRotationMatrix(m);
-  g.position.copy(v3(cellPoint(patch, cell, 0.01)));
-  g.scale.setScalar(scale);
-}
+type Play = {
+  role: Role;
+  avatar: Avatar;
+  pos: THREE.Vector3; // feet
+  yaw: number;
+  pitch: number;
+  vy: number;
+  view: ViewMode;
+  perch: (Pick & { pose: number }) | null;
+  hop: { from: THREE.Vector3; to: THREE.Vector3; fromQ: THREE.Quaternion; toQ: THREE.Quaternion; k: number; dur: number; arc: number; done: () => void } | null;
+  orbit: { yaw: number; pitch: number; dist: number };
+};
 
 // ---------------------------------------------------------------- the scene
 
@@ -246,7 +111,6 @@ export class Room {
   private patchMeshes: THREE.Mesh[] = [];
   /** Built-in stand-ins (shell and furniture) replaced once the Blender models load. */
   private fallback: THREE.Object3D[] = [];
-  private mixers = new Set<THREE.AnimationMixer>();
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private frame = 0;
@@ -255,16 +119,20 @@ export class Room {
   private hoverMarker: THREE.Mesh;
   private markers = new THREE.Group();
   private actors = new THREE.Group();
+  private avatars = new Set<Avatar>();
   private idleSpin = true;
   private keys = new Set<string>();
   private notes = new THREE.Group();
-  private walk = false;
-  private yaw = 0;
-  private pitch = 0;
-  private eye = 1.55;
-  onWalkChange?: (on: boolean, locked: boolean) => void;
+  private play: Play | null = null;
+  private stick = { x: 0, y: 0 };
+  /** Pointer lock refused (some browsers and embeds): drag to look, click to act, like on touch screens. */
+  private noLock = false;
+  private lastStatus = "";
   onPick?: (p: Pick, point: THREE.Vector3) => void;
   onHover?: (p: Pick | null) => void;
+  /** A click (or tap) on the room while playing: the surface under the crosshair or finger, or null. */
+  onPlayPick?: (p: PlayPick | null) => void;
+  onPlayStatus?: (s: PlayStatus) => void;
   hoverEnabled = false;
 
   constructor(private host: HTMLElement) {
@@ -277,7 +145,7 @@ export class Room {
     this.renderer.toneMappingExposure = 1.05;
     host.appendChild(this.renderer.domElement);
 
-    this.camera = new THREE.PerspectiveCamera(60, 1, 0.05, 100);
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.03, 100);
     this.camera.position.set(1.2, 2.8, 4.3);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(0, 1.1, 0);
@@ -299,36 +167,63 @@ export class Room {
     this.scene.add(this.hoverMarker);
 
     const el = this.renderer.domElement;
-    let down: { x: number; y: number } | null = null;
+    let down: { x: number; y: number; moved: boolean; id: number } | null = null;
     el.addEventListener("pointerdown", (e) => {
-      if (this.walk && document.pointerLockElement !== el) {
-        el.requestPointerLock?.();
+      if (this.play && !this.play.perch && e.pointerType === "mouse" && !this.isLocked() && !this.noLock && el.requestPointerLock) {
+        // the first click only captures the mouse
+        Promise.resolve(el.requestPointerLock()).catch(() => (this.noLock = true));
         down = null;
         return;
       }
-      down = { x: e.clientX, y: e.clientY };
+      down = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
+    });
+    document.addEventListener("pointerlockerror", () => (this.noLock = true));
+    el.addEventListener("pointermove", (e) => {
+      if (this.play && down && down.id === e.pointerId && !this.isLocked()) {
+        const dx = e.clientX - down.x;
+        const dy = e.clientY - down.y;
+        if (!down.moved && Math.hypot(dx, dy) > 6) down.moved = true;
+        if (down.moved) {
+          this.look(e.movementX * (e.pointerType === "mouse" ? 1 : 1.6), e.movementY * (e.pointerType === "mouse" ? 1 : 1.6));
+        }
+      }
+      this.handleHover(e);
     });
     el.addEventListener("pointerup", (e) => {
-      if (down && (this.isLocked() || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6)) this.handlePick(e);
+      const was = down;
       down = null;
+      if (this.play) {
+        if (this.isLocked()) this.playPick(this.pickAt(0, 0));
+        else if (was && !was.moved) this.playPick(this.pick(e));
+        return;
+      }
+      if (was && !was.moved) this.handlePick(e);
     });
-    document.addEventListener("pointerlockchange", () => this.onWalkChange?.(this.walk, this.isLocked()));
-    el.addEventListener("mousemove", (e) => {
-      if (!this.isLocked()) return;
-      this.yaw -= e.movementX * 0.0022;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.0022, -1.35, 1.35);
+    el.addEventListener("wheel", (e) => {
+      if (this.play?.perch && this.play.view === "third") this.play.orbit.dist = THREE.MathUtils.clamp(this.play.orbit.dist * (1 + e.deltaY * 0.001), 0.8, 3.2);
     });
-    el.addEventListener("pointermove", (e) => this.handleHover(e));
+    document.addEventListener("pointerlockchange", () => this.status(true));
+    document.addEventListener("mousemove", (e) => {
+      if (this.isLocked()) this.look(e.movementX, e.movementY);
+    });
     el.addEventListener("pointerleave", () => {
+      if (this.play) return;
       this.hoverMarker.visible = false;
       this.onHover?.(null);
     });
 
-    const onKey = (e: KeyboardEvent, down: boolean) => {
+    const MOVE_KEYS = ["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "q", "e", "shift", " "];
+    const onKey = (e: KeyboardEvent, isDown: boolean) => {
       const k = e.key.toLowerCase();
-      if (!["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "q", "e", "shift"].includes(k)) return;
-      if ((e.target as HTMLElement)?.tagName === "INPUT") return;
-      if (down) {
+      if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "BUTTON" && k === " ") return;
+      if (isDown && this.play && k === "v" && !e.repeat) this.setView(this.play.view === "first" ? "third" : "first");
+      if (isDown && this.play && k === " " && !e.repeat) {
+        e.preventDefault();
+        this.jump();
+      }
+      if (isDown && this.play && k === "e" && !e.repeat) this.hopToAim();
+      if (!MOVE_KEYS.includes(k)) return;
+      if (isDown) {
         this.keys.add(k);
         this.idleSpin = false;
       } else this.keys.delete(k);
@@ -539,24 +434,24 @@ export class Room {
     this.adapt(raw);
     const dt = Math.min(raw, 0.05);
     const t = this.clock.elapsedTime;
-    if (this.idleSpin && !this.walk) {
+    if (this.play) this.tickPlay(dt);
+    else this.tickOrbit(dt, t);
+    this.animations = this.animations.filter((a) => a(t, dt));
+    for (const a of this.avatars) a.update(dt);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private tickOrbit(dt: number, t: number) {
+    if (this.idleSpin) {
       const a = t * 0.06;
       this.camera.position.set(Math.sin(a) * 3.0, 2.5, Math.cos(a) * 3.0);
-    }
-    if (this.walk) {
-      this.tickWalk(dt);
-      this.animations = this.animations.filter((a) => a(t, dt));
-      for (const m of this.mixers) m.update(dt);
-      if (this.hoverEnabled && this.isLocked()) this.hoverAt(0, 0);
-      this.renderer.render(this.scene, this.camera);
-      return;
     }
     if (this.keys.size) {
       const fwd = new THREE.Vector3();
       this.camera.getWorldDirection(fwd);
       fwd.y = 0;
       fwd.normalize();
-      const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0));
+      const right = new THREE.Vector3().crossVectors(fwd, UP);
       const mv = new THREE.Vector3();
       const has = (...ks: string[]) => ks.some((k) => this.keys.has(k));
       if (has("w", "arrowup")) mv.add(fwd);
@@ -575,63 +470,346 @@ export class Room {
       this.camera.position.add(applied);
     }
     this.controls.update();
-    // keep the camera inside the room
     const c = this.camera.position;
     c.x = THREE.MathUtils.clamp(c.x, -ROOM.w / 2 + 0.25, ROOM.w / 2 - 0.25);
     c.z = THREE.MathUtils.clamp(c.z, -ROOM.d / 2 + 0.25, ROOM.d / 2 - 0.25);
     c.y = THREE.MathUtils.clamp(c.y, 0.25, ROOM.h - 0.2);
-    this.animations = this.animations.filter((a) => a(t, dt));
-    for (const m of this.mixers) m.update(dt);
-    this.renderer.render(this.scene, this.camera);
   }
 
   private isLocked() {
     return document.pointerLockElement === this.renderer.domElement;
   }
 
-  private tickWalk(dt: number) {
+  // ------------------------------------------------------------ playing as your Blendling
+
+  /** Enter the room as your Blendling, at the door, in first person. */
+  startPlay(role: Role, look: Look, view: ViewMode = "first") {
+    this.endPlay();
+    const avatar = this.makeAvatar(look);
+    this.scene.add(avatar.root);
+    this.play = {
+      role,
+      avatar,
+      pos: SPAWN.clone(),
+      yaw: 0.25,
+      pitch: -0.08,
+      vy: 0,
+      view,
+      perch: null,
+      hop: null,
+      orbit: { yaw: 0, pitch: 0.3, dist: 2.3 },
+    };
+    this.controls.enabled = false;
+    this.idleSpin = false;
+    this.hoverEnabled = true;
+    this.status(true);
+  }
+
+  endPlay() {
+    if (!this.play) return;
+    this.play.avatar.dispose();
+    this.avatars.delete(this.play.avatar);
+    this.play = null;
+    this.hoverMarker.visible = false;
+    if (this.isLocked()) document.exitPointerLock();
+    // hand the camera back to the orbit view where we stand
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    this.controls.target.copy(this.camera.position).add(dir.multiplyScalar(1.5));
+    this.controls.enabled = true;
+  }
+
+  get playing() {
+    return this.play !== null;
+  }
+
+  setView(v: ViewMode) {
+    if (!this.play) return;
+    this.play.view = v;
+    this.status(true);
+  }
+
+  setPlayLook(look: Look) {
+    this.play?.avatar.setLook(look);
+  }
+  setPlayPose(pose: number) {
+    const p = this.play;
+    if (!p) return;
+    p.avatar.setPose(pose);
+    if (p.perch) {
+      p.perch.pose = pose;
+      placeAvatar(p.avatar, PATCHES[p.perch.patch], p.perch.cell, pose);
+    }
+  }
+  highlightPart(part: number) {
+    this.play?.avatar.highlight(part);
+  }
+
+  /** Touch joystick, -1..1 on both axes (y up = forward). */
+  setStick(x: number, y: number) {
+    this.stick = { x, y };
+  }
+
+  releaseMouse() {
+    if (this.isLocked()) document.exitPointerLock();
+  }
+
+  /** Act on whatever is under the crosshair (touch action button, tests). */
+  act() {
+    this.playPick(this.pickAt(0, 0));
+  }
+
+  private look(dx: number, dy: number) {
+    const p = this.play;
+    if (!p) return;
+    if (p.perch && p.view === "third") {
+      p.orbit.yaw -= dx * 0.006;
+      p.orbit.pitch = THREE.MathUtils.clamp(p.orbit.pitch + dy * 0.005, -0.35, 1.35);
+      return;
+    }
+    p.yaw -= dx * 0.0022;
+    p.pitch = THREE.MathUtils.clamp(p.pitch - dy * 0.0022, -1.4, 1.4);
+  }
+
+  jump() {
+    const p = this.play;
+    if (!p || p.hop) return;
+    if (p.perch) return this.leavePerch();
+    if (p.pos.y - groundAt(p.pos.x, p.pos.z, p.pos.y) < 0.01 && Math.abs(p.vy) < 0.01) p.vy = 3.5;
+  }
+
+  /** E: hop onto the flat surface under the crosshair (seekers use it to climb furniture for a better view). */
+  private hopToAim() {
+    const p = this.play;
+    if (!p || p.hop) return;
+    const aim = this.aim();
+    if (!aim || aim.dist > REACH) return;
+    if (p.role === "hide") return this.onPlayPick?.(aim);
+    if (aim.flat) this.standOn(aim);
+  }
+
+  private chest() {
+    const p = this.play!;
+    return p.avatar.root.position.clone().add(new THREE.Vector3(0, BODY_H * 0.55, 0));
+  }
+
+  /** The surface under the crosshair, with its distance from your Blendling. */
+  private aim(): PlayPick | null {
+    const h = this.pickAt(0, 0);
+    return h ? this.withDist(h) : null;
+  }
+  private withDist(h: Pick & { point: THREE.Vector3 }): PlayPick {
+    return { patch: h.patch, cell: h.cell, flat: PATCHES[h.patch].flat, dist: this.play ? h.point.distanceTo(this.chest()) : 0 };
+  }
+
+  private playPick(h: (Pick & { point: THREE.Vector3 }) | null) {
+    if (!this.play || this.play.hop) return;
+    this.onPlayPick?.(h ? this.withDist(h) : null);
+  }
+
+  private startHop(toPos: THREE.Vector3, toQ: THREE.Quaternion, done: () => void) {
+    const p = this.play!;
+    const from = p.avatar.root.position.clone();
+    const d = from.distanceTo(toPos);
+    p.hop = { from, to: toPos, fromQ: p.avatar.root.quaternion.clone(), toQ, k: 0, dur: 0.3 + d * 0.11, arc: Math.max(0.35, toPos.y - from.y + 0.45), done };
+    p.avatar.setMoving(0);
+    this.status(true);
+  }
+
+  /** Hop onto a spot and stay there (hiders). */
+  perchAt(s: Pick, pose: number) {
+    const p = this.play;
+    if (!p) return;
+    const patch = PATCHES[s.patch];
+    const t = spotTransform(patch, s.cell, pose);
+    if (this.isLocked()) document.exitPointerLock();
+    this.startHop(t.pos, t.quat, () => {
+      p.perch = { ...s, pose };
+      p.avatar.setPose(pose);
+      p.orbit = { yaw: t.yaw, pitch: 0.3, dist: 2.3 };
+      p.yaw = t.yaw + Math.PI;
+      p.pitch = -0.1;
+    });
+  }
+
+  /** Hop onto a flat surface and keep walking from there (seekers). */
+  standOn(s: Pick) {
+    const p = this.play;
+    if (!p) return;
+    const pos = v3(cellPoint(PATCHES[s.patch], s.cell, 0.004));
+    const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
+    this.startHop(pos, q, () => {
+      p.pos.copy(pos);
+      p.vy = 0;
+    });
+  }
+
+  /** Climb down from a spot and walk again. */
+  leavePerch() {
+    const p = this.play;
+    if (!p?.perch) return;
+    const patch = PATCHES[p.perch.patch];
+    const at = v3(cellPoint(patch, p.perch.cell, 0.004));
+    if (!patch.flat) at.add(v3(patch.normal).multiplyScalar(0.45));
+    at.x = THREE.MathUtils.clamp(at.x, -LIMIT, LIMIT);
+    at.z = THREE.MathUtils.clamp(at.z, -LIMIT, LIMIT);
+    at.y = patch.flat ? at.y : groundAt(at.x, at.z, at.y);
+    const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
+    p.perch = null;
+    this.startHop(at, q, () => {
+      p.pos.copy(at);
+      p.vy = 0;
+      p.avatar.setPose(0);
+    });
+  }
+
+  /** A paint ball from your Blendling to a spot; it stays as a pending splat until the shots are settled. */
+  throwAt(s: Pick, label: number) {
+    const p = this.play;
+    const target = v3(cellPoint(PATCHES[s.patch], s.cell, 0.03));
+    const from = p ? (p.view === "first" ? this.camera.position.clone().add(new THREE.Vector3(0, -0.12, 0)) : this.chest().add(new THREE.Vector3(0, 0.15, 0))) : this.camera.position.clone();
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xfff4d6, emissiveIntensity: 0.3 }));
+    ball.position.copy(from);
+    this.markers.add(ball);
+    const start = performance.now();
+    const dur = 220 + from.distanceTo(target) * 70;
+    this.animations.push(() => {
+      const k = Math.min(1, (performance.now() - start) / dur);
+      ball.position.lerpVectors(from, target, k);
+      ball.position.y += Math.sin(k * Math.PI) * Math.min(0.5, from.distanceTo(target) * 0.08);
+      if (k < 1) return true;
+      ball.removeFromParent();
+      const blob = new THREE.Mesh(splatGeometry(), new THREE.MeshStandardMaterial({ color: 0xfff1cf, roughness: 0.4, transparent: true, opacity: 0.92, depthWrite: false }));
+      this.orientMarker(blob, PATCHES[s.patch], s.cell, 0.02);
+      blob.userData.pending = true;
+      this.markers.add(blob);
+      const tag = labelSprite(String(label), "#1d2b24", "rgba(255,241,207,0.95)");
+      tag.position.copy(v3(cellPoint(PATCHES[s.patch], s.cell, 0.2)));
+      tag.scale.setScalar(0.22);
+      tag.userData.pending = true;
+      this.markers.add(tag);
+      return false;
+    });
+  }
+
+  /** Removes the last pending splat (undo). */
+  dropLastThrow() {
+    const pending = this.markers.children.filter((m) => m.userData.pending);
+    pending.slice(-2).forEach((m) => m.removeFromParent());
+  }
+
+  private tickPlay(dt: number) {
+    const p = this.play!;
+    const a = p.avatar;
+    if (p.hop) {
+      const h = p.hop;
+      h.k = Math.min(1, h.k + dt / h.dur);
+      const e = h.k < 0.5 ? 2 * h.k * h.k : 1 - Math.pow(-2 * h.k + 2, 2) / 2;
+      a.root.position.lerpVectors(h.from, h.to, e);
+      a.root.position.y += Math.sin(h.k * Math.PI) * h.arc;
+      a.root.quaternion.slerpQuaternions(h.fromQ, h.toQ, e);
+      if (h.k >= 1) {
+        p.hop = null;
+        h.done();
+        this.status(true);
+      }
+    } else if (!p.perch) this.walk(dt);
+    a.root.visible = p.view === "third";
+    this.placeCamera(dt);
+    const aim = this.isLocked() || p.view === "first" || !p.perch ? this.aim() : null;
+    if (aim) {
+      const patch = PATCHES[aim.patch];
+      this.orientMarker(this.hoverMarker, patch, aim.cell, 0.02);
+      const m = this.hoverMarker.material as THREE.MeshBasicMaterial;
+      m.color.setHex(p.role === "seek" ? 0xff5d73 : aim.dist <= REACH ? 0xffd166 : 0x9aa39d);
+      m.opacity = p.role === "hide" && aim.dist > REACH ? 0.45 : 0.9;
+      this.hoverMarker.visible = !p.hop;
+    } else this.hoverMarker.visible = false;
+    this.status(false, aim);
+  }
+
+  private walk(dt: number) {
+    const p = this.play!;
     const has = (...ks: string[]) => ks.some((k) => this.keys.has(k));
-    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const fwd = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
     const mv = new THREE.Vector3();
     if (has("w", "arrowup")) mv.add(fwd);
     if (has("s", "arrowdown")) mv.sub(fwd);
     if (has("d", "arrowright")) mv.add(right);
     if (has("a", "arrowleft")) mv.sub(right);
-    if (mv.lengthSq()) mv.normalize().multiplyScalar((has("shift") ? 4 : 2.3) * dt);
-    if (has("q")) this.eye = Math.max(0.45, this.eye - 1.8 * dt);
-    if (has("e")) this.eye = Math.min(2.4, this.eye + 1.8 * dt);
-    const pos = this.camera.position;
-    const blocked = (x: number, z: number) =>
-      Math.abs(x) > ROOM.w / 2 - 0.3 ||
-      Math.abs(z) > ROOM.d / 2 - 0.3 ||
-      PROPS.some(
-        (b) =>
-          b.center[1] - b.size[1] / 2 < this.eye &&
-          b.center[1] + b.size[1] / 2 > this.eye - 1.4 &&
-          Math.abs(x - b.center[0]) < b.size[0] / 2 + 0.22 &&
-          Math.abs(z - b.center[2]) < b.size[2] / 2 + 0.22 &&
-          Math.min(b.size[0], b.size[2]) > 0.2,
-      );
-    if (!blocked(pos.x + mv.x, pos.z)) pos.x += mv.x;
-    if (!blocked(pos.x, pos.z + mv.z)) pos.z += mv.z;
-    pos.y += (this.eye - pos.y) * Math.min(1, dt * 10);
-    this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, "YXZ"));
+    mv.addScaledVector(fwd, this.stick.y).addScaledVector(right, this.stick.x);
+    const speed = (has("shift") ? 3.4 : 1.9) * Math.min(1, mv.length());
+    if (mv.lengthSq() > 1e-4) mv.normalize().multiplyScalar(speed * dt);
+    const pos = p.pos;
+    if (!blockedAt(pos.x + mv.x, pos.z, pos.y)) pos.x += mv.x;
+    if (!blockedAt(pos.x, pos.z + mv.z, pos.y)) pos.z += mv.z;
+    // gravity, jumping and landing on furniture
+    const ground = groundAt(pos.x, pos.z, pos.y);
+    p.vy -= 9.8 * dt;
+    pos.y += p.vy * dt;
+    if (pos.y <= ground) {
+      pos.y = ground;
+      p.vy = 0;
+    }
+    const a = p.avatar;
+    a.root.position.copy(pos);
+    a.root.quaternion.setFromAxisAngle(UP, p.yaw + Math.PI);
+    a.setMoving(pos.y - ground < 0.02 ? speed : 0);
   }
 
-  /** Swaps in the Blender-made room, furniture, characters and surface maps. Falls back silently to the built-in shapes. */
+  private placeCamera(dt: number) {
+    const p = this.play!;
+    const a = p.avatar.root;
+    const cam = this.camera;
+    const look = new THREE.Vector3(-Math.sin(p.yaw) * Math.cos(p.pitch), Math.sin(p.pitch), -Math.cos(p.yaw) * Math.cos(p.pitch));
+    if (p.perch && !p.hop && p.view === "third") {
+      // orbit around yourself to check your paint against the room
+      const patch = PATCHES[p.perch.patch];
+      const c = patch.flat ? a.position.clone().add(new THREE.Vector3(0, BODY_H * 0.5, 0)) : v3(cellPoint(patch, p.perch.cell, 0.1));
+      const o = p.orbit;
+      const want = c.clone().add(new THREE.Vector3(Math.sin(o.yaw) * Math.cos(o.pitch), Math.sin(o.pitch), Math.cos(o.yaw) * Math.cos(o.pitch)).multiplyScalar(o.dist));
+      cam.position.lerp(clipCamera(c, want), Math.min(1, dt * 10));
+      cam.lookAt(c);
+      return;
+    }
+    if (p.view === "first") {
+      const eye = p.perch && !p.hop ? this.perchEye() : a.position.clone().add(new THREE.Vector3(0, EYE, 0));
+      cam.position.copy(eye);
+      cam.quaternion.setFromEuler(new THREE.Euler(p.pitch, p.yaw, 0, "YXZ"));
+      return;
+    }
+    // over the shoulder
+    const target = a.position.clone().add(new THREE.Vector3(0, BODY_H * 0.95, 0));
+    const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
+    const want = target.clone().addScaledVector(look, -1.8).addScaledVector(right, 0.35).add(new THREE.Vector3(0, 0.3, 0));
+    cam.position.lerp(clipCamera(target, want), Math.min(1, dt * 14));
+    cam.lookAt(target.clone().addScaledVector(look, 3).addScaledVector(right, 0.35));
+  }
+
+  private perchEye() {
+    const p = this.play!;
+    const patch = PATCHES[p.perch!.patch];
+    if (patch.flat) return p.avatar.root.position.clone().add(new THREE.Vector3(0, EYE, 0));
+    return v3(cellPoint(patch, p.perch!.cell, 0.22)).add(new THREE.Vector3(0, BODY_H * 0.3, 0));
+  }
+
+  private status(force: boolean, aim: PlayPick | null = null) {
+    const p = this.play;
+    if (!p) return;
+    const s: PlayStatus = { view: p.view, locked: this.isLocked(), perched: !!p.perch, hopping: !!p.hop, aim };
+    const key = `${s.view}|${s.locked}|${s.perched}|${s.hopping}|${aim ? `${aim.patch}:${aim.cell}:${aim.dist <= REACH}` : "-"}`;
+    if (!force && key === this.lastStatus) return;
+    this.lastStatus = key;
+    this.onPlayStatus?.(s);
+  }
+
+  /** Swaps in the Blender-made room, the Blendling model and surface maps. Falls back silently to built-in shapes. */
   async loadAssets(base: string): Promise<boolean> {
     const loader = new GLTFLoader();
     const url = (f: string) => new URL(f, base).href;
     const surfaces = loadSurfaceMaps(base).catch((e) => console.warn("Blendlings: surface maps failed to load", e));
-    const characters = Promise.all(
-      VARIANTS.map((v, i) =>
-        loader
-          .loadAsync(url(`models/blendling-${v}.glb`))
-          .then((g) => (templates[i] = { scene: g.scene, clips: g.animations }))
-          .catch((e) => console.warn(`Blendlings: ${v} failed to load`, e)),
-      ),
-    );
+    const model = loadAvatarModel(url("models/blendling.glb")).catch((e) => (console.warn("Blendlings: character failed to load", e), false));
     try {
       const room = await loader.loadAsync(url("models/room.glb"));
       for (const m of this.fallback) m.removeFromParent();
@@ -651,63 +829,49 @@ export class Room {
     } catch (e) {
       console.warn("Blendlings: room model failed to load, using built-in shapes", e);
     }
-    await Promise.all([surfaces, characters]);
-    return templates.some(Boolean);
-  }
-
-  /** First-person walking (desktop). Click the view to look around; Esc releases the mouse. */
-  setWalk(on: boolean) {
-    if (on === this.walk) return;
-    this.walk = on;
-    this.idleSpin = false;
-    this.controls.enabled = !on;
-    if (on) {
-      const p = this.camera.position;
-      p.set(THREE.MathUtils.clamp(p.x, -3.5, 3.5), this.eye, THREE.MathUtils.clamp(p.z, -3.5, 3.5));
-      const dir = this.controls.target.clone().sub(p);
-      this.yaw = Math.atan2(-dir.x, -dir.z);
-      this.pitch = 0;
-    } else {
-      if (this.isLocked()) document.exitPointerLock();
-      const dir = new THREE.Vector3();
-      this.camera.getWorldDirection(dir);
-      this.controls.target.copy(this.camera.position).add(dir.multiplyScalar(1.5));
+    await surfaces;
+    const ok = await model;
+    if (ok && this.play) {
+      // swap the stand-in for the real model
+      const old = this.play.avatar;
+      const fresh = this.makeAvatar(old.look);
+      fresh.setPose(old.look.pose);
+      fresh.root.position.copy(old.root.position);
+      fresh.root.quaternion.copy(old.root.quaternion);
+      this.scene.add(fresh.root);
+      old.dispose();
+      this.avatars.delete(old);
+      this.play.avatar = fresh;
     }
-    this.onWalkChange?.(on, this.isLocked());
+    return !!ok;
   }
 
-  get walking() {
-    return this.walk;
+  private makeAvatar(look: Look) {
+    const a = new Avatar(look);
+    this.avatars.add(a);
+    return a;
   }
 
-  private hoverAt(nx: number, ny: number) {
-    const p = this.pickAt(nx, ny);
-    if (!p) {
-      this.hoverMarker.visible = false;
-      this.onHover?.(null);
-      return;
-    }
-    this.orientMarker(this.hoverMarker, PATCHES[p.patch], p.cell, 0.02);
-    this.hoverMarker.visible = true;
-    this.onHover?.({ patch: p.patch, cell: p.cell });
-  }
-
-  private pick(e: PointerEvent): (Pick & { point: THREE.Vector3; normal: THREE.Vector3 }) | null {
+  private pick(e: PointerEvent): (Pick & { point: THREE.Vector3 }) | null {
     if (this.isLocked()) return this.pickAt(0, 0);
     const r = this.renderer.domElement.getBoundingClientRect();
     return this.pickAt(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   }
 
-  private pickAt(nx: number, ny: number): (Pick & { point: THREE.Vector3; normal: THREE.Vector3 }) | null {
+  private pickAt(nx: number, ny: number): (Pick & { point: THREE.Vector3 }) | null {
     this.pointer.set(nx, ny);
     this.raycaster.setFromCamera(this.pointer, this.camera);
+    const own = this.play?.avatar.root;
     const hits = this.raycaster.intersectObjects(this.scene.children, true);
     for (const h of hits) {
-      if (h.object.userData.decor || h.object === this.hoverMarker || isDescendant(h.object, this.markers) || isDescendant(h.object, this.actors) || isDescendant(h.object, this.notes)) continue;
-      const id = h.object.userData.patch;
+      const o = h.object;
+      if (o.userData.decor || o === this.hoverMarker || isDescendant(o, this.markers) || isDescendant(o, this.actors) || isDescendant(o, this.notes)) continue;
+      if (own && isDescendant(o, own)) continue;
+      if (h.distance < 0.05) continue;
+      const id = o.userData.patch;
       if (id === undefined) return null; // a prop body or the shell blocks the view
       const patch = PATCHES[id];
-      return { patch: id, cell: cellAt(patch, [h.point.x, h.point.y, h.point.z]), point: h.point, normal: v3(patch.normal) };
+      return { patch: id, cell: cellAt(patch, [h.point.x, h.point.y, h.point.z]), point: h.point };
     }
     return null;
   }
@@ -719,7 +883,7 @@ export class Room {
   }
 
   private handleHover(e: PointerEvent) {
-    if (!this.hoverEnabled || this.isLocked()) return;
+    if (!this.hoverEnabled || this.play || this.isLocked()) return;
     const p = this.pick(e);
     if (!p) {
       this.hoverMarker.visible = false;
@@ -748,6 +912,27 @@ export class Room {
     return { x: ((v.x + 1) / 2) * r.width, y: ((1 - v.y) / 2) * r.height };
   }
 
+  /** Test hook: put your Blendling somewhere and look somewhere (yaw/pitch in radians). */
+  teleport(x: number, z: number, yaw: number, pitch = 0) {
+    const p = this.play;
+    if (!p) return;
+    p.perch = null;
+    p.hop = null;
+    p.pos.set(x, groundAt(x, z, 5), z);
+    p.yaw = yaw;
+    p.pitch = pitch;
+  }
+  /** Test hook: aim the crosshair at a spot from where you stand. */
+  lookAtSpot(patch: number, cell: number) {
+    const p = this.play;
+    if (!p) return;
+    const t = v3(cellPoint(PATCHES[patch], cell, 0.02));
+    const eye = p.view === "first" ? p.pos.clone().add(new THREE.Vector3(0, EYE, 0)) : this.camera.position.clone();
+    const d = t.sub(eye);
+    p.yaw = Math.atan2(-d.x, -d.z);
+    p.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+  }
+
   stopIdle() {
     this.idleSpin = false;
   }
@@ -756,44 +941,44 @@ export class Room {
   }
 
   clearActors() {
+    for (const c of [...this.actors.children]) {
+      const a = c.userData.avatar as Avatar | undefined;
+      if (a) {
+        a.dispose();
+        this.avatars.delete(a);
+      } else c.removeFromParent();
+    }
     this.actors.clear();
-    this.mixers.clear();
   }
 
-  addActor(color: number, pattern: number, patch: number, cell: number, opts: { pop?: boolean; glow?: boolean; variant?: number } = {}) {
-    const g = makeBlendling(color, pattern, opts.variant ?? 0);
-    if (g.userData.mixer) this.mixers.add(g.userData.mixer);
-    placeOn(g, PATCHES[patch], cell);
+  /** A Blendling on its spot: yours in the lobby, revealed catches, or bots in x-ray. */
+  addActor(look: Look, patch: number, cell: number, opts: { pop?: boolean; glow?: boolean; wave?: boolean } = {}) {
+    const a = this.makeAvatar(look);
+    placeAvatar(a, PATCHES[patch], cell, look.pose);
+    a.root.userData.avatar = a;
     if (opts.glow) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.75, 0.9, 40),
+        new THREE.RingGeometry(0.42, 0.52, 40),
         new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false }),
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.03;
+      ring.position.y = 0.02;
       ring.renderOrder = 9;
-      g.add(ring);
+      a.root.add(ring);
     }
     if (opts.pop) {
-      const target = g.scale.x;
-      g.scale.setScalar(0.001);
+      const target = a.root.scale.x;
+      a.root.scale.setScalar(0.001);
       const start = performance.now();
       this.animations.push(() => {
         const k = Math.min(1, (performance.now() - start) / 600);
-        const s = target * (1 + Math.sin(k * Math.PI) * 0.35) * k;
-        g.scale.setScalar(Math.max(0.001, s));
+        a.root.scale.setScalar(Math.max(0.001, target * (1 + Math.sin(k * Math.PI) * 0.35) * k));
         return k < 1;
       });
     }
-    const phase = Math.random() * 6;
-    const born = performance.now();
-    this.animations.push((t) => {
-      if (!g.parent && performance.now() - born > 50) return false;
-      if (!opts.pop || performance.now() - born > 700) g.scale.y = g.scale.x * (1 + Math.sin(t * 2.2 + phase) * 0.03);
-      return true;
-    });
-    this.actors.add(g);
-    return g;
+    if (opts.wave) setTimeout(() => a.wave(), opts.pop ? 500 : 0);
+    this.actors.add(a.root);
+    return a;
   }
 
   clearMarkers() {
@@ -843,19 +1028,31 @@ export class Room {
     }
   }
 
-  /** A target ring where a shot will land. */
-  addTarget(patch: number, cell: number, label: number) {
-    const m = new THREE.Group();
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.3, 0.5, 32),
-      new THREE.MeshBasicMaterial({ color: 0xff5d73, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }),
-    );
-    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.1, 16), new THREE.MeshBasicMaterial({ color: 0xff5d73, depthTest: false, side: THREE.DoubleSide }));
-    ring.renderOrder = dot.renderOrder = 11;
-    m.add(ring, dot);
-    m.add(labelSprite(String(label)));
-    this.orientMarker(m, PATCHES[patch], cell, 0.03);
-    this.markers.add(m);
+  /** Turns the pending splats into results: gold = caught, blue = rustle (someone hides on that surface), red = miss. */
+  settleShots(shots: Pick[], kinds: ("hit" | "rustle" | "miss")[]) {
+    this.clearMarkers();
+    shots.forEach((s, k) => {
+      const color = kinds[k] === "hit" ? 0xffd166 : kinds[k] === "rustle" ? 0x9be7ff : 0xff5d73;
+      const p = PATCHES[s.patch];
+      const blob = new THREE.Mesh(splatGeometry(), new THREE.MeshStandardMaterial({ color, roughness: 0.4, transparent: true, opacity: 0.95, depthWrite: false }));
+      this.orientMarker(blob, p, s.cell, 0.02 + k * 0.001);
+      const full = blob.scale.x * (kinds[k] === "miss" ? 1 : 1.3);
+      blob.scale.setScalar(0.001);
+      this.markers.add(blob);
+      const start = performance.now() + k * 350;
+      this.animations.push(() => {
+        const t = (performance.now() - start) / 300;
+        if (t < 0) return true;
+        const e = Math.min(1, t);
+        blob.scale.setScalar(Math.max(0.001, full * (e + Math.sin(e * Math.PI) * 0.3)));
+        if (e >= 1 && kinds[k] === "rustle") {
+          const spark = labelSprite("?", "#9be7ff");
+          spark.position.copy(v3(cellPoint(p, s.cell, 0.35)));
+          this.markers.add(spark);
+        }
+        return e < 1;
+      });
+    });
   }
 
   /** Paint splat, animated in from the camera. kind: hit, rustle or miss. */
@@ -972,11 +1169,11 @@ function splatGeometry() {
   return splatGeo;
 }
 
-function labelSprite(text: string, color = "#ffffff") {
+function labelSprite(text: string, color = "#ffffff", bg = "rgba(0,0,0,0.55)") {
   const c = document.createElement("canvas");
   c.width = c.height = 64;
   const g = c.getContext("2d")!;
-  g.fillStyle = "rgba(0,0,0,0.55)";
+  g.fillStyle = bg;
   g.beginPath();
   g.arc(32, 32, 26, 0, Math.PI * 2);
   g.fill();

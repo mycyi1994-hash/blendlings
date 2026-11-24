@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause-Clear
 pragma solidity ^0.8.24;
 
-import {FHE, ebool, euint8, euint16, euint64, externalEuint8} from "@fhevm/solidity/lib/FHE.sol";
+import {FHE, ebool, euint8, euint16, euint32, euint64, externalEuint8} from "@fhevm/solidity/lib/FHE.sol";
 import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 
 /// @title Blendlings: paint-yourself hide-and-seek in an encrypted 3D room
-/// @notice Hiders pick a surface patch and a cell on it, then paint their body (hue, shade, pattern).
-///         Everything is an encrypted input. The contract computes how well the paint matches the surface
-///         and turns it into a catch radius, all under encryption. Seekers fire up to five encrypted paint
-///         shots. Only which hiders were caught becomes public, through a KMS decryption proof.
+/// @notice Hiders pick a surface patch and a cell on it, then paint each body part (head, torso, arms, legs:
+///         hue, shade and pattern) and strike a pose. Everything is an encrypted input. Legs are judged against
+///         the surface, the upper body against the backdrop behind the spot; the worst-painted part sets a catch
+///         radius, all under encryption. Seekers fire up to five encrypted paint shots. Only which hiders were
+///         caught becomes public, through a KMS decryption proof.
 /// @dev    Not audited. Testnet game with non-transferable points ("seeds").
 contract Blendlings is ZamaEthereumConfig {
     // ------------------------------------------------------------------
@@ -30,13 +31,14 @@ contract Blendlings is ZamaEthereumConfig {
     uint64 public constant SCAN_COST = 10;
     uint8 public constant ZONES = 6;
     uint8 public constant SCAN_ZONES = 2;
+    uint8 public constant PARTS = 4; // head, torso, arms, legs
+    /// @notice hide() inputs: patch, cell, paint of each part, patterns (2 bits per part), pose (cosmetic).
+    uint8 public constant LOOK_INPUTS = 8;
 
-    /// @notice Colour of every patch: hue (0..31) * 8 + shade (0..7). Generated from web/src/game/room.ts.
-    bytes public constant PATCH_COLORS =
-        hex"2022202222d4d42020d4d4222220222090909090484848481d1d1d1d3b3b28b2b2b8b8b8b81b184a4a2424ee7e2c382c382f08fc7a837878ba28fb5858a018f3";
-    uint64 public constant PATTERN_PLAIN = 12030821320557068288;
-    uint64 public constant PATTERN_STRIPES = 72591957762767263;
-    uint64 public constant PATTERN_DOTS = 6343330795389716064;
+    /// @notice Every spot, 4 bytes per patch: surface colour, backdrop colour, surface pattern, backdrop pattern.
+    ///         Colours are hue (0..31) * 8 + shade (0..7). Generated from web/src/game/room.ts.
+    bytes public constant SPOTS =
+        hex"2090010122480101204801012248010122900101d4d40202d4d402022020010120900101d4d40202d4d402022222010122900101201d0101221d0101201d010190900101909001019090010190900101484801014848010148480101484801011d1d01011d1d01011d1d01011d1d01013b3b01013b3b0101289c0000b2b80000b2b80000b8b80000b8b80000b81d0001b81d00011b1b0000184a02024a4a02024a4a02022424010124240101eeee02027e7e00002c2c0101389001012c2c0101389001012f2f000008480001fcfc02027a830000838300007883000078830000baba010128900001fbfb00005858020258580202a0a0000018180202f3480001";
 
     // Catch region = rows within r of the hider's row AND columns within r of its column.
     // Index = centre * 4 + r, bit = cell (row * 4 + column).
@@ -67,8 +69,9 @@ contract Blendlings is ZamaEthereumConfig {
         uint32 nonce;
         euint8 patch; // 0..63
         euint8 cell; // 0..15
-        euint8 paint; // hue * 4 + shade
-        euint8 pattern; // 0 plain, 1 stripes, 2 dots
+        euint8[4] paints; // head, torso, arms, legs: hue * 8 + shade
+        euint8 patterns; // 2 bits per part: 0 plain, 1 stripes, 2 dots
+        euint8 pose; // cosmetic, revealed with the rest when caught
         euint8 radius; // 1..3, how far off a shot may land and still catch
         euint16 region; // cells of the patch where a shot catches this hider
     }
@@ -114,16 +117,14 @@ contract Blendlings is ZamaEthereumConfig {
     event Sought(uint256 indexed seekId, address indexed seeker, uint8 targets);
     event Scanned(uint256 indexed scanId, address indexed seeker, uint8 targets);
     event SeekResolved(uint256 indexed seekId, uint8 caughtMask);
+    /// @param look handles in hide() input order (patch, cell, 4 paints, patterns, pose), now publicly decryptable.
     event Caught(
         uint256 indexed seekId,
         address indexed seeker,
         address indexed hider,
         uint8 slot,
         uint64 bounty,
-        euint8 patch,
-        euint8 cell,
-        euint8 paint,
-        euint8 pattern
+        bytes32[8] look
     );
     event SeekCancelled(uint256 indexed seekId);
     event SlippedAway(address indexed player, uint8 indexed slot, uint64 bounty);
@@ -145,6 +146,7 @@ contract Blendlings is ZamaEthereumConfig {
     error AlreadyResolved();
     error SeekNotStale();
     error BadShots();
+    error BadLook();
 
     // ------------------------------------------------------------------
     // Seeds
@@ -173,55 +175,40 @@ contract Blendlings is ZamaEthereumConfig {
     // ------------------------------------------------------------------
 
     /// @notice Hide on an encrypted spot with an encrypted paint job.
-    /// @dev Out-of-range inputs are clamped without revealing anything.
-    function hide(
-        externalEuint8 encPatch,
-        externalEuint8 encCell,
-        externalEuint8 encPaint,
-        externalEuint8 encPattern,
-        bytes calldata inputProof
-    ) external {
+    /// @param look patch, cell, paint of head, torso, arms and legs, patterns (2 bits per part, head in the low
+    ///        bits), pose. Out-of-range spots are wrapped and bad patterns never match, revealing nothing.
+    function hide(externalEuint8[] calldata look, bytes calldata inputProof) external {
+        if (look.length != LOOK_INPUTS) revert BadLook();
         Player storage p = _players[msg.sender];
         if (!p.joined) revert NotJoined();
         if (p.slotPlusOne != 0) revert AlreadyHiding();
         if (p.seeds < HIDE_STAKE) revert NotEnoughSeeds();
         uint8 s = _freeSlot();
+        Slot storage slot = _slots[s];
 
-        euint8 patch = FHE.and(FHE.fromExternal(encPatch, inputProof), uint8(63));
-        euint8 cell = FHE.and(FHE.fromExternal(encCell, inputProof), uint8(15));
-        euint8 paint = FHE.fromExternal(encPaint, inputProof);
-        euint8 pattern = FHE.fromExternal(encPattern, inputProof);
-        pattern = FHE.select(FHE.lt(pattern, uint8(3)), pattern, FHE.asEuint8(0));
+        slot.patch = FHE.and(FHE.fromExternal(look[0], inputProof), uint8(63));
+        slot.cell = FHE.and(FHE.fromExternal(look[1], inputProof), uint8(15));
+        for (uint8 k = 0; k < PARTS; k++) slot.paints[k] = FHE.fromExternal(look[2 + k], inputProof);
+        slot.patterns = FHE.fromExternal(look[6], inputProof);
+        slot.pose = FHE.fromExternal(look[7], inputProof);
+        slot.radius = _radius(slot.patch, slot.paints, slot.patterns);
+        slot.region = _region(slot.patch, slot.cell, slot.radius);
 
-        euint8 radius = _radius(patch, paint, pattern);
-        euint16 region = _region(patch, cell, radius);
-
-        FHE.allowThis(patch);
-        FHE.allowThis(cell);
-        FHE.allowThis(paint);
-        FHE.allowThis(pattern);
-        FHE.allowThis(radius);
-        FHE.allowThis(region);
-        FHE.allow(patch, msg.sender);
-        FHE.allow(cell, msg.sender);
-        FHE.allow(paint, msg.sender);
-        FHE.allow(pattern, msg.sender);
-        FHE.allow(radius, msg.sender);
+        bytes32[8] memory hs = _lookHandles(slot);
+        for (uint8 k = 0; k < LOOK_INPUTS; k++) {
+            FHE.allowThis(euint8.wrap(hs[k]));
+            FHE.allow(euint8.wrap(hs[k]), msg.sender);
+        }
+        FHE.allowThis(slot.radius);
+        FHE.allow(slot.radius, msg.sender);
+        FHE.allowThis(slot.region);
 
         p.seeds -= HIDE_STAKE;
         p.slotPlusOne = s + 1;
-
-        Slot storage slot = _slots[s];
         slot.owner = msg.sender;
         slot.bounty = HIDE_STAKE;
         slot.hiddenAt = uint64(block.timestamp);
         slot.nonce += 1;
-        slot.patch = patch;
-        slot.cell = cell;
-        slot.paint = paint;
-        slot.pattern = pattern;
-        slot.radius = radius;
-        slot.region = region;
 
         emit Hid(msg.sender, s, slot.nonce);
     }
@@ -373,14 +360,12 @@ contract Blendlings is ZamaEthereumConfig {
             seeker.seeds += bounty;
             seeker.catches += 1;
             _players[hider].slotPlusOne = 0;
-            // The reveal: where it was and how it was painted.
-            FHE.makePubliclyDecryptable(slot.patch);
-            FHE.makePubliclyDecryptable(slot.cell);
-            FHE.makePubliclyDecryptable(slot.paint);
-            FHE.makePubliclyDecryptable(slot.pattern);
+            // The reveal: where it was, how it was painted and how it posed.
+            bytes32[8] memory look = _lookHandles(slot);
+            for (uint8 k = 0; k < LOOK_INPUTS; k++) FHE.makePubliclyDecryptable(euint8.wrap(look[k]));
             slot.owner = address(0);
             slot.bounty = 0;
-            emit Caught(id, sk.seeker, hider, i, bounty, slot.patch, slot.cell, slot.paint, slot.pattern);
+            emit Caught(id, sk.seeker, hider, i, bounty, look);
         }
         emit SeekResolved(id, mask);
     }
@@ -418,25 +403,16 @@ contract Blendlings is ZamaEthereumConfig {
         );
     }
 
+    /// @notice look = handles in hide() input order (patch, cell, 4 paints, patterns, pose).
     function getSlot(
         uint8 i
     )
         external
         view
-        returns (
-            address owner,
-            uint64 bounty,
-            uint64 hiddenAt,
-            uint32 nonce,
-            euint8 patch,
-            euint8 cell,
-            euint8 paint,
-            euint8 pattern,
-            euint8 radius
-        )
+        returns (address owner, uint64 bounty, uint64 hiddenAt, uint32 nonce, bytes32[8] memory look, euint8 radius)
     {
         Slot storage s = _slots[i];
-        return (s.owner, s.bounty, s.hiddenAt, s.nonce, s.patch, s.cell, s.paint, s.pattern, s.radius);
+        return (s.owner, s.bounty, s.hiddenAt, s.nonce, _lookHandles(s), s.radius);
     }
 
     function getSlots()
@@ -507,42 +483,67 @@ contract Blendlings is ZamaEthereumConfig {
         revert RoomFull();
     }
 
+    function _lookHandles(Slot storage s) private view returns (bytes32[8] memory h) {
+        h[0] = euint8.unwrap(s.patch);
+        h[1] = euint8.unwrap(s.cell);
+        for (uint8 k = 0; k < PARTS; k++) h[2 + k] = euint8.unwrap(s.paints[k]);
+        h[6] = euint8.unwrap(s.patterns);
+        h[7] = euint8.unwrap(s.pose);
+    }
+
+    /// A colour (or pattern) a part is judged against, pre-split into hue and shade.
+    struct Target {
+        euint8 hue;
+        euint8 shade;
+        euint8 pattern;
+    }
+
     /// @dev Paint and colours are hue (0..31) * 8 + shade (0..7).
-    ///      error = circular hue distance + shade distance + 2 for a pattern mismatch;
-    ///      radius = 1 + min(error / 2, 2), all encrypted.
-    function _radius(euint8 patch, euint8 paint, euint8 pattern) private returns (euint8) {
-        euint8 colorErr = FHE.min(_colorError(_lookupColor(patch), paint), uint8(8));
-        euint8 err = FHE.add(colorErr, FHE.select(_patternOk(patch, pattern), FHE.asEuint8(0), FHE.asEuint8(2)));
-        return FHE.add(FHE.min(FHE.shr(err, uint8(1)), uint8(2)), uint8(1));
+    ///      part error = min(circular hue distance + shade distance, 8) + 2 for a wrong pattern;
+    ///      legs are judged against the surface, head, torso and arms against the backdrop;
+    ///      radius = 1 + min(worst part error / 2, 2), all encrypted.
+    function _radius(euint8 patch, euint8[4] storage paints, euint8 patterns) private returns (euint8) {
+        euint32 spot = _lookupSpot(patch);
+        Target memory surface = _target(FHE.asEuint8(spot), FHE.asEuint8(FHE.shr(spot, uint8(16))));
+        Target memory backdrop = _target(FHE.asEuint8(FHE.shr(spot, uint8(8))), FHE.asEuint8(FHE.shr(spot, uint8(24))));
+        euint8 worst = _partError(paints[3], FHE.shr(patterns, uint8(6)), surface);
+        for (uint8 k = 0; k < 3; k++) {
+            euint8 pat = FHE.and(k == 0 ? patterns : FHE.shr(patterns, uint8(2 * k)), uint8(3));
+            worst = FHE.max(worst, _partError(paints[k], pat, backdrop));
+        }
+        return FHE.add(FHE.min(FHE.shr(worst, uint8(1)), uint8(2)), uint8(1));
     }
 
-    function _colorError(euint8 color, euint8 paint) private returns (euint8) {
-        return FHE.add(_hueDistance(color, paint), _absDiff(FHE.and(paint, uint8(7)), FHE.and(color, uint8(7))));
+    function _target(euint8 color, euint8 pattern) private returns (Target memory t) {
+        t.hue = FHE.shr(color, uint8(3));
+        t.shade = FHE.and(color, uint8(7));
+        t.pattern = FHE.and(pattern, uint8(3));
     }
 
-    function _hueDistance(euint8 color, euint8 paint) private returns (euint8) {
-        euint8 dh = _absDiff(FHE.shr(paint, uint8(3)), FHE.shr(color, uint8(3)));
-        return FHE.select(FHE.gt(dh, uint8(16)), FHE.sub(uint8(32), dh), dh);
+    function _partError(euint8 paint, euint8 pattern, Target memory t) private returns (euint8) {
+        euint8 dh = _absDiff(FHE.shr(paint, uint8(3)), t.hue);
+        dh = FHE.select(FHE.gt(dh, uint8(16)), FHE.sub(uint8(32), dh), dh);
+        euint8 err = FHE.min(FHE.add(dh, _absDiff(FHE.and(paint, uint8(7)), t.shade)), uint8(8));
+        return FHE.add(err, FHE.shl(FHE.asEuint8(FHE.ne(pattern, t.pattern)), uint8(1)));
     }
 
     function _absDiff(euint8 a, euint8 b) private returns (euint8) {
         return FHE.select(FHE.ge(a, b), FHE.sub(a, b), FHE.sub(b, a));
     }
 
-    function _patternOk(euint8 patch, euint8 pattern) private returns (ebool) {
-        euint64 patMask = FHE.select(
-            FHE.eq(pattern, uint8(0)),
-            FHE.asEuint64(PATTERN_PLAIN),
-            FHE.select(FHE.eq(pattern, uint8(1)), FHE.asEuint64(PATTERN_STRIPES), FHE.asEuint64(PATTERN_DOTS))
-        );
-        return FHE.eq(FHE.and(FHE.shr(patMask, patch), uint64(1)), uint64(1));
-    }
-
-    /// @dev Encrypted-index lookup into PATCH_COLORS: a binary tree of selects over the 6 index bits.
-    function _lookupColor(euint8 patch) private returns (euint8) {
-        bytes memory colors = PATCH_COLORS;
-        euint8[] memory level = new euint8[](PATCHES);
-        for (uint8 i = 0; i < PATCHES; i++) level[i] = FHE.asEuint8(uint8(colors[i]));
+    /// @dev Encrypted-index lookup into SPOTS: a binary tree of selects over the 6 index bits. One 32-bit tree
+    ///      fetches the surface and the backdrop together for the price of one.
+    function _lookupSpot(euint8 patch) private returns (euint32) {
+        bytes memory spots = SPOTS;
+        euint32[] memory level = new euint32[](PATCHES);
+        for (uint8 i = 0; i < PATCHES; i++) {
+            uint256 o = 4 * uint256(i);
+            uint32 v = uint32(uint8(spots[o])) |
+                (uint32(uint8(spots[o + 1])) << 8) |
+                (uint32(uint8(spots[o + 2])) << 16) |
+                (uint32(uint8(spots[o + 3])) << 24);
+            level[i] = FHE.asEuint32(v);
+        }
         uint256 n = PATCHES;
         for (uint8 b = 0; b < 6; b++) {
             ebool bit = FHE.ne(FHE.and(patch, uint8(1) << b), uint8(0));

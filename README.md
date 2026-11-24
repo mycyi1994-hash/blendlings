@@ -2,10 +2,11 @@
 
 **A 3D paint-yourself hide-and-seek where your hiding spot is encrypted onchain.**
 
-You get 120 seconds to stick your Blendling to any surface of a 3D artist's studio and paint its body to match:
-colour, brightness and pattern. Seekers get 120 seconds and five paint shots. The contract checks every encrypted shot
-against every encrypted hider. How well you painted yourself is computed under encryption and decides how close a
-shot must land. Only a catch is ever revealed, with a KMS decryption proof.
+You walk into a 3D artist's studio as a Blendling, a chubby little low-poly mannequin, in first or third person. You
+have 120 seconds to stick yourself to any surface, strike a pose and paint your head, torso, arms and legs to vanish:
+legs like what you stand on, the rest like what's behind you. Seekers walk the same room with five paint balls. The
+contract checks every encrypted shot against every encrypted hider. How well you painted yourself is computed under
+encryption and decides how close a shot must land. Only a catch is ever revealed, with a KMS decryption proof.
 
 Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Confidential Gaming. Runs on Ethereum Sepolia.
 
@@ -18,11 +19,11 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 
-![Key art: seven Blendlings hide in plain sight, an eighth just got splattered](docs/keyart.jpg)
+![Key art: eight Blendlings hide in plain sight, a ninth just got splattered](docs/keyart.jpg)
 
-*Key art rendered in Blender Cycles from the game's own room data, furniture and characters. Can you spot all eight?*
+*Key art rendered in Blender Cycles from the game's own room data, furniture and mannequin. Can you spot all nine?*
 
-![Painting yourself to match the armchair with two sliders](docs/screenshots/hide-paint.jpg)
+![Painting each body part to match the couch, in third person](docs/screenshots/hide-paint.jpg)
 
 ## Why this game can't exist without FHE
 
@@ -32,9 +33,9 @@ the hider may be offline and has every reason never to reveal.
 
 With FHE the contract computes on ciphertexts:
 
-- the hiding spot, the paint job and the shots are encrypted in the browser;
-- the **camouflage score** (how far your paint is from the surface's real colour and pattern) is computed onchain without
-  decrypting either side, and turned into an encrypted **catch region**;
+- the hiding spot, the paint of every body part, the pose and the shots are encrypted in the browser;
+- the **camouflage score** (how far each part's paint is from the surface or backdrop it must match) is computed
+  onchain without decrypting either side, and turned into an encrypted **catch region**;
 - each shot is tested against each region under encryption;
 - only the bitmask of caught hiders is decrypted, with a proof the contract verifies.
 
@@ -42,21 +43,32 @@ Nobody, including the deployer, ever sees where an uncaught Blendling is. Hiders
 
 ## How to play
 
-**Hide (120 s): spot → paint → hide.** Tap any of 64 surfaces (1,024 spots): floor, wainscot, bookshelf, couch,
-armchair, canvas, crates, pouf and more. Then paint your body **by eye** with two sliders, colour (32 hues) and light
-(8 levels), plus a pattern (plain, stripes, dots). Your Blendling previews live on the real surface, under the room's
-light. There is no swatch that equals the wall: surfaces sit between slider stops, so matching is a skill. Stake 40 seeds.
+**Walk.** Both roles enter the room through the door as a Blendling. WASD and the mouse (or the joystick on a phone),
+Space to jump onto low furniture, **V** to switch between first and third person.
 
-**Seek (120 s): scan → aim → fire.**
+**Hide (120 s): find a spot → paint & pose → hide.**
+1. Aim at any of 64 surfaces (1,024 spots): floor, wainscot, bookshelf, couch, armchair, canvas, crates, pouf and more.
+   Click and your Blendling hops there and sticks to it, standing on flat surfaces and clinging to vertical ones.
+2. Paint **each body part by eye** with two sliders, colour (32 hues) and light (8 levels), plus a pattern (plain,
+   stripes, dots). **Legs** must match the surface; **head, torso and arms** must match the **backdrop** behind you:
+   standing on the floor by the green wall means wood legs and a green striped body. Orbit around yourself in third
+   person to compare, or look out through your own eyes in first person. There is no swatch that equals a surface:
+   colours sit between slider stops, so matching is a skill.
+3. Strike a pose (stand, crouch, sit, star, curl, lie). Poses are cosmetic: they show at the reveal, never in the maths.
+4. Stake 40 seeds and hide. The **worst-painted part** sets how exposed you are.
+
+**Seek (120 s): scan → throw → fire.**
 1. **Scan** two of six areas (10 seeds). The contract counts, under encryption, how many Blendlings hide in each, and
-   only you can decrypt the numbers. Nobody learns which areas you scanned.
-2. **Aim** up to five paint shots. Scanned areas stay tinted, warm for occupied and cool for empty.
-3. **Fire** (25 seeds). A hider is caught when a shot lands on its surface within its catch radius:
-   - near-perfect paint (0–1 steps off) → radius 1 (a 3 × 3 cell area),
-   - 2–3 steps off → radius 2,
-   - sloppy or wrong pattern → radius 3 (anywhere on that surface).
+   only you can decrypt the numbers. Nobody learns which areas you scanned. Scanned surfaces glow warm or cold.
+2. **Throw** up to five paint balls by walking around and clicking surfaces. Climb furniture for a better angle
+   (E hops onto the surface you aim at).
+3. **Fire** (25 seeds) to send all five, encrypted. A hider is caught when a shot lands on its surface within its catch
+   radius:
+   - near-perfect paint on every part (0–1 steps off) → radius 1 (a 3 × 3 cell area),
+   - a part 2–3 steps off → radius 2,
+   - a sloppy part or a wrong pattern → radius 3 (anywhere on that surface).
 
-Catches take the whole bounty and reveal the hider's spot and paint job. A shot that lands on the right surface but
+Catches take the whole bounty and pop the hider out in its paint and pose. A shot that lands on the right surface but
 misses gives you a private **rustle**. Your rustles and misses stay marked in the room, on your screen only.
 
 **Earn.** Every scan and seek pays its fee to everyone hiding. Slip away whenever you like with your bounty, and your
@@ -64,13 +76,14 @@ spot is never revealed.
 
 The timer pauses while the chain is working, so waiting for a block never costs you time.
 
-**Also in the box:** four body shapes, first-person walk mode (desktop), synthesized sound, a leaderboard from public
-events, and adaptive render quality.
+**Also in the box:** touch controls, synthesized sound, a leaderboard from public events, and adaptive render quality.
 
 ### Decisions that make it a game
 
-- **Hiders:** a perfect paint job shrinks your hitbox, but only your eye tells you how close you are. Busy areas get
-  scanned and shot at; quiet corners pay less but last longer. The longer you stay, the bigger your bounty.
+- **Hiders:** a perfect paint job shrinks your hitbox, but only your eye tells you how close you are, part by part.
+  Two-tone spots (floor by a wall, a couch seat in front of its back rest) take more work than a plain wall but are
+  where seekers look last. Busy areas get scanned and shot at; quiet corners pay less but last longer. The longer you
+  stay, the bigger your bounty.
 - **Seekers:** spend seeds on information or on shots. Scan two areas, then commit five shots where the numbers say,
   or skip the scan and gamble. Every miss pays your rivals.
 
@@ -79,7 +92,7 @@ events, and adaptive render quality.
 | Data | Who can read it |
 |---|---|
 | Hiding surface and cell | The hider. Public only if caught. Never revealed if they slip away |
-| Paint (hue, brightness, pattern) | The hider. Public only if caught |
+| Paint of each body part (hue, brightness, pattern) and pose | The hider. Public only if caught |
 | Camouflage score / catch radius | The hider |
 | Where a seeker shot | Nobody. Encrypted inputs |
 | Which areas a seeker scanned, and the counts | Only that seeker |
@@ -91,11 +104,11 @@ events, and adaptive render quality.
 
 | Criterion | Evidence |
 |---|---|
-| Gameplay and UX | Three-step flows (spot → paint → hide, scan → aim → fire), painting by eye with two sliders, a private scanner that turns guessing into deduction, splat reveals. Practice mode with bots that also scan. No wallet needed to try it; works on phones |
+| Gameplay and UX | Walk the room as a mannequin in first or third person, hop onto any surface, paint four body parts by eye against the surface and the backdrop, pose, throw paint balls. Three-step flows (spot → paint → hide, scan → throw → fire), a private scanner that turns guessing into deduction, splat reveals. Practice mode with bots that also scan. No wallet needed; touch controls on phones |
 | Confidentiality design | The table above. "Show what the chain sees" turns the room into what an observer gets. Make the state public and the game is over |
 | Fairness | Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. Spots under furniture are caught by any shot on that surface, so nobody can become unreachable |
 | Functionality | `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
-| Code quality | 23 contract tests on the FHEVM mock including HCU budgets and the scanner; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 12 engine tests including room-contract parity; typed frontend |
+| Code quality | 25 contract tests on the FHEVM mock including per-part camouflage parity, HCU budgets and the scanner; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 13 engine tests including room-contract parity; typed frontend |
 
 ## Architecture
 
@@ -107,36 +120,39 @@ blendlings/
 └── web/                  Vite + React + Three.js + ethers + @zama-fhe/relayer-sdk
     ├── scripts/gen-room.ts   generates the contract's room constants from room.ts
     └── src/
-        ├── game/room.ts      the 3D room: 64 surfaces, colours, patterns, covered cells
+        ├── game/room.ts      the 3D room: 64 surfaces with backdrops, colours, patterns, covered cells
         ├── game/engine.ts    practice mode: same rules as the contract, with bots
-        ├── three/scene.ts    rendering, picking, Blendling models, splats
+        ├── three/scene.ts    rendering, first/third-person controller, hopping, picking, splats
+        ├── three/avatar.ts   the mannequin: per-part paint, poses, walk cycle
         ├── chain/            wallet, encrypted inputs, user and public decryption
         └── ui/               screens and panels
 ```
 
 ### Encrypted computation
 
-**hide(patch, cell, paint, pattern)**
+**hide([patch, cell, head, torso, arms, legs, patterns, pose])**, eight encrypted bytes under one proof
 
-1. Clamp inputs (`and`, `select`).
-2. Look up the surface colour with an encrypted index: a 6-level binary tree of `FHE.select` over the 64 public colours.
-3. Camouflage error = circular hue distance (of 32) + brightness distance (of 8), capped, + 2 for a pattern mismatch
-   (bitmask lookup with `shr`). Radius = 1 + min(error / 2, 2).
+1. Wrap the spot (`and`); patterns are two bits per part, and an unknown pattern simply never matches.
+2. Look up the spot with an encrypted index: one 6-level binary tree of `FHE.select` over 64 public 32-bit words that
+   pack the surface colour, backdrop colour, surface pattern and backdrop pattern, so both targets cost one lookup.
+3. For each part: error = circular hue distance (of 32) + brightness distance (of 8), capped at 8, + 2 for a wrong
+   pattern. Legs are compared with the surface, the other three with the backdrop. The worst part wins (`FHE.max`).
+   Radius = 1 + min(worst / 2, 2).
 4. Catch region = row band ∩ column band around the cell (two 16-entry encrypted lookups), or the whole surface if the
-   cell is under furniture.
-5. Store all of it encrypted. The hider can decrypt their own values.
+   cell is inside furniture.
+5. Store all of it encrypted. The hider can decrypt their own values. The pose is stored but never used in the maths.
 
 **seek(5 × (patch, cell))**: for each hider and shot, `hit = eq(patch) AND bit(region, cell)`; caught bits are OR-ed
 into one `euint8` made publicly decryptable, rustle bits into one `euint8` shared with the seeker only.
 
-**resolveSeek(id, cleartexts, proof)**: anyone settles with the KMS proof. Bounties move and the caught hiders' spots
-and paint become publicly decryptable for the reveal.
+**resolveSeek(id, cleartexts, proof)**: anyone settles with the KMS proof. Bounties move and the caught hiders' spots,
+paint and pose become publicly decryptable for the reveal.
 
 **scan(2 encrypted zones)**: each zone number selects a public zone bitmask under encryption; for each hider
 `inZone = bit(mask, patch)` adds to a per-zone count. The counts are shared with the seeker only.
 
-**Measured on the FHEVM mock:** `hide` 12.9 M HCU, `seek` with 6 hiders × 5 shots 11.2 M HCU (depth 0.6 M), `scan`
-2.3 M HCU. All under the 20 M per-transaction limit.
+**Measured on the FHEVM mock:** `hide` 16.7 M HCU (depth 2.0 M) with four parts, `seek` with 6 hiders × 5 shots
+11.2 M HCU (depth 0.6 M), `scan` 2.3 M HCU. All under the 20 M per-transaction and 5 M depth limits.
 
 ## Art pipeline (Blender)
 
@@ -148,7 +164,7 @@ python3 scripts/sync-contract.py                     # room constants -> Blendli
 cd ..
 blender -b --python art/backdrop.py -- art/build/backdrop.png 96                       # view through the window
 blender -b --python art/room_assets.py -- art/room.json art/build/backdrop.png web/public/models/room.glb
-blender -b --python art/characters.py -- web/public/models web/public/img docs/keyart-cast.jpg
+blender -b --python art/mannequin.py -- web/public/models web/public/img art/build      # the Blendling
 blender -b --python art/surfaces.py -- web/public/textures                              # pattern detail + normal maps
 blender -b --python art/keyart.py -- art/room.json web/public/models docs/keyart.jpg 128 wide
 blender -b --python art/keyart.py -- art/room.json web/public/models docs/keyart-closeup.jpg 128 closeup
@@ -161,20 +177,21 @@ blender -b --python art/keyart.py -- art/room.json web/public/models docs/keyart
 | Furniture pieces | 8 | **14** (adds armchair, sideboard, stool, pouf, fiddle-leaf fig, side table) |
 | Hideable surfaces on furniture | 24 | **36** (upper walls became decorated, off-limits space) |
 | Decoration | baseboards | upper walls, crown moulding, chair rail, window with curtains and a rendered landscape, panelled door, cork board with sketches, pegboard of tools, apron, 3 shelves of books, jars, succulents and vases, gallery of 6 paintings, clock, big canvas, 3 pendant lamps, 2 hanging planters with vines, 2 strings of fairy lights, throw blanket, clutter under the table, paint drips |
-| Characters | 1, static | **4 body shapes** (Classic, Puff, Noodle, Crest), each with Breathe, Tail-curl and Look animations |
+| Characters | 1, static | **a rigged mannequin** with four paintable parts, a walk cycle, a wave and six poses |
 | Surface detail | flat colour | plaster, plank and knit **detail + normal maps**, shared by surfaces and skins so camouflage stays fair |
-| Rendered images | 1 key art | **3 key arts** (wide, close-up, cast), **4 portraits**, window landscape |
+| Rendered images | 1 key art | **3 key arts** (wide, close-up, cast), a portrait and six pose thumbnails, window landscape |
 
 Rules the scripts follow:
 
 - **Furniture** is built inside the exact volumes the contract uses for covered cells. A face that carries a hideable
   surface stays flat and is never covered. `prop_*` objects block shots; `decor_*` objects never do.
-- **Characters** are metaballs plus a curve-built tail, voxel-remeshed, smoothed and decimated to about 5k triangles.
-  Their `Skin` material is repainted live with the player's colour and pattern. Body shape is cosmetic only.
+- **The Blendling** is a chubby low-poly mannequin with an armature. Its `Head`, `Torso`, `Arms` and `Legs` materials
+  are repainted live with each part's colour and pattern, using the same texture function as the surfaces, so a match
+  looks like a match. Poses are animation clips and cosmetic only.
 - If any model fails to load, the game falls back to built-in shapes.
 
-![Close-up: two Blendlings, one on the armchair, one on the wall](docs/keyart-closeup.jpg)
-![The cast](docs/keyart-cast.jpg)
+![Close-up: Blendlings curled on the armchair and plastered to the wall](docs/keyart-closeup.jpg)
+![The cast: six poses, each part painted differently](docs/keyart-cast.jpg)
 
 ## Threat model and limits
 
@@ -182,7 +199,7 @@ Rules the scripts follow:
   the clock.
 - **Visual detection is not the seeker's tool.** Rendering hidden Blendlings on a seeker's screen would leak their
   positions to the client, so seekers never see them. The camouflage score decides instead. That is the honest version
-  of "spot the chameleon".
+  of "spot the painted mannequin".
 - **Seeks block slip-away until settled.** Otherwise a hider could leave between a catching seek and its settlement.
   Anyone can settle; a seek unsettled for 15 minutes can be cancelled by anyone.
 - **Sybil seekers** learn as much as several players. Fees make that costly, not impossible.
@@ -199,7 +216,7 @@ Practice mode works offline. For Sepolia, deploy (`contracts/README.md`), then s
 `VITE_DEPLOY_BLOCK` in `web/.env`.
 
 `?seed=N` makes the practice room reproducible. `?xray` is a practice-only spectator view that shows where the bots
-hide, which is useful for recording demos.
+hide, which is useful for recording demos. `?relaxed` gives five times the time, for slow machines.
 
 ## Screenshots
 

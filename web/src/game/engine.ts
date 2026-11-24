@@ -1,7 +1,7 @@
 // Offline practice room. Same rules and numbers as contracts/Blendlings.sol, with bot hiders and
 // bot seekers, so anyone can play a full round in the browser without a wallet.
 // Bots only act on information a real player would have onchain.
-import { CELLS, FURNITURE_FROM, PATCHES, SCAN_ZONES, ZONE_NAMES, ZONE_OF, camoError, catchRadius, isBlocked, isCaught } from "./room.ts";
+import { CELLS, FURNITURE_FROM, PARTS, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, ZONE_OF, camoError, catchRadius, isBlocked, isCaught, partTarget, type Look } from "./room.ts";
 
 export const ME = "you";
 export const MAX_SLOTS = 6;
@@ -14,7 +14,8 @@ export const SCAN_COST = 10;
 export const HIDE_SECONDS = 120;
 export const SEEK_SECONDS = 120;
 
-export type Hider = { patch: number; cell: number; paint: number; pattern: number };
+/** A hiding spot plus the look: four part paints, four part patterns and a (cosmetic) pose. */
+export type Hider = { patch: number; cell: number } & Look;
 export type Slot = Hider & { owner: string; radius: number; bounty: number; hiddenAt: number };
 export type Player = { name: string; seeds: number; catches: number; escapes: number; best: number; bot: boolean };
 export type Shot = { patch: number; cell: number };
@@ -75,11 +76,10 @@ export function hide(w: World, owner: string, h: Hider) {
   if (p.seeds < HIDE_STAKE) throw new Error("Not enough seeds to hide.");
   const patch = h.patch & 63;
   const cell = h.cell & 15;
-  const paint = h.paint & 63;
-  const pattern = h.pattern < 3 ? h.pattern : 0;
+  const look: Look = { paints: PARTS.map((_, k) => (h.paints[k] ?? 0) & 255), patterns: PARTS.map((_, k) => (h.patterns[k] ?? 0) & 3), pose: h.pose & 255 };
   p.seeds -= HIDE_STAKE;
-  const radius = catchRadius(camoError(PATCHES[patch], paint, pattern));
-  w.slots[free] = { owner, patch, cell, paint, pattern, radius, bounty: HIDE_STAKE, hiddenAt: w.now };
+  const radius = catchRadius(camoError(PATCHES[patch], look));
+  w.slots[free] = { owner, patch, cell, ...look, radius, bounty: HIDE_STAKE, hiddenAt: w.now };
   log(w, "hide", `${p.name} vanished into the room.`);
   return w.slots[free]!;
 }
@@ -133,7 +133,7 @@ export function seek(w: World, seeker: string, shots: Shot[]): SeekResult {
       if (isCaught(s, shot)) hit = true;
     });
     if (hit) {
-      res.caught.push({ owner: s.owner, name: w.players[s.owner].name, patch: s.patch, cell: s.cell, paint: s.paint, pattern: s.pattern, bounty: s.bounty });
+      res.caught.push({ owner: s.owner, name: w.players[s.owner].name, patch: s.patch, cell: s.cell, paints: s.paints, patterns: s.patterns, pose: s.pose, bounty: s.bounty });
       p.seeds += s.bounty;
       p.catches += 1;
       w.slots[i] = null;
@@ -161,7 +161,8 @@ export function slipAway(w: World, owner: string) {
 
 // ---------------------------------------------------------------- bots
 
-/** Bots like props and corners, and paint well about a third of the time. */
+/** Bots like props and corners. About a third paint every part well; others are a few steps off, forget the
+ *  backdrop, or pick a wrong pattern somewhere. */
 function botHide(w: World, rng: Rng, bot: string) {
   const weighted = PATCHES.flatMap((p) => (p.id >= FURNITURE_FROM ? [p.id, p.id, p.id] : [p.id]));
   const patch = PATCHES[pick(rng, weighted)];
@@ -169,18 +170,24 @@ function botHide(w: World, rng: Rng, bot: string) {
   while (isBlocked(patch.id, cell)) cell = Math.floor(rng() * CELLS * CELLS);
   const q = rng();
   const nudge = (k: number) => Math.floor(rng() * k) + 1;
-  let paint = patch.color;
-  let pattern = patch.pattern as number;
-  // a third paint almost perfectly, a third a few steps off, a third sloppy
-  if (q > 0.33) {
-    const hue = ((patch.color >> 3) + (rng() < 0.5 ? nudge(q > 0.66 ? 5 : 2) : 32 - nudge(q > 0.66 ? 5 : 2))) % 32;
-    const shade = Math.max(0, Math.min(7, (patch.color & 7) + (rng() < 0.5 ? 1 : -1) * nudge(q > 0.66 ? 3 : 1)));
-    paint = hue * 8 + shade;
-  } else if (rng() < 0.5) {
-    paint = (patch.color & ~7) | Math.max(0, Math.min(7, (patch.color & 7) + (rng() < 0.5 ? 1 : -1)));
-  }
-  if (q > 0.8) pattern = (pattern + 1) % 3;
-  hide(w, bot, { patch: patch.id, cell, paint, pattern });
+  const lazyBackdrop = q > 0.5 && rng() < 0.4; // paints everything like the surface
+  const paints: number[] = [];
+  const patterns: number[] = [];
+  PARTS.forEach((_, k) => {
+    const t = lazyBackdrop ? { color: patch.color, pattern: patch.pattern } : partTarget(patch, k);
+    let paint = t.color;
+    if (q > 0.33 && rng() < (q > 0.66 ? 0.9 : 0.5)) {
+      const span = q > 0.66 ? 4 : 2;
+      const hue = ((t.color >> 3) + (rng() < 0.5 ? nudge(span) : 32 - nudge(span))) % 32;
+      const shade = Math.max(0, Math.min(7, (t.color & 7) + (rng() < 0.5 ? 1 : -1) * nudge(q > 0.66 ? 3 : 1)));
+      paint = hue * 8 + shade;
+    } else if (rng() < 0.3) {
+      paint = (t.color & ~7) | Math.max(0, Math.min(7, (t.color & 7) + (rng() < 0.5 ? 1 : -1)));
+    }
+    paints.push(paint);
+    patterns.push(q > 0.8 && rng() < 0.4 ? (t.pattern + 1) % 3 : t.pattern);
+  });
+  hide(w, bot, { patch: patch.id, cell, paints, patterns, pose: Math.floor(rng() * POSES.length) });
 }
 
 function botSeek(w: World, rng: Rng, bot: string) {
@@ -206,7 +213,7 @@ export function tick(w: World, rng: Rng): { youWereCaught?: { by: string; bounty
   const myBounty = mySlot(w) >= 0 ? w.slots[mySlot(w)]!.bounty : 0;
 
   const seekers = BOTS.filter((b) => w.players[b].seeds >= SEEK_COST && others(w, b) > 0);
-  if (seekers.length && rng() < 0.45) {
+  if (seekers.length && rng() < 0.25) {
     const bot = pick(rng, seekers);
     const before = mySlot(w);
     botSeek(w, rng, bot);

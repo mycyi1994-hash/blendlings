@@ -1,4 +1,4 @@
-# Renders the Blendlings key art with Cycles from the same room data, furniture and character the game uses.
+# Renders the Blendlings key art with Cycles from the same room data, furniture and mannequin the game uses.
 # Run: blender -b --python art/keyart.py -- art/room.json web/public/models <out.png> [samples]
 import json
 import math
@@ -14,7 +14,6 @@ MODELS = argv[1]
 OUT = argv[2]
 SAMPLES = int(argv[3]) if len(argv) > 3 else 64
 VIEW = argv[4] if len(argv) > 4 else "wide"
-VARIANTS = ["classic", "puff", "noodle", "crest"]
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -132,31 +131,56 @@ def cell_point(p, cell, lift=0.0):
     return b(p["center"]) + b(p["u"]) * (fu * p["hu"]) + b(p["v"]) * (fv * p["hv"]) + b(p["normal"]) * lift
 
 
-def blendling(patch_id, cell, color, pattern, yaw=0.0, variant=0):
+BODY_H = 0.9
+POSES = ["Stand", "Crouch", "Sit", "Star", "Curl", "Lie"]
+PARTS = ["Head", "Torso", "Arms", "Legs"]
+
+
+def perfect(p):
+    """Legs like the surface, head, torso and arms like the backdrop (same rule as the contract)."""
+    return [p["back"]] * 3 + [p["color"]], [p["backPattern"]] * 3 + [p["pattern"]]
+
+
+def blendling(patch_id, cell, paints, patterns, pose=0, frame=1):
+    """Imports the game's mannequin, paints each part, poses it and places it like the game does."""
     p = P[patch_id]
-    before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=f"{MODELS}/blendling-{VARIANTS[variant % 4]}.glb")
+    before, before_act = set(bpy.data.objects), set(bpy.data.actions)
+    bpy.ops.import_scene.gltf(filepath=f"{MODELS}/blendling.glb")
     new = [o for o in bpy.data.objects if o not in before]
+    acts = [a for a in bpy.data.actions if a not in before_act]
     root = bpy.data.objects.new(f"B{patch_id}", None)
     scene.collection.objects.link(root)
     for o in new:
         if o.parent is None:
             o.parent = root
-        if o.type == "MESH" and o.data.materials and o.data.materials[0].name.startswith("Skin"):
-            o.data.materials[0] = paint_material(color, pattern, 3)
-    fwd = b(p["u"])
-    up = b(p["normal"])
-    fwd = (Matrix.Rotation(yaw, 3, up) @ fwd).normalized()
-    side = up.cross(fwd).normalized()
-    rot = Matrix((fwd, side, up)).transposed()
-    size = min(p["hu"], p["hv"]) * 0.5
-    s = max(0.28, min(0.75, size * 1.25)) * 0.85
-    root.matrix_world = Matrix.Translation(cell_point(p, cell, 0.01)) @ rot.to_4x4() @ Matrix.Scale(s, 4)
+        if o.type == "MESH":
+            for slot in o.material_slots:
+                base = slot.material.name.split(".")[0] if slot.material else ""
+                if base in PARTS:
+                    k = PARTS.index(base)
+                    slot.material = paint_material(paints[k], patterns[k], 2.0)
+        if o.type == "ARMATURE":
+            want = f"Pose_{POSES[pose]}"
+            act = next((a for a in acts if a.name.startswith(want)), None)
+            if o.animation_data is None:
+                o.animation_data_create()
+            for t in list(o.animation_data.nla_tracks):
+                o.animation_data.nla_tracks.remove(t)
+            o.animation_data.action = act
+    f = b(p["facing"])
+    yaw = math.atan2(f.x, -f.y)  # the imported model faces -Y
+    rot = Matrix.Rotation(yaw, 4, "Z")
+    if p["flat"]:
+        pos = cell_point(p, cell, 0.004)
+    else:
+        pos = cell_point(p, cell, 0.1)
+        if pose == 5:
+            rot = rot @ Matrix.Rotation(math.pi / 2, 4, "X")
+            pos.z -= BODY_H * 0.1
+        else:
+            pos.z = max(0.0, pos.z - BODY_H * 0.5)
+    root.matrix_world = Matrix.Translation(pos) @ rot @ Matrix.Scale(BODY_H, 4)
     return root
-
-
-def by_name(name):
-    return next(p for p in P if p["name"] == name)
 
 
 def named(name, k=0):
@@ -164,21 +188,24 @@ def named(name, k=0):
 
 
 # Perfectly camouflaged ones, hard to spot
-for name, k, cell, yaw in (
-    ("Rug", 0, 6, 0.6),
-    ("Bookshelf", 1, 9, 1.57),
-    ("Green wall panelling", 1, 6, 0.3),
-    ("Couch seat", 1, 5, 2.4),
-    ("Armchair seat", 0, 5, 1.0),
-    ("Pouf", 0, 9, -0.6),
-    ("Sideboard", 0, 10, 0.0),
+for name, k, cell, pose in (
+    ("Rug", 0, 6, 5),
+    ("Bookshelf", 1, 9, 3),
+    ("Green wall panelling", 1, 6, 3),
+    ("Couch seat", 1, 5, 2),
+    ("Armchair seat", 0, 5, 4),
+    ("Table top", 0, 9, 5),
+    ("Sideboard", 0, 10, 0),
+    ("Floorboards", 4, 6, 0),
 ):
     p = named(name, k)
-    blendling(p["id"], cell, p["color"], p["pattern"], yaw, variant=hash(name) % 4 if False else len(name) % 4)
-# A sloppy one on the blue panelling, just splattered
-back = named("Blue wall panelling", 3)
-blendling(back["id"], 9, (2 << 3) | 6, 0, 0.0, variant=3)
-splat_at = cell_point(back, 9, 0.004)
+    blendling(p["id"], cell, *perfect(p), pose)
+# A sloppy one on the green panelling by the bookshelf, just splattered: only the legs are right
+back = named("Green wall panelling", 0)
+blendling(back["id"], 10, [(2 << 3) | 6, (2 << 3) | 6, (26 << 3) | 5, back["color"]], [0, 0, 2, 1], 3)
+splat_at = cell_point(back, 10, 0.004)
+
+scene.frame_set(1)
 
 # ---------------------------------------------------------------- paint splat and flying shots
 splat_mat = plain("Splat", (1.0, 0.82, 0.3), 0.25)

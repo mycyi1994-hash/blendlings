@@ -14,9 +14,30 @@ export type Patch = {
   hu: number; // half size along u
   hv: number; // half size along v
   normal: V3;
-  color: number; // hue * 4 + shade, 0..63
+  color: number; // paint byte of the surface: hue * 8 + shade
   pattern: Pattern;
+  /** What is right behind a Blendling on this spot. Head, torso and arms are judged against it; legs against the
+   *  surface. Walls, fronts and open spots are their own backdrop. */
+  back: number;
+  backPattern: Pattern;
+  backName: string;
+  /** Direction a Blendling on this spot faces (horizontal, away from the backdrop). */
+  facing: V3;
+  /** Horizontal surface (stand on it) or vertical (cling to it). */
+  flat: boolean;
 };
+
+/** The four paintable body parts, in the order the contract takes them. */
+export const PARTS = ["Head", "Torso", "Arms", "Legs"] as const;
+/** 1 = judged against the backdrop, 0 = against the surface. */
+export const PART_ON_BACK = [1, 1, 1, 0] as const;
+/** Cosmetic poses. They never change how well you are hidden. */
+export const POSES = ["Stand", "Crouch", "Sit", "Star", "Curl", "Lie"] as const;
+
+/** Everything a hider chooses about how they look: one paint byte and one pattern per part, and a pose. */
+export type Look = { paints: number[]; patterns: number[]; pose: number };
+export const packPatterns = (ps: number[]) => ps.reduce((m, p, k) => m | ((p & 3) << (2 * k)), 0);
+export const unpackPatterns = (b: number) => [0, 1, 2, 3].map((k) => (b >> (2 * k)) & 3);
 
 export type Prop = { center: V3; size: V3; color: string };
 
@@ -49,8 +70,11 @@ function surfacePaint(c: { hue16: number; shade4: number }, name: string) {
 }
 
 const patches: Patch[] = [];
-const add = (name: string, center: V3, u: V3, v: V3, hu: number, hv: number, normal: V3, color: { hue16: number; shade4: number }, pattern: Pattern) =>
-  patches.push({ id: patches.length, name, center, u, v, hu, hv, normal, color: surfacePaint(color, name), pattern });
+const add = (name: string, center: V3, u: V3, v: V3, hu: number, hv: number, normal: V3, color: { hue16: number; shade4: number }, pattern: Pattern) => {
+  const paint = surfacePaint(color, name);
+  const flat = normal[1] > 0.5;
+  patches.push({ id: patches.length, name, center, u, v, hu, hv, normal, color: paint, pattern, back: paint, backPattern: pattern, backName: name, facing: flat ? Z : normal, flat });
+};
 
 const X: V3 = [1, 0, 0];
 const Y: V3 = [0, 1, 0];
@@ -185,6 +209,45 @@ add("Potting soil", [4.3, 0.7 + e, 3.85], X, Z, 0.3, 0.3, Y, col(2, 0), 2);
 box([-4.4, 0.3, 2.3], [0.5, 0.6, 0.5], "#6a2f5e");
 add("Side table", [-4.4, 0.6 + e, 2.3], X, Z, 0.25, 0.25, Y, col(15, 1), 0);
 
+// Backdrops. Floor along a wall: that wall's panelling. Furniture tops: the back rest, the panelling or the bush
+// behind them. Everything else is its own backdrop.
+function setBack(id: number, back: { color: number; pattern: Pattern; name: string; normal: V3 }) {
+  const p = patches[id];
+  p.back = back.color;
+  p.backPattern = back.pattern;
+  p.backName = back.name;
+  p.facing = [back.normal[0], 0, back.normal[2]];
+}
+const nth = (name: string, k = 0) => patches.filter((p) => p.name === name)[k].id;
+const panel = (wall: "Blue" | "Green" | "Peach", along: number) => patches[nth(`${wall} wall panelling`, Math.min(3, Math.max(0, Math.floor((along + 5) / 2.5))))];
+for (const p of patches.slice(0, 16)) {
+  const [x, , z] = p.center;
+  if (z < -3) setBack(p.id, panel("Blue", x));
+  else if (x < -3) setBack(p.id, panel("Green", z));
+  else if (x > 3) setBack(p.id, panel("Peach", z));
+}
+const blueUpper = { color: UPPER_WALLS[0].color, pattern: 0 as Pattern, name: "Blue wall", normal: Z };
+setBack(nth("Bookshelf top"), blueUpper);
+setBack(nth("Couch seat", 0), patches[nth("Couch back", 0)]);
+setBack(nth("Couch seat", 1), patches[nth("Couch back", 1)]);
+setBack(nth("Couch arm", 0), panel("Peach", -1.15));
+setBack(nth("Couch arm", 1), panel("Peach", 2.15));
+setBack(nth("Potting soil", 0), { ...patches[nth("Topiary", 1)], normal: [0.7, 0, -0.7] });
+setBack(nth("Crate lid", 0), panel("Blue", 2.9));
+setBack(nth("Crate lid", 1), panel("Blue", 3.95));
+setBack(nth("Lamp base"), panel("Green", -1.2));
+setBack(nth("Armchair seat"), patches[nth("Armchair back")]);
+setBack(nth("Armchair arm", 0), patches[nth("Armchair back")]);
+setBack(nth("Armchair arm", 1), patches[nth("Armchair back")]);
+setBack(nth("Sideboard top"), panel("Blue", -0.3));
+setBack(nth("Side table"), panel("Green", 2.3));
+// Open flat spots face the middle of the room (or the door when they are in the middle).
+for (const p of patches)
+  if (p.flat && p.backName === p.name) {
+    const d = Math.hypot(p.center[0], p.center[2]);
+    p.facing = d < 2.5 ? Z : [-p.center[0] / d, 0, -p.center[2] / d];
+  }
+
 export const PATCHES = patches;
 export const PROPS = props;
 
@@ -241,12 +304,32 @@ export const isBlocked = (patch: number, cell: number) => ((BLOCKED[patch] >> ce
 
 // ---------------------------------------------------------------- rules (mirror the contract)
 
-/** Camouflage error: circular hue distance (of 32) + shade distance (of 8) + 2 for a pattern mismatch. */
-export function camoError(patch: Patch, paint: number, pattern: number) {
-  let dh = Math.abs((paint >> 3) - (patch.color >> 3));
+/** Colour error: circular hue distance (of 32) + shade distance (of 8). */
+export function colorError(target: number, paint: number) {
+  let dh = Math.abs((paint >> 3) - (target >> 3));
   if (dh > 16) dh = 32 - dh;
-  const ds = Math.abs((paint & 7) - (patch.color & 7));
-  return dh + ds + (pattern === patch.pattern ? 0 : 2);
+  return dh + Math.abs((paint & 7) - (target & 7));
+}
+
+/** What a part is judged against on a spot. */
+export const partTarget = (p: Patch, part: number) =>
+  PART_ON_BACK[part] ? { color: p.back, pattern: p.backPattern, name: p.backName } : { color: p.color, pattern: p.pattern, name: p.name };
+
+/** One part's error: colour error (capped at 8) + 2 if its pattern is wrong. */
+export function partError(p: Patch, part: number, paint: number, pattern: number) {
+  const t = partTarget(p, part);
+  return Math.min(colorError(t.color, paint), 8) + (pattern === t.pattern ? 0 : 2);
+}
+
+/** Camouflage error of a whole Blendling: its worst-painted part. */
+export function camoError(p: Patch, look: { paints: number[]; patterns: number[]; pose?: number }) {
+  return Math.max(...PARTS.map((_, k) => partError(p, k, look.paints[k], look.patterns[k])));
+}
+
+/** The paint job that matches a spot exactly. */
+export function perfectLook(p: Patch, pose = 0): Look {
+  const t = PARTS.map((_, k) => partTarget(p, k));
+  return { paints: t.map((x) => x.color), patterns: t.map((x) => x.pattern), pose };
 }
 
 /** Catch radius in cells (Chebyshev): error 0-1 -> 1 (3x3), 2-3 -> 2, 4+ -> 3 (the whole patch). */

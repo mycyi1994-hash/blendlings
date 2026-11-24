@@ -34,18 +34,25 @@ describe("BlendlingsSepolia", function () {
       await (await game.connect(hider).slipAway()).wait();
     }
 
-    const colors = ethers.getBytes(await game.PATCH_COLORS());
+    // Spot bytes: surface colour, backdrop colour, surface pattern, backdrop pattern. Legs match the surface,
+    // head, torso and arms the backdrop.
+    const spots = ethers.getBytes(await game.SPOTS());
     const patch = 21;
-    step(`hide on patch ${patch}, cell 5, perfect paint`);
+    const [surface, backdrop, surfacePat, backdropPat] = spots.slice(4 * patch, 4 * patch + 4);
+    step(`hide on patch ${patch}, cell 5, perfect paint, pose 3`);
     const h = await fhevm
       .createEncryptedInput(addr, hider.address)
       .add8(patch)
       .add8(5)
-      .add8(colors[patch])
-      .add8(Number((await game.PATTERN_STRIPES()) >> BigInt(patch) & 1n) ? 1 : (Number((await game.PATTERN_DOTS()) >> BigInt(patch) & 1n) ? 2 : 0))
+      .add8(backdrop)
+      .add8(backdrop)
+      .add8(backdrop)
+      .add8(surface)
+      .add8(backdropPat | (backdropPat << 2) | (backdropPat << 4) | (surfacePat << 6))
+      .add8(3)
       .encrypt();
     let t = Date.now();
-    await (await game.connect(hider).hide(h.handles[0], h.handles[1], h.handles[2], h.handles[3], h.inputProof)).wait();
+    await (await game.connect(hider).hide(h.handles, h.inputProof)).wait();
     console.log(`    hide confirmed in ${((Date.now() - t) / 1000).toFixed(1)} s`);
 
     step("seeker fires 5 shots, one on the hider");

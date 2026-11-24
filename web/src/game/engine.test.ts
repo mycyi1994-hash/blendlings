@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { HIDE_STAKE, ME, SCAN_COST, SEEK_COST, START_SEEDS, hide, mulberry32, newWorld, scan, seek, slipAway, tick, type World } from "./engine.ts";
 import { readFileSync } from "node:fs";
-import { BLOCKED, FURNITURE_FROM, PATCHES, ZONE_MASKS, ZONE_OF, camoError, catchRadius, cellAt, cellPoint, isCaught } from "./room.ts";
+import { BLOCKED, FURNITURE_FROM, PATCHES, ZONE_MASKS, ZONE_OF, camoError, catchRadius, cellAt, cellPoint, isCaught, perfectLook, type Look } from "./room.ts";
+
+const plain = (paint = 0, pattern = 0): Look => ({ paints: [paint, paint, paint, paint], patterns: [pattern, pattern, pattern, pattern], pose: 0 });
 
 // Patches with no furniture over them, so the plain radius rules apply.
 const CLEAR = PATCHES.filter((p) => BLOCKED[p.id] === 0).map((p) => p.id);
@@ -27,16 +29,13 @@ it("the room has 64 patches with valid colours and patterns", () => {
 
 it("room data matches the constants compiled into the contract", () => {
   const sol = readFileSync(new URL("../../../contracts/contracts/Blendlings.sol", import.meta.url), "utf8");
-  const colors = sol.match(/PATCH_COLORS =\s*hex"([0-9a-f]+)"/)![1];
-  assert.equal(colors, PATCHES.map((p) => p.color.toString(16).padStart(2, "0")).join(""));
+  const spots = sol.match(/SPOTS =\s*hex"([0-9a-f]+)"/)![1];
+  const hex = (n: number) => n.toString(16).padStart(2, "0");
+  assert.equal(spots, PATCHES.map((p) => hex(p.color) + hex(p.back) + hex(p.pattern) + hex(p.backPattern)).join(""));
   const blocked = sol.match(/BLOCKED = \[([^\]]+)\]/)![1].split(",").map((x) => Number(x.trim()));
   assert.deepEqual(blocked, BLOCKED);
   const zones = sol.match(/ZONE_MASK = \[([^\]]+)\]/)![1].split(",").map((x) => BigInt(x.trim()));
   assert.deepEqual(zones, ZONE_MASKS);
-  for (const [name, pat] of [["PATTERN_PLAIN", 0], ["PATTERN_STRIPES", 1], ["PATTERN_DOTS", 2]] as const) {
-    const m = BigInt(sol.match(new RegExp(`${name} = (\\d+)`))![1]);
-    for (const p of PATCHES) assert.equal(((m >> BigInt(p.id)) & 1n) === 1n, p.pattern === pat, `${name} ${p.id}`);
-  }
 });
 
 it("a hider under furniture is caught anywhere on that patch", () => {
@@ -57,14 +56,30 @@ it("cellAt inverts cellPoint on every patch", () => {
 
 it("camouflage: perfect paint gives radius 1, sloppy gives 3", () => {
   const p = PATCHES[20];
-  assert.equal(catchRadius(camoError(p, p.color, p.pattern)), 1);
+  assert.equal(catchRadius(camoError(p, perfectLook(p))), 1);
   const opposite = ((((p.color >> 3) + 16) % 32) << 3) | (p.color & 7);
-  assert.equal(catchRadius(camoError(p, opposite, (p.pattern + 1) % 3)), 3);
-  // hue wraps around the wheel
-  const q = { ...p, color: 0 };
-  assert.equal(camoError(q, 31 << 3, q.pattern), 1); // hue wraps around the wheel
-  assert.equal(catchRadius(camoError(q, (2 << 3) | 1, q.pattern)), 2); // three steps off
-  assert.equal(catchRadius(camoError(q, 0, (q.pattern + 1) % 3)), 2); // right colour, wrong pattern
+  assert.equal(catchRadius(camoError(p, plain(opposite, (p.pattern + 1) % 3))), 3);
+  const q = { ...p, color: 0, back: 0 };
+  assert.equal(camoError(q, plain(31 << 3, q.pattern)), 1); // hue wraps around the wheel
+  assert.equal(catchRadius(camoError(q, plain((2 << 3) | 1, q.pattern))), 2); // three steps off
+  assert.equal(catchRadius(camoError(q, plain(0, (q.pattern + 1) % 3))), 2); // right colour, wrong pattern
+});
+
+it("per-part paint: legs match the surface, the rest the backdrop, the worst part counts", () => {
+  const p = PATCHES.find((x) => x.name === "Floorboards" && x.backName === "Blue wall panelling")!;
+  assert.notEqual(p.color, p.back);
+  assert.equal(catchRadius(camoError(p, perfectLook(p))), 1);
+  // painting everything like the floor gives the upper body away
+  assert.ok(camoError(p, plain(p.color, p.pattern)) >= 4);
+  // one bad part is enough
+  const look = perfectLook(p);
+  look.paints[0] = ((((p.back >> 3) + 8) % 32) << 3) | (p.back & 7);
+  assert.equal(catchRadius(camoError(p, look)), 3);
+  // walls are their own backdrop
+  const wall = PATCHES.find((x) => !x.flat)!;
+  assert.equal(wall.back, wall.color);
+  // the pose never matters
+  assert.equal(camoError(p, { ...perfectLook(p), pose: 5 }), 0);
 });
 
 it("catch region is a Chebyshev square of the radius", () => {
@@ -80,7 +95,7 @@ it("a full round: hide, get found, bounty and fees add up", () => {
   const rng = mulberry32(1);
   const w = newWorld(rng, 0);
   const p = PATCHES[CLEAR_FURNITURE[0]];
-  hide(w, ME, { patch: p.id, cell: 5, paint: p.color, pattern: p.pattern });
+  hide(w, ME, { patch: p.id, cell: 5, ...perfectLook(p) });
   const miss = seek(w, "Pip", [{ patch: p.id, cell: 15 }]);
   assert.equal(miss.caught.length, 0);
   assert.equal(miss.rustles, 1);
@@ -95,9 +110,9 @@ it("a scan counts other hiders per zone and pays the hiders", () => {
   const w = newWorld(rng, 0);
   const couch = PATCHES.find((p) => p.name === "Couch seat")!;
   const arm = PATCHES.find((p) => p.name === "Armchair seat")!;
-  hide(w, "Pip", { patch: couch.id, cell: 0, paint: 0, pattern: 0 });
-  hide(w, "Fern", { patch: arm.id, cell: 0, paint: 0, pattern: 0 });
-  hide(w, ME, { patch: couch.id, cell: 3, paint: 0, pattern: 0 });
+  hide(w, "Pip", { patch: couch.id, cell: 0, ...plain() });
+  hide(w, "Fern", { patch: arm.id, cell: 0, ...plain() });
+  hide(w, ME, { patch: couch.id, cell: 3, ...plain() });
   const counts = scan(w, "Mossy", [ZONE_OF[couch.id], ZONE_OF[arm.id]]);
   assert.deepEqual(counts, [2, 1]);
   assert.deepEqual(scan(w, ME, [ZONE_OF[couch.id]]), [1]); // never counts yourself
@@ -107,7 +122,7 @@ it("a scan counts other hiders per zone and pays the hiders", () => {
 it("slipping away pays the bounty", () => {
   const rng = mulberry32(3);
   const w = newWorld(rng, 0);
-  hide(w, ME, { patch: CLEAR[0], cell: 0, paint: 0, pattern: 0 });
+  hide(w, ME, { patch: CLEAR[0], cell: 0, ...plain() });
   seek(w, "Pip", [{ patch: CLEAR[1], cell: 0 }]);
   assert.equal(slipAway(w, ME), HIDE_STAKE + SEEK_COST);
   assert.equal(w.players[ME].seeds, START_SEEDS + SEEK_COST);

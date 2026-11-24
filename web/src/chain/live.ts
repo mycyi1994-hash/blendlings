@@ -5,7 +5,7 @@ import { Contract, type EventLog, type Provider, type Signer } from "ethers";
 import abi from "./abi.json" with { type: "json" };
 import type { CaughtInfo, FeedItem, Hider, SeekResult, Shot } from "../game/engine.ts";
 import { SHOTS } from "../game/engine.ts";
-import { PATCHES } from "../game/room.ts";
+import { PATCHES, packPatterns, unpackPatterns } from "../game/room.ts";
 
 /** The encryption and decryption the game needs. Browser: relayer SDK. Tests: the FHEVM mock. */
 export type FheAdapter = {
@@ -67,10 +67,10 @@ export class LiveGame {
     let mine: LiveState["mine"] = null;
     if (slot >= 0) {
       const s = await g.getSlot(slot);
-      const hs = [s.patch, s.cell, s.paint, s.pattern, s.radius] as string[];
+      const hs = [...s.look, s.radius] as string[];
       const v = lower(await this.fhe.userDecrypt(this.contract, this.account, hs));
-      const n = (h: string) => Number(v[h.toLowerCase()]);
-      mine = { patch: n(hs[0]), cell: n(hs[1]), paint: n(hs[2]), pattern: n(hs[3]), radius: n(hs[4]), bounty: Number(s.bounty) };
+      const n = hs.map((h) => Number(v[h.toLowerCase()]));
+      mine = { ...decodeLook(n), radius: n[8], bounty: Number(s.bounty) };
     }
     const { feed, reveals, leaders } = await this.history();
     return {
@@ -92,22 +92,13 @@ export class LiveGame {
   private revealCache = new Map<string, Reveal>();
 
   private async decodeCaught(args: any): Promise<Reveal | null> {
-    const key = String(args.patch);
+    const hs = [...args.look] as string[];
+    const key = String(hs[0]);
     const cached = this.revealCache.get(key);
     if (cached) return cached;
     try {
-      const hs = [args.patch, args.cell, args.paint, args.pattern] as string[];
       const d = lower((await this.fhe.publicDecrypt(hs)).clearValues);
-      const n = (h: string) => Number(d[h.toLowerCase()]);
-      const r: Reveal = {
-        owner: args.hider,
-        name: this.name(args.hider),
-        patch: n(hs[0]),
-        cell: n(hs[1]),
-        paint: n(hs[2]),
-        pattern: n(hs[3]),
-        bounty: Number(args.bounty),
-      };
+      const r: Reveal = { owner: args.hider, name: this.name(args.hider), ...decodeLook(hs.map((h) => Number(d[h.toLowerCase()]))), bounty: Number(args.bounty) };
       this.revealCache.set(key, r);
       return r;
     } catch {
@@ -171,10 +162,10 @@ export class LiveGame {
   slipAway = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.slipAway(), step));
 
   async hide(h: Hider, step: Step) {
-    step("Encrypting your spot and paint in the browser…");
-    const e = await this.fhe.encrypt8s(this.contract, this.account, [h.patch, h.cell, h.paint, h.pattern]);
+    step("Encrypting your spot, paint and pose in the browser…");
+    const e = await this.fhe.encrypt8s(this.contract, this.account, encodeLook(h));
     step("Confirm in your wallet…");
-    await this.send(this.game.hide(e.handles[0], e.handles[1], e.handles[2], e.handles[3], e.proof), step, "Hiding… the chain only sees ciphertext");
+    await this.send(this.game.hide(e.handles, e.proof), step, "Hiding… the chain only sees ciphertext");
   }
 
   async seek(shots: Shot[], step: Step): Promise<SeekResult> {
@@ -231,6 +222,10 @@ export class LiveGame {
     }
   }
 }
+
+/** hide() inputs: patch, cell, paints of head, torso, arms, legs, packed patterns, pose. */
+export const encodeLook = (h: Hider) => [h.patch, h.cell, ...h.paints.slice(0, 4), packPatterns(h.patterns), h.pose];
+export const decodeLook = (n: number[]): Hider => ({ patch: n[0], cell: n[1], paints: n.slice(2, 6), patterns: unpackPatterns(n[6]), pose: n[7] });
 
 function lower<T>(r: Record<string, T>): Record<string, T> {
   const out: Record<string, T> = {};
