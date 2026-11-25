@@ -626,6 +626,7 @@ export class Room {
     this.startHop(t.pos, t.quat, () => {
       p.perch = { ...s, pose };
       p.avatar.setPose(pose);
+      p.avatar.setCamouflage(patch);
       p.orbit = { yaw: t.yaw, pitch: 0.3, dist: 2.3 };
       p.yaw = t.yaw + Math.PI;
       p.pitch = -0.1;
@@ -656,6 +657,7 @@ export class Room {
     at.y = patch.flat ? at.y : groundAt(at.x, at.z, at.y);
     const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
     p.perch = null;
+    p.avatar.setCamouflage(null);
     this.startHop(at, q, () => {
       p.pos.copy(at);
       p.vy = 0;
@@ -836,6 +838,7 @@ export class Room {
       const old = this.play.avatar;
       const fresh = this.makeAvatar(old.look);
       fresh.setPose(old.look.pose);
+      if (this.play.perch) fresh.setCamouflage(PATCHES[this.play.perch.patch]);
       fresh.root.position.copy(old.root.position);
       fresh.root.quaternion.copy(old.root.quaternion);
       this.scene.add(fresh.root);
@@ -955,6 +958,7 @@ export class Room {
   addActor(look: Look, patch: number, cell: number, opts: { pop?: boolean; glow?: boolean; wave?: boolean } = {}) {
     const a = this.makeAvatar(look);
     placeAvatar(a, PATCHES[patch], cell, look.pose);
+    a.setCamouflage(PATCHES[patch]);
     a.root.userData.avatar = a;
     if (opts.glow) {
       const ring = new THREE.Mesh(

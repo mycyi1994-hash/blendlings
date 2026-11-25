@@ -2,7 +2,7 @@
 
 **A 3D paint-yourself hide-and-seek where your hiding spot is encrypted onchain.**
 
-You walk into a 3D artist's studio as a Blendling, a chubby little low-poly mannequin, in first or third person. You
+You walk into a 3D artist's studio as a Blendling, a chubby, smooth, faceless little mannequin, in first or third person. You
 have 120 seconds to stick yourself to any surface, strike a pose and paint your head, torso, arms and legs to vanish:
 legs like what you stand on, the rest like what's behind you. Seekers walk the same room with five paint balls. The
 contract checks every encrypted shot against every encrypted hider. How well you painted yourself is computed under
@@ -52,7 +52,8 @@ Space to jump onto low furniture, **V** to switch between first and third person
 2. Paint **each body part by eye** with two sliders, colour (32 hues) and light (8 levels), plus a pattern (plain,
    stripes, dots). **Legs** must match the surface; **head, torso and arms** must match the **backdrop** behind you:
    standing on the floor by the green wall means wood legs and a green striped body. Orbit around yourself in third
-   person to compare, or look out through your own eyes in first person. There is no swatch that equals a surface:
+   person to compare (once you sit on a spot, your skin takes that surface's light, so a perfect match vanishes), or
+   look out through your own eyes in first person. There is no swatch that equals a surface:
    colours sit between slider stops, so matching is a skill.
 3. Strike a pose (stand, crouch, sit, star, curl, lie). Poses are cosmetic: they show at the reveal, never in the maths.
 4. Stake 40 seeds and hide. The **worst-painted part** sets how exposed you are.
@@ -177,7 +178,7 @@ blender -b --python art/keyart.py -- art/room.json web/public/models docs/keyart
 | Furniture pieces | 8 | **14** (adds armchair, sideboard, stool, pouf, fiddle-leaf fig, side table) |
 | Hideable surfaces on furniture | 24 | **36** (upper walls became decorated, off-limits space) |
 | Decoration | baseboards | upper walls, crown moulding, chair rail, window with curtains and a rendered landscape, panelled door, cork board with sketches, pegboard of tools, apron, 3 shelves of books, jars, succulents and vases, gallery of 6 paintings, clock, big canvas, 3 pendant lamps, 2 hanging planters with vines, 2 strings of fairy lights, throw blanket, clutter under the table, paint drips |
-| Characters | 1, static | **a rigged mannequin** with four paintable parts, a walk cycle, a wave and six poses |
+| Characters | 1, static | **a rigged, smooth, faceless mannequin** (11k triangles) with four paintable parts, a walk cycle, a wave and six poses |
 | Surface detail | flat colour | plaster, plank and knit **detail + normal maps**, shared by surfaces and skins so camouflage stays fair |
 | Rendered images | 1 key art | **3 key arts** (wide, close-up, cast), a portrait and six pose thumbnails, window landscape |
 
@@ -185,9 +186,12 @@ Rules the scripts follow:
 
 - **Furniture** is built inside the exact volumes the contract uses for covered cells. A face that carries a hideable
   surface stays flat and is never covered. `prop_*` objects block shots; `decor_*` objects never do.
-- **The Blendling** is a chubby low-poly mannequin with an armature. Its `Head`, `Torso`, `Arms` and `Legs` materials
-  are repainted live with each part's colour and pattern, using the same texture function as the surfaces, so a match
-  looks like a match. Poses are animation clips and cosmetic only.
+- **The Blendling** is a chubby mannequin of soft rounded shapes, subdivided and smooth shaded, with no face and a
+  fully matte finish like the room's surfaces, so nothing but your paint can give you away. Its `Head`, `Torso`,
+  `Arms` and `Legs` materials are repainted live with each part's colour and pattern, using the same texture function
+  as the surfaces, so a match looks like a match. Once it sits on a spot its skin also takes the light of what it
+  copies (legs shade like the surface, the rest like the backdrop), so a perfect paint job really vanishes instead of
+  giving itself away with round shading. Poses are animation clips on its armature and cosmetic only.
 - If any model fails to load, the game falls back to built-in shapes.
 
 ![Close-up: Blendlings curled on the armchair and plastered to the wall](docs/keyart-closeup.jpg)

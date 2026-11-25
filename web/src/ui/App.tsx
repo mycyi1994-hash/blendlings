@@ -993,7 +993,7 @@ function Intro({ first, onClose }: { first: boolean; onClose: () => void }) {
         )}
         <ul className="how">
           <li>
-            <b>🚶 Walk in</b> as a chubby little mannequin, in first or third person.
+            <b>🚶 Walk in</b> as a smooth, faceless little mannequin, in first or third person.
           </li>
           <li>
             <b>🎨 Hide</b> Stick to any surface and paint head, torso, arms and legs by eye. Legs match what you stand on, the rest

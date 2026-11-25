@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { PARTS, POSES, type Look } from "../game/room.ts";
+import { PARTS, PART_ON_BACK, POSES, type Look, type Patch, type V3 } from "../game/room.ts";
 import { normalFor, paintTexture } from "./paint.ts";
 
 /** Height of a Blendling in the room, metres. */
@@ -12,6 +12,27 @@ export const BODY_H = 0.9;
 const SKIN_REPEAT = 2;
 
 type Template = { scene: THREE.Object3D; clips: THREE.AnimationClip[] };
+
+/** Matte like the room's surfaces. On a spot, a Blendling's skin takes the light of the surface it copies: its
+ *  normals bend toward that surface's normal (legs: the surface, the rest: the backdrop), so a perfect paint job
+ *  really vanishes instead of giving itself away with round shading. Purely visual; the contract never sees it. */
+function bodyMaterial(name: string) {
+  const m = new THREE.MeshStandardMaterial({ name, roughness: 0.85, metalness: 0 });
+  const camo = { uCamoNormal: { value: new THREE.Vector3(0, 1, 0) }, uCamoMix: { value: 0 } };
+  m.userData.camo = camo;
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, camo);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 uCamoNormal;\nuniform float uCamoMix;")
+      .replace(
+        "#include <normal_fragment_maps>",
+        "#include <normal_fragment_maps>\n\tnormal = normalize( mix( normal, normalize( ( viewMatrix * vec4( uCamoNormal, 0.0 ) ).xyz ), uCamoMix ) );",
+      );
+  };
+  m.customProgramCacheKey = () => "blendling-camo";
+  return m;
+}
+const CAMO_MIX = 0.85;
 let template: Template | null = null;
 
 export async function loadAvatarModel(url: string) {
@@ -43,7 +64,7 @@ export class Avatar {
 
   constructor(look: Look) {
     this.look = look;
-    this.mats = PARTS.map((name) => new THREE.MeshStandardMaterial({ name, roughness: 0.55, metalness: 0 }));
+    this.mats = PARTS.map((name) => bodyMaterial(name));
     const body = template ? this.fromModel(template) : this.fallback();
     body.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -61,13 +82,12 @@ export class Avatar {
 
   private fromModel(t: Template) {
     const model = cloneSkinned(t.scene);
-    const eyes = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.3 });
     model.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       const swap = (mat: THREE.Material) => {
         const k = PARTS.indexOf(mat.name as (typeof PARTS)[number]);
-        return k >= 0 ? this.mats[k] : mat.name === "Eyes" ? eyes : mat;
+        return k >= 0 ? this.mats[k] : mat;
       };
       m.material = Array.isArray(m.material) ? m.material.map(swap) : swap(m.material);
     });
@@ -94,17 +114,12 @@ export class Avatar {
       return m;
     };
     const hips = piv(g, 0, 0.4);
-    mesh(hips, new THREE.SphereGeometry(0.17, 10, 8), torso, 0.02, 1.05, 0.8, 0.9);
+    mesh(hips, new THREE.SphereGeometry(0.17, 32, 24), torso, 0.02, 1.05, 0.8, 0.9);
     const chest = piv(hips, 0, 0.08);
-    mesh(chest, new THREE.SphereGeometry(0.19, 10, 8), torso, 0.12, 1, 1.05, 0.85);
+    mesh(chest, new THREE.SphereGeometry(0.19, 32, 24), torso, 0.12, 1, 1.05, 0.85);
     const headP = piv(chest, 0, 0.3);
-    mesh(headP, new THREE.IcosahedronGeometry(0.17, 1), head, 0.12);
-    const eye = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.3 });
-    for (const s of [-1, 1]) {
-      const e = mesh(headP, new THREE.SphereGeometry(0.022, 8, 6), eye, 0.15, 1, 1.4, 0.6);
-      e.position.set(0.06 * s, 0.15, 0.158);
-    }
-    const limb = (len: number, r: number) => new THREE.CapsuleGeometry(r, len, 3, 8).translate(0, -len / 2 - r * 0.3, 0);
+    mesh(headP, new THREE.SphereGeometry(0.17, 32, 24), head, 0.12);
+    const limb = (len: number, r: number) => new THREE.CapsuleGeometry(r, len, 8, 20).translate(0, -len / 2 - r * 0.3, 0);
     const armL = piv(chest, 0.2, 0.2);
     const armR = piv(chest, -0.2, 0.2);
     const legL = piv(hips, 0.085, -0.05);
@@ -120,7 +135,7 @@ export class Avatar {
       mesh(leg, limb(0.1, 0.075), legs);
       const shin = piv(leg, 0, -0.17);
       mesh(shin, limb(0.08, 0.07), legs);
-      const foot = mesh(shin, new THREE.SphereGeometry(0.075, 8, 6), legs, -0.17, 1, 0.6, 1.4);
+      const foot = mesh(shin, new THREE.SphereGeometry(0.075, 20, 14), legs, -0.17, 1, 0.6, 1.4);
       foot.position.z = 0.03;
       parts[key] = shin;
     }
@@ -145,6 +160,16 @@ export class Avatar {
   setPose(pose: number) {
     this.look = { ...this.look, pose };
     if (this.walkSpeed < 0.05) this.play(poseClip(pose));
+  }
+
+  /** On a spot: shade like the surfaces it copies. null: normal round shading (walking, seeking). */
+  setCamouflage(patch: Patch | null) {
+    const back: V3 = patch && patch.backName !== patch.name ? patch.facing : (patch?.normal ?? [0, 1, 0]);
+    PARTS.forEach((_, k) => {
+      const camo = this.mats[k].userData.camo;
+      camo.uCamoMix.value = patch ? CAMO_MIX : 0;
+      if (patch) camo.uCamoNormal.value.fromArray(PART_ON_BACK[k] ? back : patch.normal);
+    });
   }
 
   /** Glow one part for a moment, e.g. when its paint tab is picked. */

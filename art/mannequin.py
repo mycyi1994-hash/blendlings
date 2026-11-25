@@ -1,17 +1,18 @@
 # blender -b --python art/mannequin.py -- web/public/models web/public/img art/build
 #
-# Builds the Blendling player character: a chubby, faceless low-poly mannequin ("통통한 폴리곤 졸라맨"),
+# Builds the Blendling player character: a chubby, faceless, smooth mannequin ("통통한 졸라맨" made of soft balls),
 # rigs and animates it, exports web/public/models/blendling.glb and renders its portrait and pose thumbnails.
 # The optional third argument (a review folder, gitignored) also gets a cast shot and deformation check sheets.
 #
 # Built in Blender's Z-up space facing -Y, so after the default +Y-up glTF export it faces +Z in three.js,
 # with +Y up and the origin on the floor between the feet. Height is exactly 1.0 m.
 #
-# Mesh: one skinned mesh made of closed low-poly shells (head, torso, neck, capsule limb segments, mitten hands,
-#   feet, eyes), flat shaded. Each limb segment is rigid to its bone and ends in a ball centred on its joint, so
+# Mesh: one skinned mesh made of closed shells (head, torso, neck, capsule limb segments, mitten hands, feet),
+#   subdivided once and smooth shaded, with no face, so a well-painted body has nothing that gives it away.
+#   Materials are fully matte, like the room's surfaces. Each limb segment is rigid to its bone and ends in a ball
+#   centred on its joint, so
 #   elbows, knees, shoulders and hips stay round and closed at any angle; the torso is weighted over hips/spine/chest.
-# Materials: "Head", "Torso" (torso + neck), "Arms" (arms + hands), "Legs" (legs + feet) are painted by the game;
-#   "Eyes" stays dark.
+# Materials: "Head", "Torso" (torso + neck), "Arms" (arms + hands), "Legs" (legs + feet) are painted by the game.
 # UVs, in metres (1 UV unit = 1 m of surface; textures should repeat): on every part U runs around the part and
 #   V along it. U is the angle around the part times its largest girth / 2pi (u = 0 at the front, seam at the
 #   back, or under the sole for feet), so lines of constant U are the vertex columns and a texture that varies
@@ -88,7 +89,7 @@ for side, sx in (("L", 1), ("R", -1)):
         (f"foot.{side}", m(ANK), m(TOE), f"shin.{side}", True),
     ]
 BONE = {b[0]: (Vector(b[1]), Vector(b[2]), b[3]) for b in BONES}
-MATS = ["Head", "Torso", "Arms", "Legs", "Eyes"]
+MATS = ["Head", "Torso", "Arms", "Legs"]
 
 
 def smoothstep(a, b, x):
@@ -204,13 +205,6 @@ def build_body(B):
         s = math.sin(th) * (1.0 + 0.035 * math.sin(th) ** 2 * (1 if i < 6 else 0.3))
         rings.append((-hz * math.cos(th), hy * s, hy * s, hx * s, hx * s))
     B.lathe(HEAD_C, up, front, rings, 18, "Head", "head", v_start=HEAD_C.z - hz)
-    # eyes: two small dark vertical ovals
-    for sx in (1, -1):
-        az, el = R(21), R(-7)
-        d = Vector((math.sin(az) * math.cos(el) * sx, -math.cos(az) * math.cos(el), math.sin(el)))
-        p = HEAD_C + d / math.sqrt((d.x / hx) ** 2 + (d.y / hy) ** 2 + (d.z / hz) ** 2)
-        nrm = Vector(((p.x - HEAD_C.x) / hx**2, (p.y - HEAD_C.y) / hy**2, (p.z - HEAD_C.z) / hz**2)).normalized()
-        B.lathe(p - nrm * 0.0015, nrm, up, ellipsoid_rings(6, 0.026, 0.0165, 0.0065), 10, "Eyes", "head", smooth=True)
     # torso: a pear, widest low at the belly, rounded at the crotch and closing under the head
     prof = [  # z, front, back, half width
         (0.262, 0, 0, 0), (0.27, 0.05, 0.048, 0.07), (0.284, 0.087, 0.084, 0.112), (0.306, 0.113, 0.106, 0.14),
@@ -252,7 +246,7 @@ def make_mesh(B):
     li = 0
     for poly, fuv, mi, sm in zip(me.polygons, B.uvs, B.mats, B.smooth):
         poly.material_index = mi
-        poly.use_smooth = sm
+        poly.use_smooth = True  # smooth everywhere: no facets
         for c in fuv:
             uv.data[li].uv = c
             li += 1
@@ -264,12 +258,15 @@ def make_mesh(B):
     return me
 
 
-def material(name, color, rough=0.55):
+def material(name, color, rough=0.9):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     p = m.node_tree.nodes["Principled BSDF"]
     p.inputs["Base Color"].default_value = (*color, 1)
     p.inputs["Roughness"].default_value = rough
+    for key in ("Specular IOR Level", "Specular"):  # matte like the room: no glossy highlight
+        if key in p.inputs:
+            p.inputs[key].default_value = 0.15
     return m
 
 
@@ -282,7 +279,7 @@ def build():
     me = make_mesh(B)
     mats = {}
     for name in MATS:
-        mats[name] = material(name, lin("15161c"), 0.22) if name == "Eyes" else material(name, lin("d4d4d0"), 0.55)
+        mats[name] = material(name, lin("d4d4d0"))
         me.materials.append(mats[name])
     arm_data = bpy.data.armatures.new("Rig")
     arm = bpy.data.objects.new("Blendling", arm_data)
@@ -307,10 +304,16 @@ def build():
         for bone, val in w.items():
             if val > 1e-4:
                 groups[bone].add([i], val, "REPLACE")
+    # one Catmull-Clark level, applied before skinning: round silhouettes; weights and UVs are interpolated
+    bpy.context.view_layer.objects.active = body
+    sub = body.modifiers.new("Smooth", "SUBSURF")
+    sub.levels = sub.render_levels = 1
+    sub.uv_smooth = "PRESERVE_BOUNDARIES"
+    bpy.ops.object.modifier_apply(modifier=sub.name)
     mod = body.modifiers.new("Rig", "ARMATURE")
     mod.object = arm
     mod.use_deform_preserve_volume = False  # plain linear blend skinning, like three.js
-    return arm, body, mats, sum(len(f) - 2 for f in B.faces)
+    return arm, body, mats, sum(len(p.vertices) - 2 for p in body.data.polygons)
 
 
 # ------------------------------------------------------------------------------------------------ posing
@@ -693,7 +696,7 @@ def inspect_glb(path):
     return dict(
         bytes=len(data), materials=mats, triangles=tris, animations=anims,
         joints=[g["nodes"][j]["name"] for j in g["skins"][0]["joints"]],
-        bounds=(lo, hi), eyes_minmax=prims.get("Eyes")[:2], verts=sum(p[2] for p in prims.values()),
+        bounds=(lo, hi), verts=sum(p[2] for p in prims.values()),
         uv=all("TEXCOORD_0" in pr["attributes"] for m in g["meshes"] for pr in m["primitives"]),
     )
 
@@ -938,7 +941,7 @@ if BUILD and "cast" not in SKIP:
         dict(Head=("9ecbf2", "plain"), Torso=("f4f1e8", "plain"), Arms=("2b5fa8", "plain"), Legs=("2b5fa8", "plain")),
     ]
     yaw = [-25, -30, -40, -10, -30, -100]
-    x, all_pts, eyes = 0.0, [], None
+    x, all_pts = 0.0, []
     for i, p in enumerate(POSES):
         before_obj, before_act = set(bpy.data.objects), set(bpy.data.actions)
         bpy.ops.import_scene.gltf(filepath=GLB)
@@ -958,19 +961,11 @@ if BUILD and "cast" not in SKIP:
                 if base in looks[i]:
                     slot.material = slot.material.copy()
                     paint_pattern(slot.material, *looks[i][base])
-        if i == 0:  # orientation check on the re-imported file: the eyes must sit on the front (-Y) side, up high
-            bpy.context.view_layer.update()
-            dg = bpy.context.evaluated_depsgraph_get()
-            for o in meshes:
-                ev = o.evaluated_get(dg)
-                me = ev.to_mesh()
-                eye_mats = {k for k, s in enumerate(o.material_slots) if s.material.name.startswith("Eyes")}
-                vs = [ev.matrix_world @ me.vertices[k].co for poly in me.polygons if poly.material_index in eye_mats for k in poly.vertices]
-                if vs:
-                    eyes = dict(y=(round(min(v.y for v in vs), 3), round(max(v.y for v in vs), 3)), z=(round(min(v.z for v in vs), 3), round(max(v.z for v in vs), 3)))
-                ev.to_mesh_clear()
+        if i == 0:  # orientation check on the re-imported file: the toes must point to the front (-Y)
             co = np.vstack([eval_points(o) for o in meshes])
-            print("REIMPORT stand bounds", co.min(0).round(3).tolist(), co.max(0).round(3).tolist(), "eyes", eyes)
+            low = co[co[:, 2] < 0.05]
+            print("REIMPORT stand bounds", co.min(0).round(3).tolist(), co.max(0).round(3).tolist(),
+                  "feet y", round(float(low[:, 1].min()), 3), round(float(low[:, 1].max()), 3))
         rig.rotation_mode = "XYZ"  # the importer leaves objects in quaternion mode
         rig.rotation_euler = (0, 0, R(yaw[i]))
         co = np.vstack([eval_points(o) for o in meshes])
