@@ -168,9 +168,13 @@ export class Room {
 
     const el = this.renderer.domElement;
     let down: { x: number; y: number; moved: boolean; id: number } | null = null;
+    // Browsers often report one huge movement around the moment the mouse is captured, sometimes before the
+    // capture event itself: ignore mouse motion for a moment after asking for it, and cap any single jump.
+    let lockAt = 0;
     el.addEventListener("pointerdown", (e) => {
       if (this.play && !this.play.perch && e.pointerType === "mouse" && !this.isLocked() && !this.noLock && el.requestPointerLock) {
         // the first click only captures the mouse
+        lockAt = performance.now();
         Promise.resolve(el.requestPointerLock()).catch(() => (this.noLock = true));
         down = null;
         return;
@@ -202,9 +206,14 @@ export class Room {
     el.addEventListener("wheel", (e) => {
       if (this.play?.perch && this.play.view === "third") this.play.orbit.dist = THREE.MathUtils.clamp(this.play.orbit.dist * (1 + e.deltaY * 0.001), 0.8, 3.2);
     });
-    document.addEventListener("pointerlockchange", () => this.status(true));
+    document.addEventListener("pointerlockchange", () => {
+      lockAt = performance.now();
+      this.status(true);
+    });
+    const cap = (v: number) => Math.max(-90, Math.min(90, v));
     document.addEventListener("mousemove", (e) => {
-      if (this.isLocked()) this.look(e.movementX, e.movementY);
+      if (!this.isLocked() || performance.now() - lockAt < 250) return;
+      this.look(cap(e.movementX), cap(e.movementY));
     });
     el.addEventListener("pointerleave", () => {
       if (this.play) return;

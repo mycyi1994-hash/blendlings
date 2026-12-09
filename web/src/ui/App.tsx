@@ -226,12 +226,14 @@ export default function App() {
     room.current?.clearActors();
     room.current?.startPlay("seek", SEEKER_LOOK, "first");
   };
-  const backToLobby = () => {
+  /** Back to the room view; with a spot, the camera flies to it (e.g. to show where you just hid). */
+  const backToLobby = (show?: Spot) => {
     room.current?.endPlay();
     setStatus(null);
     setScreen("lobby");
     setResult(null);
-    room.current?.overview();
+    if (show) room.current?.focus(show.patch, show.cell, 1.8);
+    else room.current?.overview();
   };
 
   const lockIn = async () => {
@@ -239,7 +241,7 @@ export default function App() {
     try {
       await actions.hide({ ...spot, ...look });
       sfx.lock();
-      backToLobby();
+      backToLobby(spot);
     } catch {
       /* shown */
     }
@@ -319,9 +321,15 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [left]);
 
-  // Caught while hiding: a banner if you are busy playing, the full reveal once you are back in the room.
+  // Caught while hiding: a banner if you are busy playing (it fades by itself), the full reveal once you are back
+  // in the room.
+  const [bannerGone, setBannerGone] = useState(false);
   useEffect(() => {
-    if (alert) sfx.caught();
+    if (!alert) return;
+    sfx.caught();
+    setBannerGone(false);
+    const t = setTimeout(() => setBannerGone(true), 6000);
+    return () => clearTimeout(t);
   }, [alert]);
   useEffect(() => {
     if (!alert || screen !== "lobby" || !room.current) return;
@@ -456,7 +464,7 @@ export default function App() {
             busy={!!busy}
             onLock={lockIn}
             onLeave={() => room.current?.leavePerch()}
-            onCancel={backToLobby}
+            onCancel={() => backToLobby()}
             seeds={view.seeds}
           />
         ) : screen === "seek" ? (
@@ -473,13 +481,13 @@ export default function App() {
             }}
             busy={!!busy}
             onFire={fire}
-            onCancel={backToLobby}
+            onCancel={() => backToLobby()}
             seeds={view.seeds}
             notes={notes.length}
             onClearNotes={() => saveNotes([])}
           />
         ) : screen === "results" && result ? (
-          <Results res={result} onDone={backToLobby} />
+          <Results res={result} onDone={() => backToLobby()} />
         ) : (
           <Lobby
             view={view}
@@ -525,8 +533,8 @@ export default function App() {
           {error} <small>(tap to close)</small>
         </div>
       )}
-      {alert && screen !== "lobby" && (
-        <div className="alert-banner" onClick={() => setAlert(null)}>
+      {alert && screen !== "lobby" && !bannerGone && (
+        <div className="alert-banner" onClick={() => setBannerGone(true)}>
           🎯 {alert.by} found your Blendling on the {where(alert.hider.patch)} (−{alert.bounty})
         </div>
       )}
@@ -892,9 +900,9 @@ function SeekPanel(props: {
       <p className="lead">
         Walk around and {touch ? "tap" : "click"} surfaces to throw paint. {SHOTS - shots.length} of {SHOTS} left.
       </p>
-      <div className="ammo">
+      <div className="ammo" title="paint balls left">
         {[...Array(SHOTS).keys()].map((i) => (
-          <span key={i} className={i < shots.length ? "on" : ""} />
+          <span key={i} className={i < SHOTS - shots.length ? "on" : ""} />
         ))}
         {shots.length > 0 && (
           <button className="link" onClick={props.onUndo}>
