@@ -23,7 +23,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 
 *Key art rendered in Blender Cycles from the game's own room data, furniture and mannequin. Can you spot all nine?*
 
-![Painting each body part to match the couch, in third person](docs/screenshots/hide-paint.jpg)
+![Painting each body part to match the couch, in the paint dock](docs/screenshots/hide-paint.jpg)
 
 ## Why this game can't exist without FHE
 
@@ -49,7 +49,7 @@ Space to jump onto low furniture, **V** to switch between first and third person
 **Hide (120 s): find a spot → paint & pose → hide.**
 1. Aim at any of 64 surfaces (1,024 spots): floor, wainscot, bookshelf, couch, armchair, canvas, crates, pouf and more.
    Click and your Blendling hops there and sticks to it, standing on flat surfaces and clinging to vertical ones.
-2. Paint **each body part by eye** with two sliders, colour (32 hues) and light (8 levels), plus a pattern (plain,
+2. Click a part of your own body (or the little body diagram) and paint it **by eye** with a colour bar (32 hues) and a light bar (8 levels), plus a pattern (plain,
    stripes, dots). **Legs** must match the surface; **head, torso and arms** must match the **backdrop** behind you:
    standing on the floor by the green wall means wood legs and a green striped body. Orbit around yourself in third
    person to compare (once you sit on a spot, your skin takes that surface's light, so a perfect match vanishes), or
@@ -59,7 +59,7 @@ Space to jump onto low furniture, **V** to switch between first and third person
 4. Stake 40 seeds and hide. The **worst-painted part** sets how exposed you are.
 
 **Seek (120 s): scan → throw → fire.**
-1. **Scan** two of six areas (10 seeds). The contract counts, under encryption, how many Blendlings hide in each, and
+1. **Scan** two of six areas on the top-down map (M, 10 seeds). The contract counts, under encryption, how many Blendlings hide in each, and
    only you can decrypt the numbers. Nobody learns which areas you scanned. Scanned surfaces glow warm or cold.
 2. **Throw** up to five paint balls by walking around and clicking surfaces. Climb furniture for a better angle
    (E hops onto the surface you aim at).
@@ -105,8 +105,8 @@ The timer pauses while the chain is working, so waiting for a block never costs 
 
 | Criterion | Evidence |
 |---|---|
-| Gameplay and UX | Walk the room as a mannequin in first or third person, hop onto any surface, paint four body parts by eye against the surface and the backdrop, pose, throw paint balls. Three-step flows (spot → paint → hide, scan → throw → fire), a private scanner that turns guessing into deduction, splat reveals. Practice mode with bots that also scan. No wallet needed; touch controls on phones |
-| Confidentiality design | The table above. "Show what the chain sees" turns the room into what an observer gets. Make the state public and the game is over |
+| Gameplay and UX | A full-screen game: title screen over the live 3D room, first or third person, hop onto any surface, a paint dock where you click your own body to pick a part and mix its colour by eye against the surface and the backdrop, poses, paint balls with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones |
+| Confidentiality design | The table above. "Show what the chain sees" (room panel) turns the room into what an observer gets. Make the state public and the game is over |
 | Fairness | Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. Spots under furniture are caught by any shot on that surface, so nobody can become unreachable |
 | Functionality | `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
 | Code quality | 25 contract tests on the FHEVM mock including per-part camouflage parity, HCU budgets and the scanner; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 13 engine tests including room-contract parity; typed frontend |
@@ -226,9 +226,12 @@ hide, which is useful for recording demos. `?relaxed` gives five times the time,
 
 | | |
 |---|---|
-| ![Walking in, first person](docs/screenshots/hide-walk.jpg) | ![Third person, aiming at the couch seat](docs/screenshots/hide-third.jpg) |
-| ![Lobby](docs/screenshots/lobby.jpg) | ![Scan two areas](docs/screenshots/scan.jpg) |
-| ![Throwing paint balls in third person](docs/screenshots/aim.jpg) | ![Caught: the Blendling pops out and waves](docs/screenshots/caught.jpg) |
+| ![Title screen over the live room](docs/screenshots/intro.jpg) | ![Walking in, first person](docs/screenshots/hide-walk.jpg) |
+| ![Stuck to the couch seat, the paint dock opens](docs/screenshots/hide-third.jpg) | ![Painted right, the Blendling melts into the couch](docs/screenshots/hide-paint.jpg) |
+| ![Private scan on the top-down map](docs/screenshots/scan.jpg) | ![Throwing paint balls in third person](docs/screenshots/aim.jpg) |
+| ![Caught: the hider pops out where it hid](docs/screenshots/caught.jpg) | ![Back on the title screen, your hidden Blendling](docs/screenshots/lobby.jpg) |
+
+On a phone: ![Title on a phone](docs/screenshots/phone-title.jpg) ![Paint dock on a phone](docs/screenshots/phone-dock.jpg)
 
 ## License
 

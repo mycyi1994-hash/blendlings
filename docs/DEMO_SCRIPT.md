@@ -11,15 +11,15 @@ This is Blendlings. You paint yourself to vanish, and even the contract can't se
 Click Hide. The 120 s timer starts and you walk in through the door in first person. Walk to the couch, press V:
 "Third person. That's me, a little mannequin." Aim at the couch seat and click: the Blendling hops on.
 "Legs have to match the seat. Head, torso and arms have to match what's behind me, the back rest."
-Paint the legs, then the torso, by eye with the two sliders; copy the torso to the head and arms. Orbit around
+Click your own torso to pick it and mix its colour and light by eye in the paint dock; "All parts" copies it, then fix the legs. Orbit around
 yourself to check. "There's no swatch that equals the couch. You match it by eye, part by part."
 Pick the Sit pose: "Poses are just for show." Hide. "My spot, four paints and my pose are encrypted in the browser.
 The contract works out how well I'm hidden without ever seeing any of it."
-Back in the lobby show the "Camouflage: Perfect" card, then toggle *Show what the chain sees*: "This is all anyone else
+Back on the title screen show the "Perfect camouflage" card, then open the room panel (bottom right) and toggle *Show what the chain sees*: "This is all anyone else
 gets."
 
 **1:10 – 2:10 · Seek (wallet B)**
-"Now I'm a seeker." Pick two areas and Scan. "The contract counts who hides there without seeing anyone, and only I
+"Now I'm a seeker." Open the map (M), tap two areas on it and Scan. "The contract counts who hides there without seeing anyone, and only I
 can read the answer: one on the couch side, none by the bookshelf." Walk over, hop onto the table for a better angle,
 throw paint balls at the couch. "My throws are encrypted too. Nobody learns where I aimed." Fire.
 While it settles: "The contract tests every shot against every hider's encrypted catch region, then decrypts only one

@@ -4,7 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CELLS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, cellAt, cellPoint, paintHsl, type Look, type Patch, type V3 } from "../game/room.ts";
+import { CELLS, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, cellAt, cellPoint, paintHsl, type Look, type Patch, type V3 } from "../game/room.ts";
 import { Avatar, BODY_H, loadAvatarModel } from "./avatar.ts";
 import { loadSurfaceMaps, paintTexture, surfaceMaterial } from "./paint.ts";
 
@@ -99,6 +99,8 @@ type Play = {
   perch: (Pick & { pose: number }) | null;
   hop: { from: THREE.Vector3; to: THREE.Vector3; fromQ: THREE.Quaternion; toQ: THREE.Quaternion; k: number; dur: number; arc: number; done: () => void } | null;
   orbit: { yaw: number; pitch: number; dist: number };
+  /** Sitting on a spot switched the view to third person; stepping off goes back to first. */
+  backToFirst: boolean;
 };
 
 // ---------------------------------------------------------------- the scene
@@ -133,6 +135,8 @@ export class Room {
   /** A click (or tap) on the room while playing: the surface under the crosshair or finger, or null. */
   onPlayPick?: (p: PlayPick | null) => void;
   onPlayStatus?: (s: PlayStatus) => void;
+  /** A click on your own Blendling while it sits on a spot: the part (0 head, 1 torso, 2 arms, 3 legs). */
+  onPartPick?: (part: number) => void;
   hoverEnabled = false;
 
   constructor(private host: HTMLElement) {
@@ -198,7 +202,12 @@ export class Room {
       down = null;
       if (this.play) {
         if (this.isLocked()) this.playPick(this.pickAt(0, 0));
-        else if (was && !was.moved) this.playPick(this.pick(e));
+        else if (was && !was.moved) {
+          // sitting on a spot: a click on your own body picks that part to paint
+          const k = this.play.perch && !this.play.hop ? this.pickOwnPart(e) : -1;
+          if (k >= 0) this.onPartPick?.(k);
+          else this.playPick(this.pick(e));
+        }
         return;
       }
       if (was && !was.moved) this.handlePick(e);
@@ -507,6 +516,7 @@ export class Room {
       perch: null,
       hop: null,
       orbit: { yaw: 0, pitch: 0.3, dist: 2.3 },
+      backToFirst: false,
     };
     this.controls.enabled = false;
     this.idleSpin = false;
@@ -535,6 +545,7 @@ export class Room {
   setView(v: ViewMode) {
     if (!this.play) return;
     this.play.view = v;
+    this.play.backToFirst = false;
     this.status(true);
   }
 
@@ -561,6 +572,29 @@ export class Room {
 
   releaseMouse() {
     if (this.isLocked()) document.exitPointerLock();
+  }
+
+  /** Where you stand and look, for the map. */
+  playerPos() {
+    const p = this.play;
+    if (!p) return null;
+    const at = p.avatar.root.position;
+    return { x: at.x, z: at.z, yaw: p.perch ? Math.atan2(-this.camera.getWorldDirection(new THREE.Vector3()).x, -this.camera.getWorldDirection(new THREE.Vector3()).z) : p.yaw };
+  }
+
+  private pickOwnPart(e: PointerEvent) {
+    const p = this.play;
+    if (!p || p.view !== "third") return -1;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    for (const h of this.raycaster.intersectObject(p.avatar.root, true)) {
+      const m = (h.object as THREE.Mesh).material;
+      const name = (Array.isArray(m) ? m[h.face?.materialIndex ?? 0] : m)?.name;
+      const k = PARTS.indexOf(name as (typeof PARTS)[number]);
+      if (k >= 0) return k;
+    }
+    return -1;
   }
 
   /** Act on whatever is under the crosshair (touch action button, tests). */
@@ -637,6 +671,11 @@ export class Room {
       p.avatar.setPose(pose);
       p.avatar.setCamouflage(patch);
       p.orbit = { yaw: t.yaw, pitch: 0.3, dist: 2.3 };
+      // painting needs to see yourself against the surface
+      if (p.view === "first") {
+        p.view = "third";
+        p.backToFirst = true;
+      }
       p.yaw = t.yaw + Math.PI;
       p.pitch = -0.1;
     });
@@ -667,6 +706,10 @@ export class Room {
     const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
     p.perch = null;
     p.avatar.setCamouflage(null);
+    if (p.backToFirst) {
+      p.view = "first";
+      p.backToFirst = false;
+    }
     this.startHop(at, q, () => {
       p.pos.copy(at);
       p.vy = 0;
