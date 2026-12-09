@@ -3,8 +3,38 @@ import { BrowserProvider } from "ethers";
 import { encrypt8s, publicDecrypt, userDecrypt } from "./fhe.ts";
 import { LiveGame, type FheAdapter } from "./live.ts";
 
-export const CONTRACT = (import.meta.env.VITE_CONTRACT_ADDRESS as string | undefined) ?? "";
-const DEPLOY_BLOCK = Number(import.meta.env.VITE_DEPLOY_BLOCK ?? 0);
+const KEY = "blendlings:contract";
+
+/** Remembers a contract deployed from this browser (deploy page or a ?contract= link). */
+export function saveContract(address: string, block: number) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ address, block }));
+  } catch {
+    /* private mode: the ?contract= link still works */
+  }
+}
+
+/** A build with VITE_CONTRACT_ADDRESS always uses it. Otherwise a contract deployed from this browser. */
+function localContract(): { address: string; block: number } | null {
+  if (typeof location === "undefined") return null;
+  const q = new URLSearchParams(location.search);
+  const a = q.get("contract");
+  if (a && /^0x[0-9a-fA-F]{40}$/.test(a)) {
+    saveContract(a, Number(q.get("block") ?? 0));
+    return { address: a, block: Number(q.get("block") ?? 0) };
+  }
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    return s && /^0x[0-9a-fA-F]{40}$/.test(s.address) ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+const ENV_CONTRACT = (import.meta.env.VITE_CONTRACT_ADDRESS as string | undefined) ?? "";
+const local = ENV_CONTRACT ? null : localContract();
+export const CONTRACT = ENV_CONTRACT || local?.address || "";
+const DEPLOY_BLOCK = Number(import.meta.env.VITE_DEPLOY_BLOCK ?? local?.block ?? 0);
 const SEPOLIA = 11155111n;
 
 export const walletAvailable = () => Boolean((window as any).ethereum) && /^0x[0-9a-fA-F]{40}$/.test(CONTRACT);

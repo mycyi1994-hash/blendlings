@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Deploy Blendlings</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --bg: #0f1d16;
+        --card: #1b3527;
+        --line: #2d5a41;
+        --text: #f4f7ef;
+        --muted: #b3c8b6;
+        --accent: #ffd166;
+        --ink: #2b2100;
+        --good: #8ee59a;
+        --hot: #ff5d73;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 Nunito, system-ui, sans-serif; }
+      main { max-width: 640px; margin: 0 auto; padding: 32px 16px 64px; }
+      h1 { font: 800 34px "Baloo 2", sans-serif; margin: 0 0 4px; color: var(--accent); }
+      .sub { color: var(--muted); margin: 0 0 24px; }
+      .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 14px; }
+      .card h2 { font: 700 20px "Baloo 2", sans-serif; margin: 0 0 8px; display: flex; gap: 10px; align-items: center; }
+      .num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #0006; font-size: 15px; }
+      .done .num { background: var(--good); color: #0b2412; }
+      .card.off { opacity: 0.45; pointer-events: none; }
+      button { font: 800 16px Nunito, sans-serif; border: 0; border-radius: 12px; padding: 12px 18px; cursor: pointer; background: var(--accent); color: var(--ink); }
+      button:disabled { opacity: 0.5; cursor: default; }
+      .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 14px; margin: 10px 0 0; }
+      .kv dt { color: var(--muted); }
+      .kv dd { margin: 0; word-break: break-all; font-family: ui-monospace, monospace; }
+      .status { margin-top: 10px; font-size: 14px; color: var(--muted); min-height: 1.5em; }
+      .status.err { color: var(--hot); }
+      .status.ok { color: var(--good); }
+      a { color: var(--accent); }
+      .big { display: inline-block; margin-top: 12px; text-decoration: none; background: var(--accent); color: var(--ink); font-weight: 800; padding: 12px 18px; border-radius: 12px; }
+      .copy { display: flex; gap: 8px; margin-top: 10px; }
+      .copy input { flex: 1; min-width: 0; background: #0006; border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 10px; font: 13px ui-monospace, monospace; }
+      .copy button { padding: 10px 14px; font-size: 14px; }
+      .note { font-size: 13px; color: var(--muted); }
+      details { margin-top: 10px; }
+      summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Deploy Blendlings</h1>
+      <p class="sub">Put the game's contract on Ethereum Sepolia (the Zama testnet) with your own wallet. Your keys never leave MetaMask.</p>
+
+      <section class="card" id="step1">
+        <h2><span class="num">1</span> Connect your wallet</h2>
+        <p class="note">MetaMask (or Rabby) on <b>Sepolia</b>, with about 0.05 test ETH for the deployment.</p>
+        <button id="connect">Connect wallet</button>
+        <dl class="kv" id="who" hidden>
+          <dt>Account</dt><dd id="acct"></dd>
+          <dt>Network</dt><dd id="net"></dd>
+          <dt>Balance</dt><dd id="bal"></dd>
+        </dl>
+        <div class="status" id="s1"></div>
+      </section>
+
+      <section class="card off" id="step2">
+        <h2><span class="num">2</span> Deploy the contract</h2>
+        <p class="note">One transaction. MetaMask shows the gas; it is test ETH with no value.</p>
+        <button id="deploy">Deploy</button>
+        <div class="status" id="s2"></div>
+        <details>
+          <summary>Already deployed? Use an existing contract</summary>
+          <div class="copy">
+            <input id="existing" placeholder="0x… contract address" />
+            <button id="use">Use it</button>
+          </div>
+        </details>
+      </section>
+
+      <section class="card off" id="step3">
+        <h2><span class="num">3</span> Play on it</h2>
+        <dl class="kv">
+          <dt>Contract</dt><dd id="addr">–</dd>
+          <dt>Block</dt><dd id="block">–</dd>
+        </dl>
+        <a class="big" id="play" href="./">Open the game on Sepolia</a>
+        <p class="note">Send these two lines to whoever builds the public site (they go into <code>VITE_CONTRACT_ADDRESS</code> and <code>VITE_DEPLOY_BLOCK</code>):</p>
+        <div class="copy">
+          <input id="share" readonly />
+          <button id="copy">Copy</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/deploy.ts"></script>
+  </body>
+</html>

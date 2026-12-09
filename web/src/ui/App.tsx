@@ -61,7 +61,8 @@ function randomLook(): Look {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<Mode>("practice");
+  // ?live opens straight in Sepolia mode (the deploy page links here)
+  const [mode, setMode] = useState<Mode>(() => (typeof location !== "undefined" && new URLSearchParams(location.search).has("live") ? "sepolia" : "practice"));
   const [screen, setScreen] = useState<Screen>("lobby");
   const [intro, setIntro] = useState(true);
   const [help, setHelp] = useState(false);
@@ -979,7 +980,9 @@ function Connect({ onConnect, busy }: { onConnect: () => Promise<void>; busy: bo
           </button>
         </>
       ) : !CONTRACT ? (
-        <p className="muted">This build has no contract address yet. Practice works offline.</p>
+        <p className="muted">
+          No contract yet. <a href={`${import.meta.env.BASE_URL}deploy.html`}>Deploy one with your wallet</a>, or play Practice offline.
+        </p>
       ) : (
         <p className="muted">No browser wallet found. Install MetaMask or Rabby, or play Practice.</p>
       )}

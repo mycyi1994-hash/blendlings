@@ -9,6 +9,16 @@
 
 `index.html`을 더블클릭해서 여는 건 안 돼요(브라우저가 3D 모델 파일을 막아요). 위처럼 작은 서버로 열어주세요.
 
+## 내 지갑으로 Sepolia에 배포하기 (설치 없이, MetaMask만)
+
+1. zip을 풀고 `start.bat`(윈도우) 또는 `start.command`(맥)를 더블클릭. Node.js나 Python 중 하나가 있으면 열려요.
+2. 브라우저 주소창에 **http://localhost:8080/deploy.html**
+3. **Connect wallet** → MetaMask에서 연결 승인 (네트워크는 Sepolia)
+4. **Deploy** → MetaMask에서 확인 → 15초쯤 기다리면 컨트랙트 주소가 나와요
+5. **Open the game on Sepolia** → 게임이 그 컨트랙트로 열려요. **Connect wallet** → **Claim 300 seeds** → 숨기
+6. 찾기는 다른 계정으로: MetaMask에서 Account 2로 바꾸면 페이지가 새로고침돼요 → 연결 → 씨앗 받기 → 스캔·던지기·발사
+7. 3단계 아래 상자의 두 줄(`VITE_CONTRACT_ADDRESS=…`, `VITE_DEPLOY_BLOCK=…`)을 복사해서 알려주세요. 공개 사이트에 넣을 값이에요(비밀 아님).
+
 ## 방법 2. 소스에서 실행 (수정하면서 보고 싶을 때)
 
 1. Node.js 20 이상 설치: https://nodejs.org (LTS)

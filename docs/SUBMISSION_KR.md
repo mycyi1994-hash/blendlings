@@ -27,7 +27,7 @@
 ## 네가 해야 할 것
 
 1. **별도 공개 저장소로 옮기기.** `blendlings/export-repo.sh ../새폴더` 한 줄이면 새 git 저장소가 만들어짐. 저장소 이름에 "Zama" 금지.
-2. **Sepolia 배포.** ETH가 있는 지갑 2개 필요.
+2. **Sepolia 배포.** 가장 쉬운 방법: 게임의 `deploy.html` 페이지에서 MetaMask로 버튼 한 번(`LOCAL_KR.md` 참고). 아래는 Hardhat으로 하는 방법. 테스트하려면 지갑 계정 2개 필요.
    ```bash
    cd contracts
    npx hardhat vars set MNEMONIC
