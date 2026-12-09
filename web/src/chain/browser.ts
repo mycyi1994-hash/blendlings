@@ -20,6 +20,12 @@ export async function connectLiveGame(): Promise<LiveGame> {
   }
   const signer = await provider.getSigner();
   const account = await signer.getAddress();
+  // Switching account or network in the wallet starts over cleanly as that account.
+  if (!(window as any).__walletWatch) {
+    (window as any).__walletWatch = true;
+    eth.on?.("accountsChanged", () => location.reload());
+    eth.on?.("chainChanged", () => location.reload());
+  }
   const fhe: FheAdapter = {
     encrypt8s: (contract, user, values) => encrypt8s(eth, contract, user, values),
     publicDecrypt: (handles) => publicDecrypt(eth, handles),
