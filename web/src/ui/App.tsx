@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { HIDE_SECONDS, HIDE_STAKE, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type CaughtInfo, type SeekResult, type Shot } from "../game/engine.ts";
 import { HUES, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, isBlocked, paintOf, type Look } from "../game/room.ts";
 import { CONTRACT, hasContract } from "../chain/browser.ts";
-import { findWallets, rememberWallet, type Wallet } from "../chain/wallets.ts";
+import { askWallets, rememberWallet, watchWallets, type Wallet } from "../chain/wallets.ts";
 import { REACH, Room, type PlayPick, type PlayStatus } from "../three/scene.ts";
 import { NEUTRAL_LOOK, SEEKER_LOOK } from "../three/avatar.ts";
 import { grade, useGame, type Mode, type View } from "./useGame.ts";
@@ -790,22 +790,36 @@ function Title(props: {
   );
 }
 
-/** One button per wallet the browser has, so players with several extensions pick theirs. */
+/** One button per wallet the browser has, so players with several extensions pick theirs. The list fills in live:
+ *  on this heavy page a wallet's script can load a few seconds after the game. */
 function WalletPicker({ busy, onPick }: { busy: boolean; onPick: (w: Wallet) => void }) {
-  const [wallets, setWallets] = useState<Wallet[] | null>(null);
+  const [wallets, setWallets] = useState<Wallet[]>([]);
+  const [waited, setWaited] = useState(false);
   useEffect(() => {
-    findWallets().then(setWallets);
+    const stop = watchWallets(setWallets);
+    const t = setTimeout(() => setWaited(true), 1500);
+    return () => {
+      stop();
+      clearTimeout(t);
+    };
   }, []);
-  if (!wallets) return <p className="muted">Looking for your wallets…</p>;
-  if (!wallets.length) return <p className="muted">No browser wallet found. Install OKX Wallet, MetaMask or Rabby, or play Practice.</p>;
+  if (!wallets.length)
+    return <p className="muted">{waited ? "No browser wallet found. Install OKX Wallet, MetaMask or Rabby, or play Practice." : "Looking for your wallets…"}</p>;
   return (
     <div className="wallets">
-      {wallets.length > 1 && <p className="muted small">Pick the wallet you use:</p>}
+      <p className="muted small">{wallets.length > 1 ? "Pick the wallet you use:" : "Wallet found:"}</p>
       {wallets.map((w) => (
-        <button key={w.info.uuid} className="btn big ghost wallet" disabled={busy} onClick={() => onPick(w)}>
+        <button key={w.info.rdns || w.info.uuid} className="btn big ghost wallet" disabled={busy} onClick={() => onPick(w)}>
           {w.info.icon ? <img src={w.info.icon} alt="" /> : <Icon name="wallet" />} {w.info.name}
         </button>
       ))}
+      <p className="muted small">
+        Not your wallet? Unlock it, then{" "}
+        <button className="linkish" onClick={askWallets}>
+          look again
+        </button>
+        .
+      </p>
     </div>
   );
 }

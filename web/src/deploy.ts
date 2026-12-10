@@ -3,7 +3,7 @@ import { BrowserProvider, Contract, ContractFactory, formatEther, isAddress, typ
 import abi from "./chain/abi.json" with { type: "json" };
 import code from "./chain/bytecode.json" with { type: "json" };
 import { saveContract } from "./chain/browser.ts";
-import { findWallets, rememberWallet, switchToSepolia, type Wallet } from "./chain/wallets.ts";
+import { askWallets, rememberWallet, switchToSepolia, watchWallets, type Wallet } from "./chain/wallets.ts";
 
 const SEPOLIA = 11155111n;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -121,11 +121,19 @@ async function useExisting() {
   }
 }
 
-findWallets().then((ws) => {
+// The list fills in live: some wallets load a moment after the page.
+let waited = false;
+let lastKeys = "";
+function showWallets(ws: Wallet[]) {
+  const keys = ws.map((w) => w.info.rdns || w.info.uuid).join("|") + (waited ? "!" : "");
+  if (keys === lastKeys) return;
+  lastKeys = keys;
   const box = $("wallets");
   box.textContent = "";
   if (!ws.length) {
-    box.innerHTML = '<span class="note">No browser wallet found. Install OKX Wallet or MetaMask, then reload this page.</span>';
+    box.innerHTML = waited
+      ? '<span class="note">No browser wallet found. Install OKX Wallet or MetaMask, then reload this page.</span>'
+      : '<span class="note">Looking for your wallets…</span>';
     return;
   }
   for (const w of ws) {
@@ -140,7 +148,17 @@ findWallets().then((ws) => {
     b.addEventListener("click", () => connect(w));
     box.append(b);
   }
-});
+  const again = document.createElement("button");
+  again.className = "linkish";
+  again.textContent = "Not your wallet? Unlock it, then look again";
+  again.addEventListener("click", askWallets);
+  box.append(again);
+}
+watchWallets(showWallets);
+setTimeout(() => {
+  waited = true;
+  askWallets();
+}, 1500);
 $("deploy").addEventListener("click", deploy);
 $("use").addEventListener("click", useExisting);
 $("copy").addEventListener("click", async () => {
