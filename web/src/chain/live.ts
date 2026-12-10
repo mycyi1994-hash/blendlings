@@ -59,7 +59,12 @@ export class LiveGame {
 
   /** The contract must hold the same map as this website (an older deployment has another one, or none). */
   async checkMap() {
+    const at = await this.game.getAddress();
+    const where = `${at.slice(0, 6)}…${at.slice(-4)}`;
+    if ((await this.provider.getCode(at)) === "0x")
+      throw new Error(`There is no contract at ${where} on Sepolia. Check the link, deploy one from the deploy page, or play Practice.`);
     const table = await this.game.REGION_TABLE().catch(() => null);
+    if (table === null) throw new Error(`${where} is not a Blendlings contract. Check the link, deploy one from the deploy page, or play Practice.`);
     if (String(table).toLowerCase() !== "0x" + regionTable())
       throw new Error("This contract was built for another version of the map. Deploy a fresh one from the deploy page, or play Practice.");
   }
