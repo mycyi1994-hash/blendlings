@@ -1503,3 +1503,38 @@ kbd.key {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* the house map: same look, at 48 m instead of 10 m */
+.room-map.house .map-ground {
+  fill: #b9d79a;
+}
+.room-map.house .map-floor {
+  fill: #f4e6cc;
+}
+.room-map.house .map-zone {
+  stroke: rgba(42, 33, 64, 0.35);
+  stroke-width: 0.14;
+}
+.room-map.house .map-solid {
+  fill: var(--ink);
+  pointer-events: none;
+}
+.room-map.house .map-solid.glass {
+  fill: #7ec8ff;
+}
+.room-map.house .map-prop {
+  stroke-width: 0.08;
+}
+.room-map.house .map-label text {
+  font-size: 1.45px;
+  stroke-width: 0.42;
+}
+.room-map.house .map-label .map-count {
+  font-size: 1.7px;
+}
+.room-map.house .map-note {
+  font-size: 1.7px;
+}
+.room-map.house .map-me path {
+  stroke-width: 0.05;
+}

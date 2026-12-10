@@ -1,7 +1,7 @@
 // Offline practice room. Same rules and numbers as contracts/Blendlings.sol, with bot hiders and
 // bot seekers, so anyone can play a full round in the browser without a wallet.
 // Bots only act on information a real player would have onchain.
-import { CELLS, FURNITURE_FROM, PARTS, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, ZONE_OF, camoError, catchRadius, isBlocked, isCaught, partTarget, type Look } from "./room.ts";
+import { CELLS, LEVEL, PARTS, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, ZONE_OF, camoError, catchRadius, isBlocked, isCaught, partTarget, type Look } from "./room.ts";
 
 export const ME = "you";
 export const MAX_SLOTS = 6;
@@ -50,7 +50,7 @@ export function newWorld(rng: Rng, botHiders = 4): World {
   const order = [...BOTS].sort(() => rng() - 0.5);
   for (const b of order.slice(0, botHiders)) botHide(w, rng, b);
   w.feed = [];
-  log(w, "info", `The Atelier opens. ${botHiders} Blendlings are already hiding somewhere.`);
+  log(w, "info", `${LEVEL.title} opens. ${botHiders} Blendlings are already hiding somewhere.`);
   return w;
 }
 
@@ -74,7 +74,7 @@ export function hide(w: World, owner: string, h: Hider) {
   if (free === -1) throw new Error("The room is full. Wait for someone to leave or be caught.");
   const p = w.players[owner];
   if (p.seeds < HIDE_STAKE) throw new Error("Not enough seeds to hide.");
-  const patch = h.patch & 63;
+  const patch = h.patch % PATCHES.length;
   const cell = h.cell & 15;
   const look: Look = { paints: PARTS.map((_, k) => (h.paints[k] ?? 0) & 255), patterns: PARTS.map((_, k) => (h.patterns[k] ?? 0) & 3), pose: h.pose & 255 };
   p.seeds -= HIDE_STAKE;
@@ -161,10 +161,15 @@ export function slipAway(w: World, owner: string) {
 
 // ---------------------------------------------------------------- bots
 
+/** Bots can spot hiders by eye in The House (it has twelve areas and ~190 spots, so blind shots almost never land).
+ *  Chance to spot a hider in the area they search, by catch radius 1 (perfect paint) to 3 (sloppy). */
+const EYES = LEVEL.id === "house";
+const SPOT_CHANCE = [0.08, 0.3, 0.65];
+
 /** Bots like props and corners. About a third paint every part well; others are a few steps off, forget the
  *  backdrop, or pick a wrong pattern somewhere. */
 function botHide(w: World, rng: Rng, bot: string) {
-  const weighted = PATCHES.flatMap((p) => (p.id >= FURNITURE_FROM ? [p.id, p.id, p.id] : [p.id]));
+  const weighted = PATCHES.flatMap((p) => (p.furniture ? [p.id, p.id, p.id] : [p.id]));
   const patch = PATCHES[pick(rng, weighted)];
   let cell = Math.floor(rng() * CELLS * CELLS);
   while (isBlocked(patch.id, cell)) cell = Math.floor(rng() * CELLS * CELLS);
@@ -191,17 +196,32 @@ function botHide(w: World, rng: Rng, bot: string) {
 }
 
 function botSeek(w: World, rng: Rng, bot: string) {
-  const weighted = PATCHES.flatMap((p) => (p.id >= FURNITURE_FROM ? [p.id, p.id] : [p.id]));
+  const weighted = PATCHES.flatMap((p) => (p.furniture ? [p.id, p.id] : [p.id]));
+  const nz = ZONE_NAMES.length;
   // Scan two areas first when affordable, then aim at the busy one.
   let pool = weighted;
+  let busy: number[] = [];
   if (w.players[bot].seeds >= SCAN_COST + SEEK_COST && rng() < 0.7) {
-    const zones = [Math.floor(rng() * 6), Math.floor(rng() * 6)];
-    if (zones[0] === zones[1]) zones[1] = (zones[1] + 1) % 6;
+    const zones = [Math.floor(rng() * nz), Math.floor(rng() * nz)];
+    if (zones[0] === zones[1]) zones[1] = (zones[1] + 1) % nz;
     const counts = scan(w, bot, zones);
-    const busy = zones.filter((_, k) => counts[k] > 0);
+    busy = zones.filter((_, k) => counts[k] > 0);
     if (busy.length) pool = weighted.filter((id) => busy.includes(ZONE_OF[id]));
   }
-  const shots: Shot[] = [...Array(SHOTS)].map(() => ({ patch: pick(rng, pool), cell: Math.floor(rng() * 16) }));
+  const shots: Shot[] = [];
+  if (EYES && busy.length) {
+    // In the big house a bot walks to the busy area and looks around, like a player would: a sloppy paint job is
+    // easy to spot, a perfect one hardly ever. Spotted hiders draw a shot at (or right next to) them.
+    for (const s of w.slots) {
+      if (!s || s.owner === bot || !busy.includes(ZONE_OF[s.patch]) || shots.length >= SHOTS) continue;
+      if (rng() < SPOT_CHANCE[s.radius - 1]) {
+        const du = Math.max(0, Math.min(3, (s.cell >> 2) + Math.floor(rng() * 3) - 1));
+        const dv = Math.max(0, Math.min(3, (s.cell & 3) + Math.floor(rng() * 3) - 1));
+        shots.push({ patch: s.patch, cell: du * 4 + dv });
+      }
+    }
+  }
+  while (shots.length < SHOTS) shots.push({ patch: pick(rng, pool), cell: Math.floor(rng() * 16) });
   return seek(w, bot, shots);
 }
 

@@ -4,8 +4,9 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CELLS, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, cellAt, cellPoint, paintHsl, type Look, type Patch, type V3 } from "../game/room.ts";
+import { CELLS, IS_ATELIER, LEVEL, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, cellAt, cellPoint, paintHsl, type Look, type Patch, type V3 } from "../game/room.ts";
 import { Avatar, BODY_H, loadAvatarModel } from "./avatar.ts";
+import { buildHouse } from "./house.ts";
 import { loadSurfaceMaps, paintTexture, surfaceMaterial } from "./paint.ts";
 
 export { paintTexture } from "./paint.ts";
@@ -24,7 +25,10 @@ export const REACH = 3.2;
 const EYE = BODY_H * 0.86;
 const RADIUS = 0.18;
 const STEP = 0.12;
-const SPAWN = new THREE.Vector3(-2.8, 0, 4.1);
+const SPAWN = new THREE.Vector3(LEVEL.spawn.x, 0, LEVEL.spawn.z);
+/** Walking and running speed (m/s). */
+const WALK = 3.5;
+const RUN = 6;
 
 // ---------------------------------------------------------------- where a Blendling sits on a spot
 
@@ -52,11 +56,18 @@ function placeAvatar(a: Avatar, patch: Patch, cell: number, pose: number) {
 // ---------------------------------------------------------------- collision with furniture
 
 type Box = { min: THREE.Vector3; max: THREE.Vector3 };
-const SOLIDS: Box[] = PROPS.filter((b) => Math.min(b.size[0], b.size[2]) > 0.2).map((b) => ({
+const SOLIDS: Box[] = (IS_ATELIER ? PROPS.filter((b) => Math.min(b.size[0], b.size[2]) > 0.2) : [...LEVEL.walls, ...PROPS]).map((b) => ({
   min: new THREE.Vector3(b.center[0] - b.size[0] / 2, b.center[1] - b.size[1] / 2, b.center[2] - b.size[2] / 2),
   max: new THREE.Vector3(b.center[0] + b.size[0] / 2, b.center[1] + b.size[1] / 2, b.center[2] + b.size[2] / 2),
 }));
-const LIMIT = ROOM.w / 2 - 0.25;
+const B = LEVEL.bounds;
+const clampX = (x: number, m = 0.25) => THREE.MathUtils.clamp(x, B.x0 + m, B.x1 - m);
+const clampZ = (z: number, m = 0.25) => THREE.MathUtils.clamp(z, B.z0 + m, B.z1 - m);
+/** Ceiling height over a point (open sky: high up). */
+function ceilingAt(x: number, z: number) {
+  for (const c of LEVEL.ceilings) if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1) return c.h;
+  return 60;
+}
 
 function groundAt(x: number, z: number, y: number) {
   let g = 0;
@@ -65,7 +76,7 @@ function groundAt(x: number, z: number, y: number) {
   return g;
 }
 function blockedAt(x: number, z: number, y: number) {
-  if (Math.abs(x) > LIMIT || Math.abs(z) > LIMIT) return true;
+  if (x < B.x0 + 0.25 || x > B.x1 - 0.25 || z < B.z0 + 0.25 || z > B.z1 - 0.25) return true;
   return SOLIDS.some(
     (b) => x > b.min.x - RADIUS && x < b.max.x + RADIUS && z > b.min.z - RADIUS && z < b.max.z + RADIUS && b.max.y > y + STEP && b.min.y < y + BODY_H,
   );
@@ -82,9 +93,9 @@ function clipCamera(target: THREE.Vector3, want: THREE.Vector3) {
     if (ray.intersectBox(new THREE.Box3(b.min, b.max), hit)) t = Math.min(t, (hit.distanceTo(target) - 0.12) / len);
   }
   const out = target.clone().add(d.multiplyScalar(Math.max(0.15, t)));
-  out.x = THREE.MathUtils.clamp(out.x, -ROOM.w / 2 + 0.12, ROOM.w / 2 - 0.12);
-  out.z = THREE.MathUtils.clamp(out.z, -ROOM.d / 2 + 0.12, ROOM.d / 2 - 0.12);
-  out.y = THREE.MathUtils.clamp(out.y, 0.12, ROOM.h - 0.12);
+  out.x = clampX(out.x, 0.12);
+  out.z = clampZ(out.z, 0.12);
+  out.y = THREE.MathUtils.clamp(out.y, 0.12, ceilingAt(target.x, target.z) - 0.12);
   return out;
 }
 
@@ -111,6 +122,8 @@ export class Room {
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
   private patchMeshes: THREE.Mesh[] = [];
+  /** The House: invisible boxes that stop shots (walls, furniture). */
+  private blockers: THREE.Object3D | null = null;
   /** Built-in stand-ins (shell and furniture) replaced once the Blender models load. */
   private fallback: THREE.Object3D[] = [];
   private raycaster = new THREE.Raycaster();
@@ -273,6 +286,11 @@ export class Room {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     s.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     s.environmentIntensity = 0.35;
+    if (!IS_ATELIER) {
+      this.buildHouseScene();
+      this.addPatches();
+      return;
+    }
 
     s.add(new THREE.HemisphereLight(0xfff6e8, 0x4a3524, 0.55));
     // Afternoon sun coming in through the window in the blue wall
@@ -400,7 +418,46 @@ export class Room {
       this.fallback.push(m);
       s.add(m);
     }
+    this.addPatches();
+  }
 
+  /** The House: sky, sun over the whole property, and every wall, floor and piece of furniture. */
+  private buildHouseScene() {
+    const s = this.scene;
+    s.background = new THREE.Color(0xbfe0f2);
+    s.fog = new THREE.Fog(0xcfe6f2, 45, 120);
+    s.environmentIntensity = 0.3;
+    s.add(new THREE.HemisphereLight(0xe8f4ff, 0x6f8f4a, 0.75));
+    const sun = new THREE.DirectionalLight(0xfff0d6, 2.6);
+    sun.position.set(16, 30, 22);
+    sun.target.position.set(0, 0, 2);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 4096);
+    const e = 34;
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -e;
+    sun.shadow.camera.right = sun.shadow.camera.top = e;
+    sun.shadow.camera.near = 5;
+    sun.shadow.camera.far = 90;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.03;
+    sun.shadow.radius = 3;
+    s.add(sun, sun.target);
+    // a little warm light indoors, where the roof keeps the sky out
+    const fill = new THREE.DirectionalLight(0xffe2c0, 0.5);
+    fill.position.set(-10, 20, -30);
+    s.add(fill);
+    const { blockers } = buildHouse(s, LEVEL);
+    this.blockers = blockers;
+    this.camera.far = 160;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.set(...LEVEL.overview.eye);
+    this.controls.target.set(...LEVEL.overview.target);
+    this.controls.maxDistance = 70;
+    this.controls.maxPolarAngle = Math.PI * 0.48;
+  }
+
+  private addPatches() {
+    const s = this.scene;
     for (const p of PATCHES) {
       const geo = new THREE.PlaneGeometry(p.hu * 2, p.hv * 2);
       const repeat = Math.max(1, Math.round(Math.max(p.hu, p.hv)));
@@ -462,7 +519,16 @@ export class Room {
   private tickOrbit(dt: number, t: number) {
     if (this.idleSpin) {
       const a = t * 0.06;
-      this.camera.position.set(Math.sin(a) * 3.0, 2.5, Math.cos(a) * 3.0);
+      if (IS_ATELIER) this.camera.position.set(Math.sin(a) * 3.0, 2.5, Math.cos(a) * 3.0);
+      else {
+        // a slow flight around the property
+        const [ex, ey, ez] = LEVEL.overview.eye;
+        const [tx, , tz] = LEVEL.overview.target;
+        const r = Math.hypot(ex - tx, ez - tz);
+        const a0 = Math.atan2(ex - tx, ez - tz) + t * 0.025;
+        this.camera.position.set(tx + Math.sin(a0) * r, ey, tz + Math.cos(a0) * r);
+        this.controls.target.set(...LEVEL.overview.target);
+      }
     }
     if (this.keys.size) {
       const fwd = new THREE.Vector3();
@@ -478,20 +544,26 @@ export class Room {
       if (has("a", "arrowleft")) mv.sub(right);
       if (has("e")) mv.y += 1;
       if (has("q")) mv.y -= 1;
-      mv.multiplyScalar(2.6 * dt);
+      mv.multiplyScalar((IS_ATELIER ? 2.6 : 9) * dt);
       const t2 = this.controls.target.clone().add(mv);
-      t2.x = THREE.MathUtils.clamp(t2.x, -4.5, 4.5);
-      t2.z = THREE.MathUtils.clamp(t2.z, -4.5, 4.5);
-      t2.y = THREE.MathUtils.clamp(t2.y, 0.2, 3.6);
+      t2.x = clampX(t2.x, 0.5);
+      t2.z = clampZ(t2.z, 0.5);
+      t2.y = THREE.MathUtils.clamp(t2.y, 0.2, IS_ATELIER ? 3.6 : 20);
       const applied = t2.sub(this.controls.target);
       this.controls.target.add(applied);
       this.camera.position.add(applied);
     }
     this.controls.update();
     const c = this.camera.position;
-    c.x = THREE.MathUtils.clamp(c.x, -ROOM.w / 2 + 0.25, ROOM.w / 2 - 0.25);
-    c.z = THREE.MathUtils.clamp(c.z, -ROOM.d / 2 + 0.25, ROOM.d / 2 - 0.25);
-    c.y = THREE.MathUtils.clamp(c.y, 0.25, ROOM.h - 0.2);
+    if (IS_ATELIER) {
+      c.x = THREE.MathUtils.clamp(c.x, -ROOM.w / 2 + 0.25, ROOM.w / 2 - 0.25);
+      c.z = THREE.MathUtils.clamp(c.z, -ROOM.d / 2 + 0.25, ROOM.d / 2 - 0.25);
+      c.y = THREE.MathUtils.clamp(c.y, 0.25, ROOM.h - 0.2);
+    } else {
+      c.x = THREE.MathUtils.clamp(c.x, B.x0 - 30, B.x1 + 30);
+      c.z = THREE.MathUtils.clamp(c.z, B.z0 - 30, B.z1 + 30);
+      c.y = THREE.MathUtils.clamp(c.y, 0.25, 60);
+    }
   }
 
   private isLocked() {
@@ -509,7 +581,7 @@ export class Room {
       role,
       avatar,
       pos: SPAWN.clone(),
-      yaw: 0.25,
+      yaw: LEVEL.spawn.yaw,
       pitch: -0.08,
       vy: 0,
       view,
@@ -700,8 +772,8 @@ export class Room {
     const patch = PATCHES[p.perch.patch];
     const at = v3(cellPoint(patch, p.perch.cell, 0.004));
     if (!patch.flat) at.add(v3(patch.normal).multiplyScalar(0.45));
-    at.x = THREE.MathUtils.clamp(at.x, -LIMIT, LIMIT);
-    at.z = THREE.MathUtils.clamp(at.z, -LIMIT, LIMIT);
+    at.x = clampX(at.x);
+    at.z = clampZ(at.z);
     at.y = patch.flat ? at.y : groundAt(at.x, at.z, at.y);
     const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
     p.perch = null;
@@ -793,7 +865,7 @@ export class Room {
     if (has("d", "arrowright")) mv.add(right);
     if (has("a", "arrowleft")) mv.sub(right);
     mv.addScaledVector(fwd, this.stick.y).addScaledVector(right, this.stick.x);
-    const speed = (has("shift") ? 2.8 : 1.5) * Math.min(1, mv.length());
+    const speed = (has("shift") ? RUN : WALK) * Math.min(1, mv.length());
     if (mv.lengthSq() > 1e-4) mv.normalize().multiplyScalar(speed * dt);
     const pos = p.pos;
     if (!blockedAt(pos.x + mv.x, pos.z, pos.y)) pos.x += mv.x;
@@ -865,6 +937,7 @@ export class Room {
     const surfaces = loadSurfaceMaps(base).catch((e) => console.warn("Blendlings: surface maps failed to load", e));
     const model = loadAvatarModel(url("models/blendling.glb")).catch((e) => (console.warn("Blendlings: character failed to load", e), false));
     try {
+      if (!IS_ATELIER) throw "skip";
       const room = await loader.loadAsync(url("models/room.glb"));
       for (const m of this.fallback) m.removeFromParent();
       this.fallback = [];
@@ -881,7 +954,7 @@ export class Room {
       });
       this.scene.add(room.scene);
     } catch (e) {
-      console.warn("Blendlings: room model failed to load, using built-in shapes", e);
+      if (e !== "skip") console.warn("Blendlings: room model failed to load, using built-in shapes", e);
     }
     await surfaces;
     const ok = await model;
@@ -917,7 +990,7 @@ export class Room {
     this.pointer.set(nx, ny);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const own = this.play?.avatar.root;
-    const hits = this.raycaster.intersectObjects(this.scene.children, true);
+    const hits = this.blockers ? this.raycaster.intersectObjects([...this.patchMeshes, this.blockers], false) : this.raycaster.intersectObjects(this.scene.children, true);
     for (const h of hits) {
       const o = h.object;
       if (o.userData.decor || o === this.hoverMarker || isDescendant(o, this.markers) || isDescendant(o, this.actors) || isDescendant(o, this.notes)) continue;
@@ -973,7 +1046,7 @@ export class Room {
     if (!p) return;
     p.perch = null;
     p.hop = null;
-    p.pos.set(x, groundAt(x, z, 5), z);
+    p.pos.set(x, groundAt(x, z, Math.min(5, ceilingAt(x, z) - 0.5)), z);
     p.yaw = yaw;
     p.pitch = pitch;
   }
@@ -1156,15 +1229,23 @@ export class Room {
     const p = PATCHES[patch];
     const target = v3(cellPoint(p, cell));
     const n = v3(p.normal);
-    const toCenter = new THREE.Vector3(-target.x, 0, -target.z).normalize().multiplyScalar(distance * 0.6);
-    const eye = target.clone().add(n.clone().multiplyScalar(distance * 0.8)).add(toCenter).add(new THREE.Vector3(0, distance * 0.5, 0));
-    eye.x = THREE.MathUtils.clamp(eye.x, -4.6, 4.6);
-    eye.z = THREE.MathUtils.clamp(eye.z, -4.6, 4.6);
-    for (const b of PROPS) {
-      const inside = [0, 2].every((k) => Math.abs(eye.getComponent(k) - b.center[k]) < b.size[k] / 2 + 0.2);
-      if (inside) eye.y = Math.max(eye.y, b.center[1] + b.size[1] / 2 + 0.6);
+    let eye: THREE.Vector3;
+    if (IS_ATELIER) {
+      const toCenter = new THREE.Vector3(-target.x, 0, -target.z).normalize().multiplyScalar(distance * 0.6);
+      eye = target.clone().add(n.clone().multiplyScalar(distance * 0.8)).add(toCenter).add(new THREE.Vector3(0, distance * 0.5, 0));
+      eye.x = THREE.MathUtils.clamp(eye.x, -4.6, 4.6);
+      eye.z = THREE.MathUtils.clamp(eye.z, -4.6, 4.6);
+      for (const b of PROPS) {
+        const inside = [0, 2].every((k) => Math.abs(eye.getComponent(k) - b.center[k]) < b.size[k] / 2 + 0.2);
+        if (inside) eye.y = Math.max(eye.y, b.center[1] + b.size[1] / 2 + 0.6);
+      }
+      eye.y = THREE.MathUtils.clamp(eye.y, 0.4, 3.6);
+    } else {
+      // in front of the spot, a little above, never through a wall
+      const f = v3(p.facing);
+      const want = target.clone().add(f.multiplyScalar(distance * 0.95)).add(n.clone().setY(0).multiplyScalar(distance * 0.3)).add(new THREE.Vector3(0, distance * 0.55, 0));
+      eye = clipCamera(target.clone().add(new THREE.Vector3(0, 0.25, 0)), want);
     }
-    eye.y = THREE.MathUtils.clamp(eye.y, 0.4, 3.6);
     const fromEye = this.camera.position.clone();
     const fromTarget = this.controls.target.clone();
     const start = performance.now();
@@ -1178,7 +1259,7 @@ export class Room {
   }
 
   overview() {
-    this.focusPoint(new THREE.Vector3(1.2, 2.8, 4.3), new THREE.Vector3(-0.6, 1.0, -1.2));
+    this.focusPoint(new THREE.Vector3(...LEVEL.overview.eye), new THREE.Vector3(...LEVEL.overview.target));
   }
 
   private focusPoint(eye: THREE.Vector3, target: THREE.Vector3) {

@@ -105,11 +105,11 @@ The timer pauses while the chain is working, so waiting for a block never costs 
 
 | Criterion | Evidence |
 |---|---|
-| Gameplay and UX | A full-screen game: title screen over the live 3D room, first or third person, hop onto any surface, a paint dock where you click your own body to pick a part and mix its colour by eye against the surface and the backdrop, poses, paint balls with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones |
+| Gameplay and UX | A full-screen game: title screen over the live 3D room, first or third person, hop onto any surface, a paint dock where you click your own body to pick a part and mix its colour by eye against the surface and the backdrop, poses, paint balls with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones. Practice plays The House: a single-storey house and garden (about 48 × 44 m, 12 areas, 190 hiding spots) |
 | Confidentiality design | The table above. "Show what the chain sees" (room panel) turns the room into what an observer gets. Make the state public and the game is over |
 | Fairness | Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. Spots under furniture are caught by any shot on that surface, so nobody can become unreachable |
 | Functionality | `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
-| Code quality | 25 contract tests on the FHEVM mock including per-part camouflage parity, HCU budgets and the scanner; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 13 engine tests including room-contract parity; typed frontend |
+| Code quality | 25 contract tests on the FHEVM mock including per-part camouflage parity, HCU budgets and the scanner; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 13 engine tests including room-contract parity; 6 tests for The House (every area walkable from the spawn, every spot reachable, paint quality matters to the bots); typed frontend |
 
 ## Architecture
 
@@ -121,9 +121,12 @@ blendlings/
 └── web/                  Vite + React + Three.js + ethers + @zama-fhe/relayer-sdk
     ├── scripts/gen-room.ts   generates the contract's room constants from room.ts
     └── src/
-        ├── game/room.ts      the 3D room: 64 surfaces with backdrops, colours, patterns, covered cells
+        ├── game/room.ts      picks the level: The Atelier on Sepolia, The House in practice
+        ├── game/atelier.ts   The Atelier: 64 surfaces with backdrops, colours, patterns, covered cells (matches the contract)
+        ├── game/house.ts     The House: house and garden, 12 areas, 190 surfaces
         ├── game/engine.ts    practice mode: same rules as the contract, with bots
         ├── three/scene.ts    rendering, first/third-person controller, hopping, picking, splats
+        ├── three/house.ts    builds The House from its level data (merged meshes, procedural textures)
         ├── three/avatar.ts   the mannequin: per-part paint, poses, walk cycle
         ├── chain/            wallet, encrypted inputs, user and public decryption
         └── ui/               screens and panels
@@ -216,7 +219,8 @@ cd contracts && npm ci && npm test          # SOLCJS=1 npm test if binaries.soli
 cd web && npm install && npm test && npm run dev
 ```
 
-Practice mode works offline. For Sepolia, deploy (`contracts/README.md`), then set `VITE_CONTRACT_ADDRESS` and
+Practice mode works offline and plays The House. Sepolia mode (`?live`) plays The Atelier, the 10 m room the
+deployed contract was compiled for; The House moves onchain with the next contract deployment. For Sepolia, deploy (`contracts/README.md`), then set `VITE_CONTRACT_ADDRESS` and
 `VITE_DEPLOY_BLOCK` in `web/.env`.
 
 `?seed=N` makes the practice room reproducible. `?xray` is a practice-only spectator view that shows where the bots

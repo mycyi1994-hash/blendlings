@@ -39,7 +39,7 @@ function Key({ k }: { k: string }) {
 
 export default function App() {
   // ?live opens straight in Sepolia mode (the deploy page links here)
-  const [mode, setMode] = useState<Mode>(() => (typeof location !== "undefined" && new URLSearchParams(location.search).has("live") ? "sepolia" : "practice"));
+  const [mode] = useState<Mode>(() => (typeof location !== "undefined" && new URLSearchParams(location.search).has("live") ? "sepolia" : "practice"));
   const [screen, setScreen] = useState<Screen>("lobby");
   const [help, setHelp] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -435,8 +435,13 @@ export default function App() {
         <Title
           mode={mode}
           setMode={(m) => {
-            setMode(m);
-            backToLobby();
+            // Each mode plays its own map (Sepolia: The Atelier the contract knows; Practice: The House), so switching
+            // reloads the page with or without ?live, keeping a shared contract link.
+            if (m === mode) return;
+            const q = new URLSearchParams(location.search);
+            if (m === "sepolia") q.set("live", "");
+            else q.delete("live");
+            location.search = q.toString();
           }}
           view={view}
           busy={!!busy}
