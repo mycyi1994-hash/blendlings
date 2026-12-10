@@ -15,27 +15,38 @@ export function saveContract(address: string, block: number) {
   }
 }
 
-/** A build with VITE_CONTRACT_ADDRESS always uses it. Otherwise a contract deployed from this browser. */
-function localContract(): { address: string; block: number } | null {
+type Picked = { address: string; block: number };
+const isAddress = (a: unknown): a is string => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
+
+/** A ?contract= link, such as the deploy page's Play button. */
+function linkContract(): Picked | null {
   if (typeof location === "undefined") return null;
   const q = new URLSearchParams(location.search);
   const a = q.get("contract");
-  if (a && /^0x[0-9a-fA-F]{40}$/.test(a)) {
-    saveContract(a, Number(q.get("block") ?? 0));
-    return { address: a, block: Number(q.get("block") ?? 0) };
-  }
+  if (!isAddress(a)) return null;
+  const block = Number(q.get("block") || 0);
+  saveContract(a, block);
+  return { address: a, block };
+}
+
+/** The contract this browser deployed or was last linked to. */
+function savedContract(): Picked | null {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    return s && /^0x[0-9a-fA-F]{40}$/.test(s.address) ? s : null;
+    return s && isAddress(s.address) ? { address: s.address, block: Number(s.block || 0) } : null;
   } catch {
     return null;
   }
 }
 
+// A ?contract= link wins, so a fresh deployment plays before the build knows it. Then the build's address
+// (VITE_CONTRACT_ADDRESS), then whatever this browser deployed.
 const ENV_CONTRACT = (import.meta.env.VITE_CONTRACT_ADDRESS as string | undefined) ?? "";
-const local = ENV_CONTRACT ? null : localContract();
-export const CONTRACT = ENV_CONTRACT || local?.address || "";
-const DEPLOY_BLOCK = Number(import.meta.env.VITE_DEPLOY_BLOCK ?? local?.block ?? 0);
+const picked: Picked | null =
+  linkContract() ??
+  (isAddress(ENV_CONTRACT) ? { address: ENV_CONTRACT, block: Number(import.meta.env.VITE_DEPLOY_BLOCK || 0) } : savedContract());
+export const CONTRACT = picked?.address ?? "";
+const DEPLOY_BLOCK = picked?.block ?? 0;
 const SEPOLIA = 11155111n;
 
 export const hasContract = () => /^0x[0-9a-fA-F]{40}$/.test(CONTRACT);

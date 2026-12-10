@@ -40,14 +40,14 @@
    npx hardhat verify --network sepolia <주소>
    npx hardhat test --network sepolia test/BlendlingsSepolia.ts
    ```
-3. **프런트 설정.** `web/.env`에 `VITE_CONTRACT_ADDRESS`, `VITE_DEPLOY_BLOCK`을 넣고 `npm run build`.
+3. **프런트 연결.** 배포가 끝나면 deploy 페이지의 Play 버튼(`?contract=` 링크)으로 바로 새 컨트랙트에서 플레이할 수 있어. 모두에게 적용하려면 주소와 블록 번호를 알려줘. 내가 `web/.env.production`에 넣고 올리면 Vercel이 다시 빌드해. 지금은 그 칸을 비워 둬서 Sepolia 모드가 "No contract yet"을 보여줘(예전 v1 주소는 새 웹과 안 맞아서 뺐어).
 4. **실제 지갑으로 한 판.** 브라우저 두 개(지갑 두 개)로 숨기, 찾기, 잡기, 빠져나가기를 해봐. 빠져나가기는 숨고 2분 뒤부터 돼. 이건 내가 못 해봤어. 에러가 나면 메시지를 그대로 줘.
-5. **Vercel 배포.** Root Directory를 `web`으로 지정하면 `vercel.json` 설정이 자동 적용됨. 환경변수 2개만 넣으면 됨.
-6. **방 채워두기.** 심사자가 들어왔을 때 숨은 사람이 있어야 바로 찾기를 할 수 있어. 지갑 몇 개로 미리 숨겨둬.
+5. **Vercel 배포.** Root Directory를 `web`으로 지정하면 `vercel.json` 설정이 자동 적용됨. 주소는 3번처럼 `.env.production`으로 들어가니 환경변수는 따로 안 넣어도 돼(Vercel에 넣으면 그 값이 우선).
+6. **방 채워두기.** 자기 자신은 찾을 수 없어서, 심사자가 지갑 하나로 들어왔을 때 숨은 사람이 없으면 한 판을 못 끝내. 제출 직전에 다른 지갑 3~4개로 숨겨 두고, 잡혀서 비면 가끔 다시 채워줘(자리 6개, 기한 없음).
 7. **3분 영상.** 직접 출연하고 직접 목소리로 해야 해(AI 음성 금지). 대본은 `docs/DEMO_SCRIPT.md`.
 8. **X 게시물.** @zama 태그와 #ZamaDeveloperProgram을 넣어. 초안은 아래에 있어.
 9. **README 채우기.** 맨 위 TODO 4개(데모 URL, 컨트랙트 주소, 영상, X 링크).
-10. **제출.** Zama API 키를 신청한 이메일로, 한 번만 할 수 있어(수정 불가).
+10. **제출.** 공식 폼 https://forms.zama.org/zama-developer-program-mainnet-season-5-confidential-gaming 에서, Zama API 키를 신청한 이메일로. 한 번만 할 수 있어(수정 불가). 마감 12월 14일 23:59 AOE = 한국 시간 12월 15일 20:59.
 
 ## X 게시물 초안
 

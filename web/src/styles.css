@@ -393,6 +393,21 @@ kbd.key {
   gap: 14px;
   align-items: start;
 }
+.solo-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  opacity: 0.92;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+.solo-hint .link-btn {
+  color: #fff;
+  padding: 0;
+  font-size: inherit;
+  text-decoration: underline;
+}
 .choice {
   position: relative;
   display: flex;

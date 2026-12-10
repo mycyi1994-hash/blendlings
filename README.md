@@ -26,6 +26,25 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 
 *Painted like the sofa (legs like the seat, the rest like the back), the Blendling melts into it.*
 
+## Judge a full round on Sepolia (about 10 minutes)
+
+You can't seek yourself (the contract skips your own Blendling), so a round needs a hider and a seeker. If the room
+already has hiders, one wallet is enough to seek. Otherwise use two wallets in two browser profiles (or a normal and a
+private window), each with a little Sepolia ETH. No wallet at all? **Practice** plays the same rules against bots.
+
+1. **Hider, wallet A.** Open the live demo, pick your wallet, **Claim 300 seeds**, press **Hide**. Walk in, click a
+   surface, paint each body part and pose, then **Hide** (one transaction with encrypted inputs). Click **hiding now**
+   at the bottom and switch on **Show what the chain sees**: an observer gets an empty house.
+2. **Seeker, wallet B.** Open the same link in the other profile, claim seeds, press **Seek**. Optionally scan two
+   areas on the map (one transaction and, once, a signature; the counts are readable only by you). Walk to where you
+   think the hider is, throw up to five paint balls and fire.
+3. **Settle.** The site fetches the KMS public decryption of the caught-mask and submits it with its proof
+   (`resolveSeek`). A catch shows the hider's spot, paint and pose and emits `Caught`; a miss reveals nothing.
+4. **Slip away, wallet A.** After two minutes in hiding the hider can leave with their bounty. Earlier reverts with
+   `TooSoon`.
+
+Every step is on Etherscan: `Hid`, `Scanned`, `Sought`, `SeekResolved`, `Caught`, `SlippedAway`.
+
 ## Why this game can't exist without FHE
 
 Hide-and-seek on a public chain is over the moment someone opens a block explorer. A game server doesn't fix it either:
@@ -110,7 +129,7 @@ The timer pauses while the chain is working, so waiting for a block never costs 
 |---|---|
 | Gameplay and UX | A full-screen game: title screen over the live 3D room, first or third person, hop onto any surface, a paint dock where you click your own body to pick a part and mix its colour by eye against the surface and the backdrop, poses, paint balls with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones. Sepolia plays the house, its basement and its garden (14 areas, 128 surfaces); practice adds the neighbours' bungalow and pool, a street with an underpass and a park with a corner shop (about 100 × 95 m, 22 areas, 372 surfaces). Climb any wall: hold Space to go up, let go to hang, S to drop. A 20-second waiting room loads the map before the round |
 | Confidentiality design | The table above. "Show what the chain sees" (room panel) turns the room into what an observer gets. Make the state public and the game is over |
-| Fairness | Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. The Sepolia map has no spot hidden inside furniture, and a test checks that every spot can be reached on foot or by climbing, so nobody can become unreachable |
+| Fairness | **No chance involved:** there are no dice, draws or shuffles, so there is no randomness to trust. Every outcome follows from what the players chose (spot, paint, pose, shots). Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. The Sepolia map has no spot hidden inside furniture, and a test checks that every spot can be reached on foot or by climbing, so nobody can become unreachable |
 | Functionality | The deploy page (`/deploy.html`) deploys the contract from your wallet and hands the game its address. `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
 | Code quality | 26 contract tests on the FHEVM mock including per-part camouflage parity, HCU budgets, the scanner, the 7-bit spot lookup and the minimum hiding time; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 12 engine tests; 13 level tests for the Sepolia map and the practice map (map–contract parity, every area walkable from the spawn, stairs and underground included, every spot within reach of somewhere you can stand or climb to, paint quality matters to the bots); typed frontend |
 
@@ -223,6 +242,9 @@ Rules the scripts follow:
   Anyone can settle; a seek unsettled for 15 minutes can be cancelled by anyone.
 - **Two minutes minimum in hiding.** Slipping away earlier reverts, so nobody can hop in to collect a fee share and
   leave before a seeker has a chance.
+- **Front-running a seek.** After those two minutes, a hider who watches the mempool can slip away before a pending
+  seek is mined. They keep their stake but give up that seek's fee share, and the seeker learns nothing about where
+  they were. A delayed exit (announce, then leave a few blocks later) would close it.
 - **Sybil seekers** learn as much as several players. Fees make that costly, not impossible.
 - **Not audited.** Points only, no real value.
 
@@ -235,7 +257,8 @@ cd web && npm install && npm test && npm run dev
 
 Practice mode works offline and plays the full map. Sepolia mode (`?live`) plays the house, its basement and its
 garden, the 128 spots the contract is compiled for. For Sepolia, deploy from `/deploy.html` with your wallet (or see
-`contracts/README.md`), then set `VITE_CONTRACT_ADDRESS` and `VITE_DEPLOY_BLOCK` in `web/.env`.
+`contracts/README.md`). Its Play button opens the game with `?contract=<address>`, which wins over the build's
+address. To make it the default, set `VITE_CONTRACT_ADDRESS` and `VITE_DEPLOY_BLOCK` in `web/.env.production`.
 
 `?seed=N` makes the practice room reproducible. `?xray` is a practice-only spectator view that shows where the bots
 hide, which is useful for recording demos. `?relaxed` gives five times the time, for slow machines.

@@ -734,6 +734,15 @@ function Title(props: {
                 <Icon name="seed" size={15} /> {SEEK_COST}
               </span>
             </button>
+            {props.mode === "sepolia" && view.othersHiding === 0 && (
+              // You can't find yourself, so a lone player needs a second wallet (or the bots) to play a round.
+              <p className="solo-hint">
+                You can't seek yourself. Hide here, then seek from a second wallet in another browser, or{" "}
+                <button className="link-btn" onClick={() => props.setMode("practice")}>
+                  play Practice
+                </button>
+              </p>
+            )}
           </div>
         )}
       </section>
