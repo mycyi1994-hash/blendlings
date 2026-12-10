@@ -733,7 +733,7 @@ kbd.key {
   padding: 10px 20px;
 }
 .toast-hint {
-  top: 80px;
+  top: 122px;
   font-size: 16px;
   background: var(--ink);
   animation: pop 0.2s ease-out;
@@ -745,15 +745,15 @@ kbd.key {
   max-width: 92vw;
 }
 .keys {
-  left: 18px;
-  bottom: 18px;
-  transform: none;
+  top: 74px;
   display: flex;
-  gap: 14px;
+  align-items: center;
+  gap: 4px;
   font-size: 13px;
-  padding: 8px 14px;
+  padding: 7px 14px;
   border-radius: 14px;
-  animation: fadeout 1.2s 10s forwards;
+  background: rgba(20, 12, 36, 0.72);
+  animation: fadeout 1s 6s forwards;
 }
 @keyframes fadeout {
   to {
@@ -960,28 +960,6 @@ kbd.key {
   display: grid;
   gap: 8px;
   justify-items: center;
-}
-.poses {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 4px;
-  width: 100%;
-}
-.poses button {
-  aspect-ratio: 1;
-  border: 2px solid transparent;
-  border-radius: 10px;
-  background: var(--cream-2);
-  padding: 1px;
-}
-.poses button.on {
-  border-color: var(--ink);
-  background: #fff;
-}
-.poses img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
 }
 .dock .btn.go {
   width: 100%;
@@ -1457,15 +1435,11 @@ kbd.key {
     font-size: 12.5px;
     padding: 3px 9px;
   }
-  .poses {
-    grid-template-columns: repeat(6, 40px);
-    justify-content: center;
-  }
   .dock-go {
     grid-template-columns: 1fr auto;
     align-items: center;
   }
-  .dock-go .poses {
+  .dock-go .pose-cycle {
     grid-column: 1 / -1;
   }
   .dock .btn.go {
@@ -1523,7 +1497,7 @@ kbd.key {
   color: #fff;
 }
 .room-map.house {
-  max-height: calc(100vh - 230px);
+  max-height: calc(100vh - 190px);
   width: auto;
   max-width: 100%;
   margin: 0 auto;
@@ -1731,4 +1705,29 @@ kbd.key {
 .w-skip {
   margin-top: 8px;
   color: #cfc6e8;
+}
+
+/* one button that cycles the poses (they are only for show) */
+.pose-cycle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: stretch;
+  justify-content: center;
+  border: 2px solid transparent;
+  background: var(--cream-2);
+  border-radius: 12px;
+  padding: 4px 10px;
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.pose-cycle img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+.pose-cycle:hover {
+  border-color: var(--ink);
 }

@@ -150,7 +150,7 @@ export default function App() {
   useEffect(() => {
     if (screen !== "hide" && screen !== "seek") return;
     setShowKeys(true);
-    const t = setTimeout(() => setShowKeys(false), 12000);
+    const t = setTimeout(() => setShowKeys(false), 7000);
     return () => clearTimeout(t);
   }, [screen]);
 
@@ -394,15 +394,9 @@ export default function App() {
         )}
         <div className="top-right">
           {screen === "lobby" && (
-            <div className="stats" aria-label="Your stats">
+            <div className="stats" aria-label="Your seeds">
               <span title="Seeds (game points)">
                 <Icon name="seed" size={17} /> {view.seeds}
-              </span>
-              <span title="Catches">
-                <Icon name="target" size={17} /> {view.catches}
-              </span>
-              <span title="Escapes">
-                <Icon name="exit" size={17} /> {view.escapes}
               </span>
               {view.canRefill && (
                 <button className="mini" disabled={!!busy} onClick={() => actions.refill().catch(() => {})}>
@@ -421,12 +415,16 @@ export default function App() {
               <Icon name="map" />
             </button>
           )}
-          <button className="round" onClick={() => setHelp(true)} aria-label="How to play" title="How to play">
-            <Icon name="help" />
-          </button>
-          <button className="round" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute" : "Mute"}>
-            <Icon name={muted ? "soundOff" : "soundOn"} />
-          </button>
+          {!playing && (
+            <>
+              <button className="round" onClick={() => setHelp(true)} aria-label="How to play" title="How to play">
+                <Icon name="help" />
+              </button>
+              <button className="round" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute" : "Mute"}>
+                <Icon name={muted ? "soundOff" : "soundOn"} />
+              </button>
+            </>
+          )}
           {(playing || screen === "hide" || screen === "seek") && (
             <button className="round" onClick={() => backToLobby()} aria-label="Leave" title="Leave">
               <Icon name="close" />
@@ -477,52 +475,20 @@ export default function App() {
           <div className={`crosshair ${screen} ${aim && (screen === "seek" || aim.dist <= REACH) ? "live" : ""}`} />
         </>
       )}
-      {playing && screen === "hide" && !perched && !status?.hopping && (
-        <div className="prompt">
-          {touch ? "Tap a surface to stick to it" : status?.locked ? "Click a surface to stick to it" : "Click the room to look around"}
-        </div>
-      )}
+      {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && <div className="prompt">Click to look around</div>}
+      {playing && touch && showKeys && screen === "hide" && !perched && <div className="prompt">Tap a surface to hide on it</div>}
       {playing && !touch && status?.climbing && (
         <div className="keys">
-          <span>
-            <Key k="Space" /> climb · let go to hang
-          </span>
-          <span>
-            <Key k="A" />
-            <Key k="D" /> sideways
-          </span>
-          <span>
-            <Key k="S" /> drop
-          </span>
-          {screen === "hide" && (
-            <span>
-              <Key k="E" /> hide on this wall
-            </span>
-          )}
+          <Key k="Space" /> up <Key k="S" /> drop <Key k="A" />
+          <Key k="D" /> sideways{screen === "hide" && <> <Key k="E" /> hide here</>}
         </div>
       )}
-      {playing && !touch && showKeys && !perched && !status?.climbing && (
+      {playing && !touch && showKeys && status?.locked && !perched && !status?.climbing && (
         <div className="keys">
-          <span>
-            <Key k="W" />
-            <Key k="A" />
-            <Key k="S" />
-            <Key k="D" /> walk
-          </span>
-          <span>
-            <Key k="Space" /> jump · hold at a wall to climb
-          </span>
-          <span>
-            <Key k="V" /> view
-          </span>
-          {screen === "seek" && (
-            <span>
-              <Key k="E" /> climb
-            </span>
-          )}
-          <span>
-            <Key k="Esc" /> free mouse
-          </span>
+          <Key k="W" />
+          <Key k="A" />
+          <Key k="S" />
+          <Key k="D" /> move <Key k="Space" /> jump · climb <Key k="V" /> view{screen === "seek" && <> <Key k="M" /> map</>}
         </div>
       )}
       {playing && touch && !perched && <Stick onMove={(x, y) => room.current?.setStick(x, y)} />}
@@ -751,7 +717,7 @@ function Title(props: {
               <button className="choice hide" disabled={busy || view.roomFull || view.seeds < HIDE_STAKE} onClick={props.onHide}>
                 <Icon name="brush" size={34} />
                 <span className="c-title">Hide</span>
-                <span className="c-sub">{view.roomFull ? "The room is full" : "Stick to a surface, paint yourself"}</span>
+                <span className="c-sub">{view.roomFull ? "The room is full" : "Paint yourself to vanish"}</span>
                 <span className="cost">
                   <Icon name="seed" size={15} /> {HIDE_STAKE}
                 </span>
@@ -760,7 +726,7 @@ function Title(props: {
             <button className="choice seek" disabled={busy || view.othersHiding === 0 || view.seeds < SEEK_COST} onClick={props.onSeek}>
               <Icon name="target" size={34} />
               <span className="c-title">Seek</span>
-              <span className="c-sub">{view.othersHiding === 0 ? "Nobody else is hiding" : `${view.othersHiding} hiding · 5 paint balls`}</span>
+              <span className="c-sub">{view.othersHiding === 0 ? "Nobody is hiding" : `${view.othersHiding} hiding`}</span>
               <span className="cost">
                 <Icon name="seed" size={15} /> {SEEK_COST}
               </span>
@@ -768,17 +734,6 @@ function Title(props: {
           </div>
         )}
 
-        <ol className="how-mini">
-          <li>
-            <img src={img("pose-stand.png")} alt="" /> Walk in
-          </li>
-          <li>
-            <img src={img("pose-star.png")} alt="" /> Stick & paint
-          </li>
-          <li>
-            <img src={img("pose-curl.png")} alt="" /> Stay hidden, earn
-          </li>
-        </ol>
       </section>
 
       <button className="room-widget" onClick={props.onRoom} aria-label="Room activity">
@@ -929,22 +884,16 @@ function ScanSheet(p: {
           </button>
         </div>
         <RoomMap picked={p.picked} result={p.result} notes={p.notes} me={p.me} onZone={p.result ? undefined : p.onZone} />
-        {p.result ? (
-          <p className="muted small">Only you can see these numbers. ? marks your earlier near misses.</p>
-        ) : (
+        {!p.result && (
           <>
-            <p className="muted small">The chain counts who hides there without seeing anyone. Only you get the numbers.</p>
             <button className="btn big scan-go" disabled={p.busy || !p.picked.length || p.seeds < SCAN_COST + SEEK_COST} onClick={p.onScan}>
-              <Icon name="radar" /> Scan {p.picked.length ? p.picked.map((z) => ZONE_NAMES[z]).join(" + ") : "(tap areas)"}
+              <Icon name="radar" /> {p.picked.length ? `Scan ${p.picked.map((z) => ZONE_NAMES[z]).join(" + ")}` : "Tap two areas"}
               <span className="cost">
                 <Icon name="seed" size={15} /> {SCAN_COST}
               </span>
             </button>
           </>
         )}
-        <button className="link-btn" onClick={p.onClose}>
-          Back to throwing
-        </button>
       </div>
     </div>
   );

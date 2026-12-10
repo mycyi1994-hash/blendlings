@@ -125,19 +125,16 @@ export function PaintDock(p: DockProps) {
               p.onPaint();
             }}
           >
-            <Icon name="all" size={16} /> All parts
+            <Icon name="all" size={16} /> All
           </button>
         </div>
       </div>
 
       <div className="dock-go">
-        <div className="poses" role="group" aria-label="Pose (just for show)">
-          {POSES.map((name, i) => (
-            <button key={name} className={look.pose === i ? "on" : ""} onClick={() => p.setPose(i)} title={`${name} (just for show)`} aria-label={name}>
-              <img src={img(`pose-${name.toLowerCase()}.png`)} alt="" />
-            </button>
-          ))}
-        </div>
+        <button className="pose-cycle" onClick={() => p.setPose((look.pose + 1) % POSES.length)} title="Next pose (just for show)" aria-label={`Pose: ${POSES[look.pose]}. Next pose`}>
+          <img src={img(`pose-${POSES[look.pose].toLowerCase()}.png`)} alt="" />
+          <span>Pose</span>
+        </button>
         <button className="btn big go" disabled={p.busy || p.seeds < p.cost} onClick={p.onHide}>
           <Icon name="lock" size={20} /> Hide here
           <span className="cost">

@@ -67,14 +67,6 @@ export function WaitingRoom(props: { load: { k: number; step: string }; title: s
             ))}
           </div>
         )}
-        <div className="w-keys">
-          <span><b>WASD</b> walk</span>
-          <span><b>Shift</b> run</span>
-          <span><b>Space</b> jump · hold at a wall to climb</span>
-          <span><b>E</b> stick to a surface</span>
-          <span><b>M</b> map</span>
-          <span><b>V</b> view</span>
-        </div>
         <p className="w-tip">{tip}</p>
         {loaded && left > 0 && (
           <button className="link-btn w-skip" onClick={props.onEnter}>
