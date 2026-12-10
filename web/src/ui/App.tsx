@@ -1023,7 +1023,9 @@ function Stick({ onMove }: { onMove: (x: number, y: number) => void }) {
       ref={base}
       className="stick"
       onPointerDown={(e) => {
-        (e.target as HTMLElement).setPointerCapture(e.pointerId);
+        try {
+          (e.target as HTMLElement).setPointerCapture(e.pointerId);
+        } catch {}
         move(e);
       }}
       onPointerMove={(e) => knob && move(e)}

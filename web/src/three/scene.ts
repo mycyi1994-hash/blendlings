@@ -714,7 +714,8 @@ export class Room {
     this.play = {
       role,
       avatar,
-      pos: SPAWN.clone(),
+      // stand on whatever is at the spawn (the porch deck is higher than one step), the same rule the level test uses
+      pos: SPAWN.clone().setY(groundAt(SPAWN.x, SPAWN.z, 0.3)),
       yaw: LEVEL.spawn.yaw,
       pitch: -0.08,
       vy: 0,
