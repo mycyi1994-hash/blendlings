@@ -20,11 +20,11 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 
-![Key art: eight Blendlings hide in plain sight, a ninth just got splattered](docs/keyart.jpg)
+![The title screen over the house: hide or seek](docs/screenshots/intro.jpg)
 
-*Key art rendered in Blender Cycles from the game's own room data, furniture and mannequin. Can you spot all nine?*
+![Painted like the sofa, the Blendling melts into it](docs/screenshots/hide-paint.jpg)
 
-![Painting each body part to match the couch, in the paint dock](docs/screenshots/hide-paint.jpg)
+*Painted like the sofa (legs like the seat, the rest like the back), the Blendling melts into it.*
 
 ## Why this game can't exist without FHE
 
@@ -208,6 +208,7 @@ Rules the scripts follow:
   giving itself away with round shading. Poses are animation clips on its armature and cosmetic only.
 - If any model fails to load, the game falls back to built-in shapes.
 
+![Key art: eight Blendlings hide in plain sight in The Atelier, a ninth just got splattered](docs/keyart.jpg)
 ![Close-up: Blendlings curled on the armchair and plastered to the wall](docs/keyart-closeup.jpg)
 ![The cast: six poses, each part painted differently](docs/keyart-cast.jpg)
 
@@ -243,10 +244,10 @@ hide, which is useful for recording demos. `?relaxed` gives five times the time,
 
 | | |
 |---|---|
-| ![Title screen over the live room](docs/screenshots/intro.jpg) | ![Walking in, first person](docs/screenshots/hide-walk.jpg) |
-| ![Stuck to the couch seat, the paint dock opens](docs/screenshots/hide-third.jpg) | ![Painted right, the Blendling melts into the couch](docs/screenshots/hide-paint.jpg) |
-| ![Private scan on the top-down map](docs/screenshots/scan.jpg) | ![Throwing paint balls in third person](docs/screenshots/aim.jpg) |
-| ![Caught: the hider pops out where it hid](docs/screenshots/caught.jpg) | ![Back on the title screen, your hidden Blendling](docs/screenshots/lobby.jpg) |
+| ![Walking into the living room](docs/screenshots/hide-walk.jpg)<br>Walking into the living room | ![Stuck to the sofa seat, the paint dock opens](docs/screenshots/hide-third.jpg)<br>Stuck to the sofa seat, the paint dock opens |
+| ![Back on the title screen, your hidden Blendling](docs/screenshots/lobby.jpg)<br>Hidden, with perfect camouflage | ![What the chain sees: an empty house](docs/screenshots/chain-view.jpg)<br>What the chain sees: an empty house |
+| ![Private scan on the house map](docs/screenshots/scan.jpg)<br>A private scan: two areas, counts only you can read | ![A paint ball on the delivery van](docs/screenshots/aim.jpg)<br>Throwing paint balls |
+| ![Caught: the hider pops out where it hid](docs/screenshots/caught.jpg)<br>Caught: the hider pops out where it hid | ![Climbing the garage wall](docs/screenshots/climb.jpg)<br>Climb any wall |
 
 On a phone: ![Title on a phone](docs/screenshots/phone-title.jpg) ![Paint dock on a phone](docs/screenshots/phone-dock.jpg)
 

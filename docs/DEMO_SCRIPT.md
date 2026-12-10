@@ -17,8 +17,8 @@ This is Blendlings. You paint yourself to vanish, and even the contract can't se
 **0:20 – 1:10 · Hide (wallet A)**
 
 Click Hide. "Two minutes to hide. I'm a little mannequin, and the whole house is the board: the living room, the
-kitchen, the bedrooms, the basement, the garden. I can climb anything." Walk in through the front door, press V for
-third person. Walk to the sofa and click the seat: the Blendling hops on.
+kitchen, the bedrooms, the basement, the garden. I can climb anything." Walk in through the front door (you play
+over the shoulder; V looks through your own eyes). Walk to the sofa and click the seat: the Blendling hops on.
 
 "My legs have to match what I sit on, the seat. My head, torso and arms have to match what's behind me, the back
 rest." Click your own torso and mix its colour and light by eye; *All* copies it to every part, then fix the legs.

@@ -220,7 +220,7 @@ export default function App() {
     setScreen("hide");
     setDrawer(false);
     room.current?.clearMarkers();
-    room.current?.startPlay("hide", l, "first");
+    room.current?.startPlay("hide", l, "third");
   };
   const startSeek = () => {
     setShots([]);
@@ -231,7 +231,7 @@ export default function App() {
     setDrawer(false);
     room.current?.clearMarkers();
     room.current?.clearActors();
-    room.current?.startPlay("seek", SEEKER_LOOK, "first");
+    room.current?.startPlay("seek", SEEKER_LOOK, "third");
   };
   /** Back to the room view; with a spot, the camera flies to it (e.g. to show where you just hid). */
   const backToLobby = (show?: Spot) => {

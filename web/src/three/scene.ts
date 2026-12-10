@@ -713,7 +713,7 @@ export class Room {
 
   // ------------------------------------------------------------ playing as your Blendling
 
-  /** Enter the room as your Blendling, at the door, in first person. */
+  /** Enter the room as your Blendling, at the door, over the shoulder by default (V switches to first person). */
   startPlay(role: Role, look: Look, view: ViewMode = "first") {
     this.endPlay();
     const avatar = this.makeAvatar(look);

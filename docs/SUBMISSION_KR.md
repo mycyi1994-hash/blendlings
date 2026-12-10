@@ -51,10 +51,19 @@
 
 ## X 게시물 초안
 
+본문(링크 1개를 23자로 계산해 278자, 280자 이내). 영상은 X에 직접 첨부하는 게 가장 잘 보여.
+
 > Blendlings 🎨 hide-and-seek where you paint yourself to vanish, and even the chain can't see you.
-> Walk a 3D house as a chubby mannequin, climb anything, stick to any surface, paint head, torso, arms and legs to blend in. Seekers get 5 paint balls.
-> Spots, paint, poses and shots are all encrypted; @zama FHEVM scores your camouflage without ever seeing it. Only a catch is revealed, with a proof.
-> Play: [URL] · Code: [REPO] · Video: [VIDEO] #ZamaDeveloperProgram
+>
+> Spot, paint and pose stay encrypted: @zama FHEVM scores your camouflage and checks every paint ball blind. Only a catch is revealed.
+>
+> [게임 URL] #ZamaDeveloperProgram
+
+답글(264자):
+
+> Walk a 3D house as a tiny mannequin, climb anything, stick to any surface and paint head, torso, arms and legs by eye. Seekers scan two areas privately, then throw 5 paint balls. Live on Sepolia, practice with bots, no wallet needed.
+>
+> Code: [저장소 URL]
 
 ## 남은 리스크
 
