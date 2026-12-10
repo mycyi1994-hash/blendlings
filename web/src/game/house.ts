@@ -65,6 +65,24 @@ function wallBox(center: V3, size: V3, color: string, mat: string): Prop {
 function d(shape: Decor["shape"], center: V3, size: V3, color: string, mat = "paint", axis: Decor["axis"] = "y") {
   decor.push({ shape, center, size, color, mat, axis });
 }
+/** A tilted decor shape (looks only). */
+function dt(shape: Decor["shape"], center: V3, size: V3, rot: V3, color: string, mat = "paint") {
+  decor.push({ shape, center, size, color, mat, rot });
+}
+/** Windows, bumpers, lights and hubcaps for a car whose body is 4.2 long and 1.9 wide (looks only). along: the long
+ *  axis; front: which end the headlights are on; cab: the cab's centre offset along the long axis; wheels: hub centres. */
+function carTrim(cx: number, cz: number, along: "x" | "z", front: 1 | -1, cab: number, wheels: readonly (readonly [number, number])[]) {
+  const at = (l: number, y: number, w: number): V3 => (along === "x" ? [cx + l, y, cz + w] : [cx + w, y, cz + l]);
+  const sz = (l: number, y: number, w: number): V3 => (along === "x" ? [l, y, w] : [w, y, l]);
+  d("box", at(cab, 1.29, 0), sz(2.26, 0.34, 1.5), "#9fc3d6", "glass"); // windscreen and rear window
+  d("box", at(cab, 1.29, 0), sz(1.9, 0.34, 1.74), "#9fc3d6", "glass"); // side windows
+  for (const e of [1, -1]) {
+    d("box", at(e * 2.13, 0.38, 0), sz(0.12, 0.22, 1.95), "#3a3d42", "metal"); // bumpers
+    for (const w of [-0.62, 0.62]) d("box", at(e * 2.11, 0.72, w), sz(0.06, 0.16, 0.34), e === front ? "#fff4c8" : "#d63a3a", "ceramic");
+  }
+  d("box", at(front * 2.11, 0.68, 0), sz(0.05, 0.14, 0.7), "#2b2e33", "metal"); // grille
+  for (const [x, z] of wheels) d("cyl", [x, 0.35, z], [0.36, 0.27, 0.36], "#c9cdd2", "metal", along === "x" ? "z" : "x");
+}
 
 /** Patches on one face of a box, split along u. v: the part of the face to use (0 bottom .. 1 top on walls). */
 function face(b: Prop, side: Side, name: string, paint: Coarse, pattern: Pattern, o: { split?: number; v?: [number, number]; u?: [number, number]; furniture?: boolean } = {}) {
@@ -525,9 +543,9 @@ for (let k = 0; k < 6; k++) d("sphere", [5 + k * 0.35, 0.12, -17.6 + (k % 2) * 0
   face(car, "px", "Red car", col(0, 1), 0, { split: 2 });
   face(car, "nx", "Red car", col(0, 1), 0);
   face(cab, "top", "Red car", col(0, 1), 0);
-  for (const [x, z] of [[-21.45, -13.9], [-19.55, -13.9], [-21.45, -11.1], [-19.55, -11.1]] as const)
-    d("cyl", [x, 0.35, z], [0.7, 0.25, 0.7], "#222", "metal", "x");
-  d("box", [-20.5, 1.27, -12.3], [1.72, 0.4, 2.0], "#9fc3d6", "glass");
+  const garageWheels = [[-21.45, -13.9], [-19.55, -13.9], [-21.45, -11.1], [-19.55, -11.1]] as const;
+  for (const [x, z] of garageWheels) d("cyl", [x, 0.35, z], [0.7, 0.25, 0.7], "#222", "metal", "x");
+  carTrim(-20.5, -12.5, "z", 1, 0.2, garageWheels);
   table(frame(-21.6, -18.0, "pz"), 2.4, 0.7, 0.9, col(2, 1), "Workbench");
   panel("Pegboard", "x", -18.5, 1, -22.8, -20.4, 1.0, 2.0, col(2, 3), 2, 0.2);
   cabinet(frame(-15.9, -15, "nx"), 2.6, 0.5, 2.0, col(3, 1), 1, "Storage boxes", { split: 2, mat: "wood" });
@@ -923,8 +941,9 @@ const UY = -2.6; // underpass floor
     face(body, cz < 30 ? "pz" : "nz", name, paint, 0, { split: 2 });
     face(body, cz < 30 ? "nz" : "pz", name, paint, 0);
     face(cab, "top", name, paint, 0);
-    for (const [dx, dz] of [[-1.4, -0.95], [1.4, -0.95], [-1.4, 0.95], [1.4, 0.95]] as const) d("cyl", [cx + dx, 0.35, cz + dz], [0.7, 0.25, 0.7], "#222", "metal", "z");
-    d("box", [cx - 0.2, 1.27, cz], [2.0, 0.4, 1.72], "#9fc3d6", "glass");
+    const wheels = ([[-1.4, -0.95], [1.4, -0.95], [-1.4, 0.95], [1.4, 0.95]] as const).map(([dx, dz]) => [cx + dx, cz + dz] as const);
+    for (const [x, z] of wheels) d("cyl", [x, 0.35, z], [0.7, 0.25, 0.7], "#222", "metal", "z");
+    carTrim(cx, cz, "x", cz < 30 ? 1 : -1, -0.2, wheels);
   };
   car(-17, 28, col(3, 1), "Yellow car");
   car(13.5, 28, col(10, 1), "Blue car");
@@ -933,7 +952,15 @@ const UY = -2.6; // underpass floor
   const van = solid([-1.5, 1.1, 32], [5, 2.2, 2.1], css(col(10, 3), "Delivery van"), "lacquer");
   face(van, "pz", "Delivery van", col(10, 3), 0, { split: 2 });
   face(van, "nz", "Delivery van", col(10, 3), 0, { split: 2 });
-  for (const [dx, dz] of [[-1.7, -1.05], [1.7, -1.05], [-1.7, 1.05], [1.7, 1.05]] as const) d("cyl", [-1.5 + dx, 0.38, 32 + dz], [0.76, 0.25, 0.76], "#222", "metal", "z");
+  for (const [dx, dz] of [[-1.7, -1.05], [1.7, -1.05], [-1.7, 1.05], [1.7, 1.05]] as const) {
+    d("cyl", [-1.5 + dx, 0.38, 32 + dz], [0.76, 0.25, 0.76], "#222", "metal", "z");
+    d("cyl", [-1.5 + dx, 0.38, 32 + dz], [0.38, 0.27, 0.38], "#c9cdd2", "metal", "z");
+  }
+  d("box", [-4.02, 1.55, 32], [0.06, 0.75, 1.8], "#9fc3d6", "glass"); // windscreen (the van faces -x)
+  for (const e of [1, -1]) {
+    d("box", [-1.5 + e * 2.56, 0.42, 32], [0.12, 0.24, 2.15], "#3a3d42", "metal");
+    for (const w of [-0.75, 0.75]) d("box", [-1.5 + e * 2.53, 0.8, 32 + w], [0.06, 0.18, 0.34], e < 0 ? "#fff4c8" : "#d63a3a", "ceramic");
+  }
   // bus stop on the far pavement
   {
     solid([-9, 1.2, 35.6], [5, 2.4, 0.06], "#cfe6ef", "glass");
@@ -975,19 +1002,39 @@ const UY = -2.6; // underpass floor
   const slide = solid([-21.5, 1.0, 40.5], [1.2, 2.0, 1.2], css(col(0, 2), "Slide tower"), "paint");
   face(slide, "px", "Slide tower", col(0, 2), 0);
   face(slide, "top", "Slide platform", col(3, 2), 1);
-  d("box", [-21.5, 1.0, 38.6], [0.7, 0.06, 2.6], "#f2c14e", "lacquer");
+  {
+    // the chute runs from the platform's edge down to the ground, with rails; a ladder climbs the back
+    const tilt = -Math.atan2(1.85, 3.0);
+    const len = Math.hypot(1.85, 3.0);
+    dt("box", [-21.5, 1.07, 38.4], [0.7, 0.05, len], [tilt, 0, 0], "#f2c14e", "lacquer");
+    for (const x of [-0.37, 0.37]) dt("box", [-21.5 + x, 1.17, 38.4], [0.06, 0.2, len], [tilt, 0, 0], "#e0a92e", "lacquer");
+    for (const x of [-21.8, -21.2]) d("cyl", [x, 1.2, 41.25], [0.07, 2.4, 0.07], "#c0583d", "metal");
+    for (let y = 0.3; y < 2.2; y += 0.35) d("cyl", [-21.5, y, 41.25], [0.05, 0.6, 0.05], "#c0583d", "metal", "x");
+  }
   const frameP = solid([-14, 1.1, 39.8], [3, 0.08, 2], "#5da9e8", "metal");
   face(frameP, "top", "Climbing frame", col(10, 2), 1);
   for (const [x, z] of [[-15.4, 38.9], [-12.6, 38.9], [-15.4, 40.7], [-12.6, 40.7]] as const) d("cyl", [x, 0.55, z], [0.1, 1.1, 0.1], "#5da9e8", "metal");
+  for (const y of [0.4, 0.75]) {
+    for (const z of [38.9, 40.7]) d("cyl", [-14, y, z], [0.06, 2.8, 0.06], "#f2c14e", "metal", "x");
+    for (const x of [-15.4, -12.6]) d("cyl", [x, y, 39.8], [0.06, 1.8, 0.06], "#f2c14e", "metal", "z");
+  }
   const see = solid([-8.5, 0.35, 40], [3.6, 0.12, 0.5], css(col(3, 1), "Seesaw"), "wood");
   face(see, "top", "Seesaw", col(3, 1), 0);
   d("box", [-8.5, 0.15, 40], [0.3, 0.3, 0.3], "#3c4148", "metal");
+  for (const x of [-10.05, -6.95]) {
+    d("cyl", [x, 0.56, 40], [0.05, 0.3, 0.05], "#3c4148", "metal");
+    d("cyl", [x, 0.7, 40], [0.05, 0.36, 0.05], "#3c4148", "metal", "z");
+  }
   rug("Safety mat", -19.5, 37, -16.5, 42, col(1, 1), 0, 2);
   const roundabout = solid([-3.5, 0.15, 39.8], [2.4, 0.3, 2.4], css(col(13, 2), "Roundabout"), "paint");
   face(roundabout, "top", "Roundabout", col(13, 2), 2);
+  d("cyl", [-3.5, 0.62, 39.8], [0.1, 0.64, 0.1], "#3c4148", "metal");
+  for (const ax of ["x", "z"] as const) d("cyl", [-3.5, 0.92, 39.8], [0.05, 1.7, 0.05], "#f2c14e", "metal", ax);
   const sandpit = solid([2.5, 0.15, 40.2], [3, 0.3, 3], css(col(2, 1), "Sandpit boards"), "wood");
   face(sandpit, "top", "Sand", col(3, 3), 2);
   face(sandpit, "nz", "Sandpit boards", col(2, 1), 1);
+  d("cyl", [3.6, 0.42, 41.3], [0.26, 0.24, 0.26], "#e85d5d", "ceramic"); // bucket
+  dt("box", [3.25, 0.34, 41.4], [0.06, 0.04, 0.42], [0, 0.6, 0], "#5da9e8", "ceramic"); // spade
   // woods and campsite (x 6..33)
   for (const [x, z] of [[8, 38], [11.5, 41.5], [15, 37.6], [19.5, 41.6], [25, 38.2], [29.5, 41.4], [31.5, 37.4]] as const) tree(x, z, 1.5, z < 40 ? "nz" : "pz");
   const tent = solid([18, 0.8, 39.4], [3, 1.6, 2.4], css(col(4, 1), "Tent"), "fabric");

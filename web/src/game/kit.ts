@@ -46,7 +46,8 @@ export type Prop = { center: V3; size: V3; color: string; mat?: string };
 /** Shapes that are only for looks (legs, leaves, books…): no collision, never block shots. */
 /** A cylinder runs along axis (y by default; its size is [diameter, length, diameter] before turning). A roof is a
  *  gable along x whose base sits at center.y: size [length, height, depth]. */
-export type Decor = { shape: "box" | "cyl" | "sphere" | "cone" | "roof"; center: V3; size: V3; color: string; mat?: string; axis?: "x" | "y" | "z" };
+/** rot: a tilt in radians about x, y and z, applied before moving the shape to its centre (looks only). */
+export type Decor = { shape: "box" | "cyl" | "sphere" | "cone" | "roof"; center: V3; size: V3; color: string; mat?: string; axis?: "x" | "y" | "z"; rot?: V3 };
 
 export type Zone = { name: string; /** [x0, z0, x1, z1] areas, for the map */ rects: [number, number, number, number][]; /** below ground */ under?: boolean };
 

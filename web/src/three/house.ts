@@ -260,6 +260,7 @@ function decorGeometry(d: Decor) {
       break;
   }
   geo = geo.index ? geo.toNonIndexed() : geo;
+  if (d.rot) geo.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(d.rot[0], d.rot[1], d.rot[2])));
   geo.translate(d.center[0], d.center[1], d.center[2]);
   return geo;
 }
