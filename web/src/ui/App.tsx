@@ -475,7 +475,7 @@ export default function App() {
           <div className={`crosshair ${screen} ${aim && (screen === "seek" || aim.dist <= REACH) ? "live" : ""}`} />
         </>
       )}
-      {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && <div className="prompt">Click to look around</div>}
+      {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && <div className="prompt">{status?.drag ? "Drag to look around" : "Click to look around"}</div>}
       {playing && touch && showKeys && screen === "hide" && !perched && <div className="prompt">Tap a surface to hide on it</div>}
       {playing && !touch && status?.climbing && (
         <div className="keys">
@@ -597,12 +597,7 @@ export default function App() {
       {cipher && screen === "lobby" && <div className="cipher-note">What the chain sees: an empty room. Spots, paint, poses, scans and shots are ciphertext.</div>}
 
       {/* ---------------- system layers */}
-      {busy && (
-        <div className="busy" role="status">
-          <div className="spinner" />
-          <span>{busy.label}</span>
-        </div>
-      )}
+      {busy && <BusyPill label={busy.label} />}
       {error && (
         <div className="toast" onClick={() => setError(null)} role="alert">
           {error}
@@ -992,6 +987,26 @@ function Help({ onClose }: { onClose: () => void }) {
           Got it
         </button>
       </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ waiting for the chain
+
+/** What the chain is doing right now, with a running clock so a long wait never looks frozen. */
+function BusyPill({ label }: { label: string }) {
+  const [t0] = useState(() => Date.now());
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.floor((Date.now() - t0) / 1000);
+  return (
+    <div className="busy" role="status">
+      <div className="spinner" />
+      <span>{label}</span>
+      {s >= 3 && <span className="busy-clock">{s}s</span>}
     </div>
   );
 }

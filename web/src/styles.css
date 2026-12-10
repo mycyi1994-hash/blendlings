@@ -1210,6 +1210,11 @@ kbd.key {
   padding: 8px 12px;
   font-size: 14px;
 }
+.busy-clock {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+  font-size: 0.85em;
+}
 .busy {
   position: fixed;
   left: 50%;

@@ -15,7 +15,8 @@ export type Pick = { patch: number; cell: number };
 export type PlayPick = Pick & { dist: number; flat: boolean };
 export type Role = "hide" | "seek";
 export type ViewMode = "first" | "third";
-export type PlayStatus = { view: ViewMode; locked: boolean; perched: boolean; hopping: boolean; climbing: boolean; aim: PlayPick | null };
+/** drag: the mouse cannot be captured here, so you look around by dragging. */
+export type PlayStatus = { view: ViewMode; locked: boolean; drag: boolean; perched: boolean; hopping: boolean; climbing: boolean; aim: PlayPick | null };
 
 const v3 = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
 const forward = (yaw: number) => new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
@@ -264,13 +265,19 @@ export class Room {
       if (this.play && !this.play.perch && e.pointerType === "mouse" && !this.isLocked() && !this.noLock && el.requestPointerLock) {
         // the first click only captures the mouse
         lockAt = performance.now();
-        Promise.resolve(el.requestPointerLock()).catch(() => (this.noLock = true));
+        Promise.resolve(el.requestPointerLock()).catch(() => {
+          this.noLock = true;
+          this.status(true);
+        });
         down = null;
         return;
       }
       down = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
     });
-    document.addEventListener("pointerlockerror", () => (this.noLock = true));
+    document.addEventListener("pointerlockerror", () => {
+      this.noLock = true;
+      this.status(true);
+    });
     el.addEventListener("pointermove", (e) => {
       if (this.play && down && down.id === e.pointerId && !this.isLocked()) {
         const dx = e.clientX - down.x;
@@ -1176,8 +1183,9 @@ export class Room {
   private status(force: boolean, aim: PlayPick | null = null) {
     const p = this.play;
     if (!p) return;
-    const s: PlayStatus = { view: p.view, locked: this.isLocked(), perched: !!p.perch, hopping: !!p.hop, climbing: !!p.climb, aim };
-    const key = `${s.view}|${s.locked}|${s.perched}|${s.hopping}|${s.climbing}|${aim ? aim.dist <= REACH : "-"}`;
+    const drag = this.noLock || !this.renderer.domElement.requestPointerLock;
+    const s: PlayStatus = { view: p.view, locked: this.isLocked(), drag, perched: !!p.perch, hopping: !!p.hop, climbing: !!p.climb, aim };
+    const key = `${s.view}|${s.locked}|${s.drag}|${s.perched}|${s.hopping}|${s.climbing}|${aim ? aim.dist <= REACH : "-"}`;
     if (!force && key === this.lastStatus) return;
     this.lastStatus = key;
     this.onPlayStatus?.(s);
