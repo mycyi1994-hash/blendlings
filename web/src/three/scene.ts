@@ -4,21 +4,34 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { CELLS, IS_ATELIER, LEVEL, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, cellAt, cellPoint, paintHsl, type Look, type Patch, type V3 } from "../game/room.ts";
+import { GRID, GRID_MAP, IS_ATELIER, LEVEL, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, hidePosAt, paintHsl, tileRect, worldX, worldZ, type Look, type Patch, type V3 } from "../game/room.ts";
 import { Avatar, BODY_H, NEUTRAL_LOOK, loadAvatarModel } from "./avatar.ts";
 import { buildHouse } from "./house.ts";
 import { loadSurfaceMaps, paintTexture, surfaceMaterial } from "./paint.ts";
 
 export { paintTexture } from "./paint.ts";
 
-export type Pick = { patch: number; cell: number };
-export type PlayPick = Pick & { dist: number; flat: boolean };
+/** A point on something in the room (any wall, floor or piece of furniture) and the way that face looks. */
+export type Aim = { point: V3; normal: V3; dist: number };
 export type Role = "hide" | "seek";
 export type ViewMode = "first" | "third";
-/** drag: the mouse cannot be captured here, so you look around by dragging. */
-export type PlayStatus = { view: ViewMode; locked: boolean; drag: boolean; perched: boolean; hopping: boolean; climbing: boolean; aim: PlayPick | null };
+/** drag: the mouse cannot be captured here, so you look around by dragging.
+ *  here: the floor region you would hide on if you settled where you stand (null: stairs, mid-air, on a wall). */
+export type PlayStatus = {
+  view: ViewMode;
+  locked: boolean;
+  drag: boolean;
+  perched: boolean;
+  hopping: boolean;
+  climbing: boolean;
+  aim: Aim | null;
+  here: number | null;
+};
 
 const v3 = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
+type Hit = { point: THREE.Vector3; normal: THREE.Vector3 };
+/** Width of a paint splat (m). */
+const SPLAT = 0.55;
 const forward = (yaw: number) => new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -35,29 +48,6 @@ const RUN = 6;
 const CLIMB = 2.6;
 const CLIMB_SIDE = 1.6;
 
-// ---------------------------------------------------------------- where a Blendling sits on a spot
-
-/** World transform of a Blendling hiding on a spot: standing on flat surfaces, clinging to vertical ones. */
-export function spotTransform(patch: Patch, cell: number, pose: number) {
-  const f = v3(patch.facing);
-  const yaw = Math.atan2(f.x, f.z);
-  const q = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
-  if (patch.flat) return { pos: v3(cellPoint(patch, cell, 0.004)), quat: q, yaw };
-  const pos = v3(cellPoint(patch, cell, 0.1));
-  if (pose === 5) {
-    // lying flat against the wall, face out
-    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
-    pos.y -= BODY_H * 0.1;
-  } else pos.y = Math.max(0, pos.y - BODY_H * 0.5);
-  return { pos, quat: q, yaw };
-}
-
-function placeAvatar(a: Avatar, patch: Patch, cell: number, pose: number) {
-  const t = spotTransform(patch, cell, pose);
-  a.root.position.copy(t.pos);
-  a.root.quaternion.copy(t.quat);
-}
-
 // ---------------------------------------------------------------- collision with furniture
 
 type Box = { min: THREE.Vector3; max: THREE.Vector3 };
@@ -67,24 +57,24 @@ const SOLIDS: Box[] = (IS_ATELIER ? PROPS.filter((b) => Math.min(b.size[0], b.si
 }));
 // A 2 m grid over the boxes, so each check looks at a handful instead of every box on the map.
 const CELL = 2;
-const GRID = new Map<number, Box[]>();
+const BOXES = new Map<number, Box[]>();
 const cellKey = (i: number, j: number) => i * 100003 + j;
 for (const b of SOLIDS)
   for (let i = Math.floor((b.min.x - 0.5) / CELL); i <= Math.floor((b.max.x + 0.5) / CELL); i++)
     for (let j = Math.floor((b.min.z - 0.5) / CELL); j <= Math.floor((b.max.z + 0.5) / CELL); j++) {
       const k = cellKey(i, j);
-      const list = GRID.get(k);
+      const list = BOXES.get(k);
       if (list) list.push(b);
-      else GRID.set(k, [b]);
+      else BOXES.set(k, [b]);
     }
 const NONE: Box[] = [];
-const near = (x: number, z: number) => GRID.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL))) ?? NONE;
+const near = (x: number, z: number) => BOXES.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL))) ?? NONE;
 /** Every box in the cells a segment's footprint touches (each once). */
 function nearSegment(a: THREE.Vector3, b: THREE.Vector3) {
   const out = new Set<Box>();
   for (let i = Math.floor(Math.min(a.x, b.x) / CELL); i <= Math.floor(Math.max(a.x, b.x) / CELL); i++)
     for (let j = Math.floor(Math.min(a.z, b.z) / CELL); j <= Math.floor(Math.max(a.z, b.z) / CELL); j++)
-      for (const box of GRID.get(cellKey(i, j)) ?? NONE) out.add(box);
+      for (const box of BOXES.get(cellKey(i, j)) ?? NONE) out.add(box);
   return out;
 }
 const B = LEVEL.bounds;
@@ -128,6 +118,23 @@ function solidAt(x: number, y: number, z: number) {
   for (const b of IS_ATELIER ? CLIMBABLE : near(x, z))
     if (x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z && y > b.min.y && y < b.max.y && (!best || b.max.y > best.max.y)) best = b;
   return best;
+}
+/** The highest top you can hop onto from the floor (Space, facing it): tables, beds, benches, workbenches. */
+const LEDGE = 1.5;
+/** A top right in front of you that you can hop onto: higher than a step, at most LEDGE above your feet, with room
+ *  to stand on it and nothing taller in between. */
+function ledgeAhead(pos: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 | null {
+  for (const ahead of [0.15, 0.3, 0.45]) {
+    const x = pos.x + dir.x * (RADIUS + ahead);
+    const z = pos.z + dir.z * (RADIUS + ahead);
+    const top = groundAt(x, z, pos.y + LEDGE);
+    if (top <= pos.y + STEP + 0.02 || top > pos.y + LEDGE) continue;
+    if (blockedAt(x, z, top) || ceilingAt(x, z, top) - top < BODY_H + 0.05) continue;
+    let clear = true;
+    for (let d = 0.05; d < RADIUS + ahead && clear; d += 0.08) clear = !blockedAt(pos.x + dir.x * d, pos.z + dir.z * d, top);
+    if (clear) return new THREE.Vector3(x, top, z);
+  }
+  return null;
 }
 type Wall = { n: THREE.Vector3; face: number };
 /** A wall right in front of you (feet at pos, facing dir): its outward normal and where its face is. */
@@ -179,7 +186,8 @@ type Play = {
   vy: number;
   grounded?: boolean;
   view: ViewMode;
-  perch: (Pick & { pose: number }) | null;
+  /** Hiding where you stood: frozen in a pose, painting yourself against the floor region under you. */
+  perch: { pose: number; surface: Patch } | null;
   /** On a wall: climbing while Space is held, hanging still otherwise. */
   climb: Wall | null;
   hop: { from: THREE.Vector3; to: THREE.Vector3; fromQ: THREE.Quaternion; toQ: THREE.Quaternion; k: number; dur: number; arc: number; done: () => void } | null;
@@ -196,6 +204,8 @@ export class Room {
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
   private patchMeshes: THREE.Mesh[] = [];
+  /** Your hiding spot's catch box, drawn only on your own screen while you paint. */
+  private catchBox: THREE.LineLoop | null = null;
   /** The House: invisible boxes that stop shots (walls, furniture). */
   private blockers: THREE.Object3D | null = null;
   /** Built-in stand-ins (shell and furniture) replaced once the Blender models load. */
@@ -217,14 +227,13 @@ export class Room {
   /** Pointer lock refused (some browsers and embeds): drag to look, click to act, like on touch screens. */
   private noLock = false;
   private lastStatus = "";
-  onPick?: (p: Pick, point: THREE.Vector3) => void;
-  onHover?: (p: Pick | null) => void;
-  /** A click (or tap) on the room while playing: the surface under the crosshair or finger, or null. */
-  onPlayPick?: (p: PlayPick | null) => void;
+  /** A click (or tap) on the room while playing: the point under the crosshair or finger, or null (sky). */
+  onPlayPick?: (p: Aim | null) => void;
+  /** E while hiding: settle where you stand. */
+  onHideHere?: () => void;
   onPlayStatus?: (s: PlayStatus) => void;
   /** A click on your own Blendling while it sits on a spot: the part (0 head, 1 torso, 2 arms, 3 legs). */
   onPartPick?: (part: number) => void;
-  hoverEnabled = false;
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -287,7 +296,6 @@ export class Room {
           this.look(e.movementX * (e.pointerType === "mouse" ? 1 : 1.6), e.movementY * (e.pointerType === "mouse" ? 1 : 1.6));
         }
       }
-      this.handleHover(e);
     });
     el.addEventListener("pointerup", (e) => {
       const was = down;
@@ -302,7 +310,7 @@ export class Room {
         }
         return;
       }
-      if (was && !was.moved) this.handlePick(e);
+      if (was && !was.moved) this.idleSpin = false;
     });
     el.addEventListener("wheel", (e) => {
       if (this.play?.perch && this.play.view === "third") this.play.orbit.dist = THREE.MathUtils.clamp(this.play.orbit.dist * (1 + e.deltaY * 0.001), 0.6, 3.2);
@@ -316,11 +324,6 @@ export class Room {
       if (!this.isLocked() || performance.now() - lockAt < 250) return;
       this.look(cap(e.movementX), cap(e.movementY));
     });
-    el.addEventListener("pointerleave", () => {
-      if (this.play) return;
-      this.hoverMarker.visible = false;
-      this.onHover?.(null);
-    });
 
     const MOVE_KEYS = ["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "q", "e", "shift", " "];
     const onKey = (e: KeyboardEvent, isDown: boolean) => {
@@ -331,7 +334,7 @@ export class Room {
         e.preventDefault();
         this.jump();
       }
-      if (isDown && this.play && k === "e" && !e.repeat) this.hopToAim();
+      if (isDown && this.play && k === "e" && !e.repeat) this.useKey();
       if (!MOVE_KEYS.includes(k)) return;
       if (isDown) {
         this.keys.add(k);
@@ -551,6 +554,10 @@ export class Room {
       mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, vv, n));
       mesh.position.copy(v3(p.center));
       mesh.receiveShadow = true;
+      // floors sit a hair above the house's own floor and rugs a hair above them: pull each layer forward in depth
+      const m = mesh.material as THREE.Material;
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = m.polygonOffsetUnits = p.ground ? -1 : -2;
       if (spot) {
         mesh.userData.patch = p.id;
         this.patchMeshes.push(mesh);
@@ -735,7 +742,6 @@ export class Room {
     };
     this.controls.enabled = false;
     this.idleSpin = false;
-    this.hoverEnabled = true;
     this.camFollowSet = false;
     this.status(true);
   }
@@ -746,6 +752,7 @@ export class Room {
     this.avatars.delete(this.play.avatar);
     this.play = null;
     this.hoverMarker.visible = false;
+    this.setCatchBox(null);
     if (this.isLocked()) document.exitPointerLock();
     // hand the camera back to the orbit view where we stand
     const dir = new THREE.Vector3();
@@ -772,10 +779,7 @@ export class Room {
     const p = this.play;
     if (!p) return;
     p.avatar.setPose(pose);
-    if (p.perch) {
-      p.perch.pose = pose;
-      placeAvatar(p.avatar, PATCHES[p.perch.patch], p.perch.cell, pose);
-    }
+    if (p.perch) p.perch.pose = pose;
   }
   highlightPart(part: number) {
     this.play?.avatar.highlight(part);
@@ -836,6 +840,17 @@ export class Room {
     if (!p || p.hop) return;
     if (p.perch) return this.leavePerch();
     if (p.climb) return;
+    // facing a table, a bed or a bench: hop onto it
+    const ledge = p.grounded ? ledgeAhead(p.pos, forward(p.yaw)) : null;
+    if (ledge) {
+      const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
+      this.startHop(ledge, q, () => {
+        p.pos.copy(ledge);
+        p.vy = 0;
+        p.grounded = true;
+      });
+      return;
+    }
     const w = wallAhead(p.pos, forward(p.yaw));
     if (w) return this.grab(w);
     if (p.pos.y - groundAt(p.pos.x, p.pos.z, p.pos.y) < 0.01 && Math.abs(p.vy) < 0.01) p.vy = 3.5;
@@ -916,14 +931,16 @@ export class Room {
     a.quaternion.setFromAxisAngle(UP, Math.atan2(-w.n.x, -w.n.z));
   }
 
-  /** E: hop onto the flat surface under the crosshair (seekers use it to climb furniture for a better view). */
-  private hopToAim() {
+  /** E: hiders settle where they stand; seekers hop onto the flat top under the crosshair, for a better view. */
+  private useKey() {
     const p = this.play;
     if (!p || p.hop) return;
+    if (p.role === "hide") {
+      if (!p.perch) this.onHideHere?.();
+      return;
+    }
     const aim = this.aim();
-    if (!aim || aim.dist > REACH) return;
-    if (p.role === "hide") return this.onPlayPick?.(aim);
-    if (aim.flat) this.standOn(aim);
+    if (aim && aim.dist <= REACH && aim.normal[1] > 0.7) this.standOn(aim.point);
   }
 
   private chest() {
@@ -931,18 +948,20 @@ export class Room {
     return p.avatar.root.position.clone().add(new THREE.Vector3(0, BODY_H * 0.55, 0));
   }
 
-  /** The surface under the crosshair, with its distance from your Blendling. */
-  private aim(): PlayPick | null {
-    const h = this.pickAt(0, 0);
-    return h ? this.withDist(h) : null;
+  /** The point under the crosshair, with its distance from your Blendling. */
+  private aim(): Aim | null {
+    return this.withDist(this.pickAt(0, 0));
   }
-  private withDist(h: Pick & { point: THREE.Vector3 }): PlayPick {
-    return { patch: h.patch, cell: h.cell, flat: PATCHES[h.patch].flat, dist: this.play ? h.point.distanceTo(this.chest()) : 0 };
+  private withDist(h: Hit | null): Aim | null {
+    if (!h) return null;
+    return { point: h.point.toArray() as V3, normal: h.normal.toArray() as V3, dist: this.play ? h.point.distanceTo(this.chest()) : 0 };
   }
 
-  private playPick(h: (Pick & { point: THREE.Vector3 }) | null) {
-    if (!this.play || this.play.hop) return;
-    this.onPlayPick?.(h ? this.withDist(h) : null);
+  private playPick(h: Hit | null) {
+    const p = this.play;
+    if (!p || p.hop) return;
+    // hiders hide with E or the Hide button: a click is only for looking around
+    if (p.role === "seek") this.onPlayPick?.(this.withDist(h));
   }
 
   private startHop(toPos: THREE.Vector3, toQ: THREE.Quaternion, done: () => void) {
@@ -958,68 +977,77 @@ export class Room {
     this.status(true);
   }
 
-  /** Hop onto a spot and stay there (hiders). */
-  perchAt(s: Pick, pose: number) {
+  /** Where your feet are, if you could hide there: standing (not climbing, jumping or hopping) on a floor region. */
+  hereSpot() {
     const p = this.play;
-    if (!p) return;
-    const patch = PATCHES[s.patch];
-    const t = spotTransform(patch, s.cell, pose);
+    if (!p || p.hop || p.climb || !p.grounded) return null;
+    return hidePosAt(p.pos.x, p.pos.y, p.pos.z);
+  }
+
+  /** Hide where you stand: freeze in a pose and paint yourself against the floor region under you. */
+  settle(pose: number, surface: Patch) {
+    const p = this.play;
+    if (!p || p.perch || p.hop) return;
     if (this.isLocked()) document.exitPointerLock();
-    this.startHop(t.pos, t.quat, () => {
-      p.perch = { ...s, pose };
-      p.avatar.setPose(pose);
-      p.avatar.setCamouflage(patch);
-      p.orbit = { yaw: t.yaw, pitch: 0.3, dist: 1.7 };
-      // painting needs to see yourself against the surface
-      if (p.view === "first") {
-        p.view = "third";
-        p.backToFirst = true;
-      }
-      p.yaw = t.yaw + Math.PI;
-      p.pitch = -0.1;
-    });
+    p.perch = { pose, surface };
+    p.avatar.setMoving(0);
+    p.avatar.setPose(pose);
+    p.avatar.setCamouflage(surface);
+    // painting needs to see yourself against the floor: the camera swings up behind you
+    p.orbit = { yaw: p.yaw, pitch: 0.45, dist: 1.8 };
+    if (p.view === "first") {
+      p.view = "third";
+      p.backToFirst = true;
+    }
+    this.status(true);
   }
 
   /** Hop onto a flat surface and keep walking from there (seekers). */
-  standOn(s: Pick) {
+  standOn(at: V3) {
     const p = this.play;
     if (!p) return;
-    const pos = v3(cellPoint(PATCHES[s.patch], s.cell, 0.004));
+    const pos = v3(at);
     const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
     this.startHop(pos, q, () => {
       p.pos.copy(pos);
       p.vy = 0;
+      p.grounded = true;
     });
   }
 
-  /** Climb down from a spot and walk again. */
+  /** Stand up and walk again. */
   leavePerch() {
     const p = this.play;
     if (!p?.perch) return;
-    const patch = PATCHES[p.perch.patch];
-    const at = v3(cellPoint(patch, p.perch.cell, 0.004));
-    if (!patch.flat) at.add(v3(patch.normal).multiplyScalar(0.45));
-    at.x = clampX(at.x);
-    at.z = clampZ(at.z);
-    at.y = patch.flat ? at.y : groundAt(at.x, at.z, at.y);
-    const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
     p.perch = null;
     p.avatar.setCamouflage(null);
+    p.avatar.setPose(0);
+    this.setCatchBox(null);
     if (p.backToFirst) {
       p.view = "first";
       p.backToFirst = false;
     }
-    this.startHop(at, q, () => {
-      p.pos.copy(at);
-      p.vy = 0;
-      p.avatar.setPose(0);
-    });
+    p.vy = 0;
+    this.status(true);
   }
 
-  /** A paint ball from your Blendling to a spot; it stays as a pending splat until the shots are settled. */
-  throwAt(s: Pick, label: number) {
+  /** Your catch box while you paint: balls landing inside this square find you. Only you see it. */
+  setCatchBox(box: { gx: number; gz: number; y: number; radius: number } | null) {
+    this.catchBox?.removeFromParent();
+    this.catchBox = null;
+    if (!box) return;
+    const x0 = worldX(GRID_MAP, box.gx - box.radius) - GRID / 2;
+    const x1 = worldX(GRID_MAP, box.gx + box.radius) + GRID / 2;
+    const z0 = worldZ(GRID_MAP, box.gz - box.radius) - GRID / 2;
+    const z1 = worldZ(GRID_MAP, box.gz + box.radius) + GRID / 2;
+    this.catchBox = dashedRect(x0, x1, z0, z1, box.y + 0.04, 0xff5d73);
+    this.scene.add(this.catchBox);
+  }
+
+  /** A paint ball from your Blendling to a point; it stays as a pending splat until the shots are settled. */
+  throwAt(at: V3, normal: V3, label: number) {
     const p = this.play;
-    const target = v3(cellPoint(PATCHES[s.patch], s.cell, 0.03));
+    const target = v3(at).addScaledVector(v3(normal), 0.03);
     const from = p ? (p.view === "first" ? this.camera.position.clone().add(new THREE.Vector3(0, -0.12, 0)) : this.chest().add(new THREE.Vector3(0, 0.15, 0))) : this.camera.position.clone();
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xfff4d6, emissiveIntensity: 0.3 }));
     ball.position.copy(from);
@@ -1033,11 +1061,11 @@ export class Room {
       if (k < 1) return true;
       ball.removeFromParent();
       const blob = new THREE.Mesh(splatGeometry(), new THREE.MeshStandardMaterial({ color: 0xfff1cf, roughness: 0.4, transparent: true, opacity: 0.92, depthWrite: false }));
-      this.orientMarker(blob, PATCHES[s.patch], s.cell, 0.02);
+      this.orientMarker(blob, at, normal, 0.02, SPLAT);
       blob.userData.pending = true;
       this.markers.add(blob);
       const tag = labelSprite(String(label), "#1d2b24", "rgba(255,241,207,0.95)");
-      tag.position.copy(v3(cellPoint(PATCHES[s.patch], s.cell, 0.2)));
+      tag.position.copy(v3(at).addScaledVector(v3(normal), 0.2));
       tag.scale.setScalar(0.22);
       tag.userData.pending = true;
       this.markers.add(tag);
@@ -1070,16 +1098,28 @@ export class Room {
     else if (!p.perch) this.walk(dt);
     a.root.visible = p.view === "third";
     this.placeCamera(dt);
-    const aim = this.isLocked() || p.view === "first" || !p.perch ? this.aim() : null;
-    if (aim) {
-      const patch = PATCHES[aim.patch];
-      this.orientMarker(this.hoverMarker, patch, aim.cell, 0.02);
-      const m = this.hoverMarker.material as THREE.MeshBasicMaterial;
-      m.color.setHex(p.role === "seek" ? 0xff5d73 : aim.dist <= REACH ? 0xffd166 : 0x9aa39d);
-      m.opacity = p.role === "hide" && aim.dist > REACH ? 0.45 : 0.9;
-      this.hoverMarker.visible = !p.hop;
+    const m = this.hoverMarker.material as THREE.MeshBasicMaterial;
+    if (p.role === "seek") {
+      // where a ball would land
+      const aim = this.aim();
+      if (aim) {
+        this.orientMarker(this.hoverMarker, aim.point, aim.normal, 0.02, 0.5);
+        m.color.setHex(0xff5d73);
+        m.opacity = 0.9;
+      }
+      this.hoverMarker.visible = !!aim && !p.hop;
+      this.status(false, aim, null);
+      return;
+    }
+    // hiding: a ring at your feet, gold where you can hide
+    const here = p.perch ? null : this.hereSpot();
+    if (!p.perch && !p.hop && !p.climb) {
+      this.orientMarker(this.hoverMarker, [p.pos.x, p.pos.y, p.pos.z], [0, 1, 0], 0.03, 0.55);
+      m.color.setHex(here ? 0xffd166 : 0x9aa39d);
+      m.opacity = here ? 0.9 : 0.45;
+      this.hoverMarker.visible = true;
     } else this.hoverMarker.visible = false;
-    this.status(false, aim);
+    this.status(false, null, here ? here.region : null);
   }
 
   private walk(dt: number) {
@@ -1138,8 +1178,7 @@ export class Room {
     const look = new THREE.Vector3(-Math.sin(p.yaw) * Math.cos(p.pitch), Math.sin(p.pitch), -Math.cos(p.yaw) * Math.cos(p.pitch));
     if (p.perch && !p.hop && p.view === "third") {
       // orbit around yourself to check your paint against the room
-      const patch = PATCHES[p.perch.patch];
-      const c = patch.flat ? a.position.clone().add(new THREE.Vector3(0, BODY_H * 0.5, 0)) : v3(cellPoint(patch, p.perch.cell, 0.1));
+      const c = a.position.clone().add(new THREE.Vector3(0, BODY_H * 0.5, 0));
       const o = p.orbit;
       const want = c.clone().add(new THREE.Vector3(Math.sin(o.yaw) * Math.cos(o.pitch), Math.sin(o.pitch), Math.cos(o.yaw) * Math.cos(o.pitch)).multiplyScalar(o.dist));
       cam.position.lerp(clipCamera(c, want), Math.min(1, dt * 10));
@@ -1174,18 +1213,15 @@ export class Room {
   private camDist = 1.4;
 
   private perchEye() {
-    const p = this.play!;
-    const patch = PATCHES[p.perch!.patch];
-    if (patch.flat) return p.avatar.root.position.clone().add(new THREE.Vector3(0, EYE, 0));
-    return v3(cellPoint(patch, p.perch!.cell, 0.22)).add(new THREE.Vector3(0, BODY_H * 0.3, 0));
+    return this.play!.avatar.root.position.clone().add(new THREE.Vector3(0, EYE, 0));
   }
 
-  private status(force: boolean, aim: PlayPick | null = null) {
+  private status(force: boolean, aim: Aim | null = null, here: number | null = null) {
     const p = this.play;
     if (!p) return;
     const drag = this.noLock || !this.renderer.domElement.requestPointerLock;
-    const s: PlayStatus = { view: p.view, locked: this.isLocked(), drag, perched: !!p.perch, hopping: !!p.hop, climbing: !!p.climb, aim };
-    const key = `${s.view}|${s.locked}|${s.drag}|${s.perched}|${s.hopping}|${s.climbing}|${aim ? aim.dist <= REACH : "-"}`;
+    const s: PlayStatus = { view: p.view, locked: this.isLocked(), drag, perched: !!p.perch, hopping: !!p.hop, climbing: !!p.climb, aim, here };
+    const key = `${s.view}|${s.locked}|${s.drag}|${s.perched}|${s.hopping}|${s.climbing}|${aim ? aim.dist <= REACH : "-"}|${here}`;
     if (!force && key === this.lastStatus) return;
     this.lastStatus = key;
     this.onPlayStatus?.(s);
@@ -1224,7 +1260,7 @@ export class Room {
       const old = this.play.avatar;
       const fresh = this.makeAvatar(old.look);
       fresh.setPose(old.look.pose);
-      if (this.play.perch) fresh.setCamouflage(PATCHES[this.play.perch.patch]);
+      if (this.play.perch) fresh.setCamouflage(this.play.perch.surface);
       fresh.root.position.copy(old.root.position);
       fresh.root.quaternion.copy(old.root.quaternion);
       this.scene.add(fresh.root);
@@ -1241,62 +1277,43 @@ export class Room {
     return a;
   }
 
-  private pick(e: PointerEvent): (Pick & { point: THREE.Vector3 }) | null {
+  private pick(e: PointerEvent): Hit | null {
     if (this.isLocked()) return this.pickAt(0, 0);
     const r = this.renderer.domElement.getBoundingClientRect();
     return this.pickAt(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   }
 
-  private pickAt(nx: number, ny: number): (Pick & { point: THREE.Vector3 }) | null {
+  /** The first thing under the screen point: a floor, a rug, a wall, a piece of furniture. Null for the sky. */
+  private pickAt(nx: number, ny: number): Hit | null {
     this.pointer.set(nx, ny);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const own = this.play?.avatar.root;
     const hits = this.blockers ? this.raycaster.intersectObjects([...this.patchMeshes, this.blockers], false) : this.raycaster.intersectObjects(this.scene.children, true);
     for (const h of hits) {
       const o = h.object;
-      if (o.userData.decor || o === this.hoverMarker || isDescendant(o, this.markers) || isDescendant(o, this.actors) || isDescendant(o, this.notes)) continue;
+      if (o.userData.decor || o === this.hoverMarker || o === this.catchBox || isDescendant(o, this.markers) || isDescendant(o, this.actors) || isDescendant(o, this.notes)) continue;
       if (own && isDescendant(o, own)) continue;
       if (h.distance < 0.05) continue;
-      const id = o.userData.patch;
-      if (id === undefined) return null; // a prop body or the shell blocks the view
-      const patch = PATCHES[id];
-      return { patch: id, cell: cellAt(patch, [h.point.x, h.point.y, h.point.z]), point: h.point };
+      const normal = h.face ? h.face.normal.clone().transformDirection(o.matrixWorld) : UP.clone();
+      if (normal.dot(this.raycaster.ray.direction) > 0) normal.negate();
+      return { point: h.point.clone(), normal };
     }
     return null;
   }
 
-  private handlePick(e: PointerEvent) {
-    this.idleSpin = false;
-    const p = this.pick(e);
-    if (p) this.onPick?.({ patch: p.patch, cell: p.cell }, p.point);
-  }
-
-  private handleHover(e: PointerEvent) {
-    if (!this.hoverEnabled || this.play || this.isLocked()) return;
-    const p = this.pick(e);
-    if (!p) {
-      this.hoverMarker.visible = false;
-      this.onHover?.(null);
-      return;
-    }
-    const patch = PATCHES[p.patch];
-    this.orientMarker(this.hoverMarker, patch, p.cell, 0.02);
-    this.hoverMarker.visible = true;
-    this.onHover?.({ patch: p.patch, cell: p.cell });
-  }
-
-  private orientMarker(m: THREE.Object3D, patch: Patch, cell: number, lift: number) {
-    const size = Math.min(patch.hu, patch.hv) * (2 / CELLS);
-    m.position.copy(v3(cellPoint(patch, cell, lift)));
-    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), v3(patch.normal));
-    m.scale.setScalar(Math.max(size * 1.1, 0.25));
+  /** Lays a flat marker on a face: a ring, a splat. size is its width in metres. */
+  private orientMarker(m: THREE.Object3D, at: V3, normal: V3, lift: number, size: number) {
+    const n = v3(normal);
+    m.position.copy(v3(at)).addScaledVector(n, lift);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+    m.scale.setScalar(size);
   }
 
   // ------------------------------------------------------------ public API
 
-  /** Screen position (CSS px, relative to the canvas) of a patch cell. Used by tests and the x-ray view. */
-  project(patch: number, cell: number) {
-    const v = v3(cellPoint(PATCHES[patch], cell, 0.02)).project(this.camera);
+  /** Screen position (CSS px, relative to the canvas) of a point. Used by tests. */
+  project(at: V3) {
+    const v = v3(at).project(this.camera);
     const r = this.renderer.domElement.getBoundingClientRect();
     return { x: ((v.x + 1) / 2) * r.width, y: ((1 - v.y) / 2) * r.height };
   }
@@ -1307,17 +1324,18 @@ export class Room {
     if (!p) return;
     p.perch = null;
     p.hop = null;
+    p.climb = null;
     p.pos.set(x, groundAt(x, z, y), z);
+    p.vy = 0;
     p.yaw = yaw;
     p.pitch = pitch;
   }
-  /** Test hook: aim the crosshair at a spot from where you stand. */
-  lookAtSpot(patch: number, cell: number) {
+  /** Test hook: aim the crosshair at a point from where you stand. */
+  lookAtPoint(at: V3) {
     const p = this.play;
     if (!p) return;
-    const t = v3(cellPoint(PATCHES[patch], cell, 0.02));
     const eye = p.view === "first" ? p.pos.clone().add(new THREE.Vector3(0, EYE, 0)) : this.camera.position.clone();
-    const d = t.sub(eye);
+    const d = v3(at).sub(eye);
     p.yaw = Math.atan2(-d.x, -d.z);
     p.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
   }
@@ -1340,11 +1358,13 @@ export class Room {
     this.actors.clear();
   }
 
-  /** A Blendling on its spot: yours in the lobby, revealed catches, or bots in x-ray. */
-  addActor(look: Look, patch: number, cell: number, opts: { pop?: boolean; glow?: boolean; wave?: boolean } = {}) {
+  /** A Blendling where it hides: yours in the lobby, revealed catches, or bots in x-ray. */
+  addActor(look: Look, at: V3, surface: Patch, opts: { pop?: boolean; glow?: boolean; wave?: boolean; yaw?: number } = {}) {
     const a = this.makeAvatar(look);
-    placeAvatar(a, PATCHES[patch], cell, look.pose);
-    a.setCamouflage(PATCHES[patch]);
+    a.root.position.set(...at);
+    a.root.quaternion.setFromAxisAngle(UP, opts.yaw ?? 0);
+    a.setPose(look.pose);
+    a.setCamouflage(surface);
     a.root.userData.avatar = a;
     if (opts.glow) {
       const ring = new THREE.Mesh(
@@ -1390,42 +1410,35 @@ export class Room {
     }
   }
 
-  /** The seeker's private memory: earlier misses and rustles, drawn only on their own screen. */
-  setNotes(notes: { patch: number; cell: number; kind: "miss" | "rustle" }[]) {
+  /** The seeker's private memory: earlier misses and rustles, drawn only on their own screen. A rustle outlines the
+   *  8 m square the ball landed in: somebody hides in that square. */
+  setNotes(notes: { gx: number; gz: number; y: number; kind: "miss" | "rustle" }[]) {
     this.notes.clear();
-    const rustled = new Set<number>();
+    const tiles = new Set<string>();
     for (const n of notes) {
-      const p = PATCHES[n.patch];
-      if (n.kind === "rustle" && !rustled.has(n.patch)) {
-        rustled.add(n.patch);
-        const outline = new THREE.LineLoop(
-          new THREE.BufferGeometry().setFromPoints(
-            [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) =>
-              v3(p.center).add(v3(p.u).multiplyScalar(a * p.hu * 0.97)).add(v3(p.v).multiplyScalar(b * p.hv * 0.97)).add(v3(p.normal).multiplyScalar(0.015)),
-            ),
-          ),
-          new THREE.LineDashedMaterial({ color: 0x9be7ff, dashSize: 0.12, gapSize: 0.08, depthTest: false, transparent: true }),
-        );
-        outline.computeLineDistances();
-        outline.renderOrder = 8;
-        this.notes.add(outline);
+      if (n.kind === "rustle") {
+        const t = tileRect(n.gx, n.gz);
+        const key = t.join(",");
+        if (!tiles.has(key)) {
+          tiles.add(key);
+          this.notes.add(dashedRect(t[0], t[1], t[2], t[3], n.y + 0.05, 0x9be7ff));
+        }
       }
       const mark = labelSprite(n.kind === "rustle" ? "?" : "×", n.kind === "rustle" ? "#9be7ff" : "#bbbbbb");
-      mark.position.copy(v3(cellPoint(p, n.cell, 0.12)));
-      mark.scale.setScalar(0.22);
+      mark.position.set(worldX(GRID_MAP, n.gx), n.y + 0.3, worldZ(GRID_MAP, n.gz));
+      mark.scale.setScalar(0.3);
       (mark.material as THREE.SpriteMaterial).opacity = n.kind === "rustle" ? 0.95 : 0.6;
       this.notes.add(mark);
     }
   }
 
-  /** Turns the pending splats into results: gold = caught, blue = rustle (someone hides on that surface), red = miss. */
-  settleShots(shots: Pick[], kinds: ("hit" | "rustle" | "miss")[]) {
+  /** Turns the pending splats into results: gold = caught, blue = rustle (someone hides in that 8 m square), red = miss. */
+  settleShots(shots: { at: V3; normal: V3 }[], kinds: ("hit" | "rustle" | "miss")[]) {
     this.clearMarkers();
     shots.forEach((s, k) => {
       const color = kinds[k] === "hit" ? 0xffd166 : kinds[k] === "rustle" ? 0x9be7ff : 0xff5d73;
-      const p = PATCHES[s.patch];
       const blob = new THREE.Mesh(splatGeometry(), new THREE.MeshStandardMaterial({ color, roughness: 0.4, transparent: true, opacity: 0.95, depthWrite: false }));
-      this.orientMarker(blob, p, s.cell, 0.02 + k * 0.001);
+      this.orientMarker(blob, s.at, s.normal, 0.02 + k * 0.001, SPLAT);
       const full = blob.scale.x * (kinds[k] === "miss" ? 1 : 1.3);
       blob.scale.setScalar(0.001);
       this.markers.add(blob);
@@ -1437,7 +1450,7 @@ export class Room {
         blob.scale.setScalar(Math.max(0.001, full * (e + Math.sin(e * Math.PI) * 0.3)));
         if (e >= 1 && kinds[k] === "rustle") {
           const spark = labelSprite("?", "#9be7ff");
-          spark.position.copy(v3(cellPoint(p, s.cell, 0.35)));
+          spark.position.copy(v3(s.at).addScaledVector(v3(s.normal), 0.35));
           this.markers.add(spark);
         }
         return e < 1;
@@ -1446,10 +1459,9 @@ export class Room {
   }
 
   /** Paint splat, animated in from the camera. kind: hit, rustle or miss. */
-  splat(patch: number, cell: number, kind: "hit" | "rustle" | "miss", delayMs = 0) {
+  splat(at: V3, kind: "hit" | "rustle" | "miss", delayMs = 0) {
     const color = kind === "hit" ? 0xffd166 : kind === "rustle" ? 0x9be7ff : 0xff5d73;
-    const p = PATCHES[patch];
-    const target = v3(cellPoint(p, cell, 0.03));
+    const target = v3(at).add(new THREE.Vector3(0, 0.03, 0));
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.4 }));
     const from = this.camera.position.clone().add(new THREE.Vector3(0, -0.3, 0));
     ball.position.copy(from);
@@ -1471,12 +1483,11 @@ export class Room {
           splatGeometry(),
           new THREE.MeshStandardMaterial({ color, roughness: 0.4, transparent: true, opacity: kind === "miss" ? 0.75 : 0.95, depthWrite: false }),
         );
-        this.orientMarker(blob, p, cell, 0.02);
-        blob.scale.multiplyScalar(kind === "miss" ? 1 : 1.3);
+        this.orientMarker(blob, at, [0, 1, 0], 0.02, SPLAT * (kind === "miss" ? 1 : 1.3));
         this.markers.add(blob);
         if (kind === "rustle") {
           const spark = labelSprite("?", "#9be7ff");
-          spark.position.copy(v3(cellPoint(p, cell, 0.35)));
+          spark.position.copy(target).add(new THREE.Vector3(0, 0.35, 0));
           this.markers.add(spark);
         }
       }
@@ -1484,39 +1495,16 @@ export class Room {
     });
   }
 
-  /** Smoothly frame a patch cell. */
-  focus(patch: number, cell: number, distance = 2.2) {
+  /** Smoothly frame a point on the floor (a hider), from the side the camera is already on. */
+  focus(at: V3, distance = 2.2) {
     this.idleSpin = false;
-    const p = PATCHES[patch];
-    const target = v3(cellPoint(p, cell));
-    const n = v3(p.normal);
-    let eye: THREE.Vector3;
-    if (IS_ATELIER) {
-      const toCenter = new THREE.Vector3(-target.x, 0, -target.z).normalize().multiplyScalar(distance * 0.6);
-      eye = target.clone().add(n.clone().multiplyScalar(distance * 0.8)).add(toCenter).add(new THREE.Vector3(0, distance * 0.5, 0));
-      eye.x = THREE.MathUtils.clamp(eye.x, -4.6, 4.6);
-      eye.z = THREE.MathUtils.clamp(eye.z, -4.6, 4.6);
-      for (const b of PROPS) {
-        const inside = [0, 2].every((k) => Math.abs(eye.getComponent(k) - b.center[k]) < b.size[k] / 2 + 0.2);
-        if (inside) eye.y = Math.max(eye.y, b.center[1] + b.size[1] / 2 + 0.6);
-      }
-      eye.y = THREE.MathUtils.clamp(eye.y, 0.4, 3.6);
-    } else {
-      // in front of the spot, a little above, never through a wall
-      const f = v3(p.facing);
-      const want = target.clone().add(f.multiplyScalar(distance * 0.95)).add(n.clone().setY(0).multiplyScalar(distance * 0.3)).add(new THREE.Vector3(0, distance * 0.55, 0));
-      eye = clipCamera(target.clone().add(new THREE.Vector3(0, 0.25, 0)), want);
-    }
-    const fromEye = this.camera.position.clone();
-    const fromTarget = this.controls.target.clone();
-    const start = performance.now();
-    this.animations.push(() => {
-      const k = Math.min(1, (performance.now() - start) / 900);
-      const e = 1 - Math.pow(1 - k, 3);
-      this.camera.position.lerpVectors(fromEye, eye, e);
-      this.controls.target.lerpVectors(fromTarget, target, e);
-      return k < 1;
-    });
+    const target = v3(at).add(new THREE.Vector3(0, 0.25, 0));
+    const away = this.camera.position.clone().sub(target).setY(0);
+    if (away.lengthSq() < 1e-4) away.set(0, 0, 1);
+    away.normalize();
+    const want = target.clone().addScaledVector(away, distance * 0.95).add(new THREE.Vector3(0, distance * 0.6, 0));
+    const eye = IS_ATELIER ? want : clipCamera(target, want);
+    this.focusPoint(eye, target);
   }
 
   overview() {
@@ -1543,6 +1531,17 @@ export class Room {
     this.markers.visible = !on;
     this.notes.visible = !on;
   }
+}
+
+/** A dashed outline on the floor, seen through everything (catch boxes, rustle squares). */
+function dashedRect(x0: number, x1: number, z0: number, z1: number, y: number, color: number) {
+  const line = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x0, y, z0), new THREE.Vector3(x1, y, z0), new THREE.Vector3(x1, y, z1), new THREE.Vector3(x0, y, z1)]),
+    new THREE.LineDashedMaterial({ color, dashSize: 0.25, gapSize: 0.15, depthTest: false, transparent: true }),
+  );
+  line.computeLineDistances();
+  line.renderOrder = 8;
+  return line;
 }
 
 function isDescendant(o: THREE.Object3D, root: THREE.Object3D) {

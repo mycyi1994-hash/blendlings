@@ -1,6 +1,7 @@
-// The paint dock: shown while you sit on a spot. Pick a part (on the diagram or on your 3D body), mix its colour
+// The paint dock: shown once you settle to hide. Pick a part (on the diagram or on your 3D body), mix its colour
 // and light by eye, pick its pattern, strike a pose, hide.
-import { HUES, PARTS, PATTERNS, POSES, SHADES, paintHsl, paintOf, type Look, type Patch } from "../game/room.ts";
+import { useState } from "react";
+import { GRID, HUES, PARTS, PATTERNS, POSES, SHADES, paintHsl, paintOf, type Look, type Patch } from "../game/room.ts";
 import { Icon } from "./icons.tsx";
 
 export const css = (c: number) => {
@@ -47,7 +48,8 @@ export function BodyDiagram({ look, part, onPart, size = 96 }: { look: Look; par
 
 type DockProps = {
   patch: Patch;
-  blocked: boolean;
+  /** Your catch box half-size in grid steps (3, 5 or 7). */
+  radius: number;
   look: Look;
   part: number;
   setPart: (k: number) => void;
@@ -61,8 +63,38 @@ type DockProps = {
   onPaint: () => void;
 };
 
+/** All poses at once: tap one to strike it. */
+export function PosePicker({ pose, onPick, onClose }: { pose: number; onPick: (k: number) => void; onClose: () => void }) {
+  return (
+    <div className="pose-pop" role="dialog" aria-label="Pick a pose">
+      <div className="pose-grid">
+        {POSES.map((name, k) => (
+          <button
+            key={name}
+            className={`pose-card ${pose === k ? "on" : ""}`}
+            onClick={() => {
+              onPick(k);
+              onClose();
+            }}
+            aria-pressed={pose === k}
+          >
+            <img src={img(`pose-${name.toLowerCase()}.png`)} alt="" />
+            <span>{name}</span>
+          </button>
+        ))}
+      </div>
+      <p className="muted small">Just for show: poses never change your score.</p>
+    </div>
+  );
+}
+
+const GRADES: Record<number, { label: string; tone: string }> = { 3: { label: "Perfect", tone: "good" }, 5: { label: "Good", tone: "ok" } };
+
 export function PaintDock(p: DockProps) {
   const { look, part, patch } = p;
+  const [posing, setPosing] = useState(false);
+  const grade = GRADES[p.radius] ?? { label: "Sloppy", tone: "warn" };
+  const reach = (p.radius * GRID).toFixed(1);
   const c = look.paints[part];
   const hue = c >> 3;
   const shade = c & 7;
@@ -100,7 +132,9 @@ export function PaintDock(p: DockProps) {
               <b>Every part</b> like the {surface}
             </span>
           )}
-          {p.blocked && <span className="danger">Inside furniture: any shot here finds you</span>}
+        </div>
+        <div className={`catch-line ${grade.tone}`} title="The red square around you: a paint ball landing inside it finds you">
+          <b>{grade.label}</b> · a ball within {reach} m finds you
         </div>
         <label className="bar">
           <span>Colour</span>
@@ -131,10 +165,11 @@ export function PaintDock(p: DockProps) {
       </div>
 
       <div className="dock-go">
-        <button className="pose-cycle" onClick={() => p.setPose((look.pose + 1) % POSES.length)} title="Next pose (just for show)" aria-label={`Pose: ${POSES[look.pose]}. Next pose`}>
+        <button className={`pose-cycle ${posing ? "on" : ""}`} onClick={() => setPosing(!posing)} title="Pick a pose (just for show)" aria-label={`Pose: ${POSES[look.pose]}. Pick a pose`} aria-expanded={posing}>
           <img src={img(`pose-${POSES[look.pose].toLowerCase()}.png`)} alt="" />
-          <span>Pose</span>
+          <span>{POSES[look.pose]}</span>
         </button>
+        {posing && <PosePicker pose={look.pose} onPick={p.setPose} onClose={() => setPosing(false)} />}
         <button className="btn big go" disabled={p.busy || p.seeds < p.cost} onClick={p.onHide}>
           <Icon name="lock" size={20} /> Hide here
           <span className="cost">

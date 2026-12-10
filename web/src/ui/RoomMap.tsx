@@ -2,9 +2,12 @@
 // The Atelier is one round room split into six slices; The House is a plan of the whole map, with a second view
 // for the underground areas.
 import { useEffect, useState } from "react";
-import { IS_ATELIER, LEVEL, PATCHES, PROPS, ROOM, ZONE_NAMES } from "../game/room.ts";
+import { GRID_MAP, IS_ATELIER, LEVEL, PROPS, ROOM, ZONE_NAMES, worldX, worldZ } from "../game/room.ts";
 
-export type MapNote = { patch: number; kind: "miss" | "rustle" };
+/** A ball the seeker remembers (grid step and height where it landed). */
+export type MapNote = { gx: number; gz: number; y: number; kind: "miss" | "rustle" };
+const noteX = (n: MapNote) => worldX(GRID_MAP, n.gx);
+const noteZ = (n: MapNote) => worldZ(GRID_MAP, n.gz);
 type Props = {
   picked: number[];
   result: { zones: number[]; counts: number[] } | null;
@@ -100,14 +103,11 @@ function AtelierMap({ picked, result, notes, me, onZone }: Props) {
 function Notes({ notes, s }: { notes: MapNote[]; s: number }) {
   return (
     <>
-      {notes.map((n, i) => {
-        const c = PATCHES[n.patch].center;
-        return (
-          <text key={i} className={`map-note ${n.kind}`} x={c[0] + ((i % 3) - 1) * 0.18 * s} y={c[2] + 0.15 * s}>
-            {n.kind === "rustle" ? "?" : "×"}
-          </text>
-        );
-      })}
+      {notes.map((n, i) => (
+        <text key={i} className={`map-note ${n.kind}`} x={noteX(n)} y={noteZ(n) + 0.15 * s}>
+          {n.kind === "rustle" ? "?" : "×"}
+        </text>
+      ))}
     </>
   );
 }
@@ -133,7 +133,7 @@ function HouseMap({ picked, result, notes, me, onZone }: Props) {
   const walls = LEVEL.walls.filter((w) => w.size[1] > 0.9 * S && thin(w) && w.center[1] < 3 * S && onFloor(w, under));
   const props = PROPS.filter((p) => p.size[0] > 0.3 * S && p.size[2] > 0.3 * S && p.center[1] < 2.5 * S && onFloor(p, under));
   const zones = LEVEL.zones.map((zn, z) => ({ zn, z })).filter(({ zn }) => !!zn.under === under);
-  const shownNotes = notes.filter((n) => isUnder(...PATCHES[n.patch].center) === under);
+  const shownNotes = notes.filter((n) => isUnder(noteX(n), n.y, noteZ(n)) === under);
   return (
     <div className="map-wrap">
       {hasUnder && (

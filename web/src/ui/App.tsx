@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HIDE_SECONDS, HIDE_STAKE, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type CaughtInfo, type SeekResult, type Shot } from "../game/engine.ts";
-import { HUES, LEVEL, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, isBlocked, paintOf, type Look } from "../game/room.ts";
+import { HUES, LEVEL, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, camoError, catchRadius, hideWorld, paintOf, shotPosAt, tileOf, wasHit, type HidePos, type Look, type V3 } from "../game/room.ts";
 import { CONTRACT, hasContract } from "../chain/browser.ts";
 import { askWallets, rememberWallet, watchWallets, type Wallet } from "../chain/wallets.ts";
-import { REACH, Room, type PlayPick, type PlayStatus } from "../three/scene.ts";
+import { Room, type Aim, type PlayStatus } from "../three/scene.ts";
 import { NEUTRAL_LOOK, SEEKER_LOOK } from "../three/avatar.ts";
 import { grade, useGame, type Mode, type View } from "./useGame.ts";
 import { isMuted, setMuted, sfx } from "./sfx.ts";
@@ -12,10 +12,15 @@ import { BodyDiagram, PaintDock } from "./PaintDock.tsx";
 import { RoomMap } from "./RoomMap.tsx";
 import { WaitingRoom } from "./WaitingRoom.tsx";
 
-type Note = { patch: number; cell: number; kind: "miss" | "rustle"; at: number };
+/** A ball the seeker remembers: where it landed (grid step and height) and what it found. */
+type Note = { gx: number; gz: number; y: number; kind: "miss" | "rustle"; at: number };
 type Screen = "lobby" | "hide" | "seek" | "results";
 type ScanResult = { zones: number[]; counts: number[] };
-type Spot = { patch: number; cell: number };
+/** Where you settled to hide: the floor region and grid step under your feet. */
+type Spot = HidePos & { y: number };
+/** A paint ball: where it lands on the grid, and the point and face it hit (for the splat). */
+type Throw = Shot & { at: V3; normal: V3 };
+type Kind = "hit" | "rustle" | "miss";
 
 const NOTES_MAX = 24;
 /** ?relaxed gives five times the time (for slow machines, tests and demos). */
@@ -25,7 +30,7 @@ const TINT_PICK = 0xffd166;
 const TINT_WARM = 0xff7a3d;
 const TINT_COLD = 0x5a7fbf;
 
-const where = (p: number) => PATCHES[p].name.toLowerCase();
+const where = (region: number) => PATCHES[region]?.name.toLowerCase() ?? "floor";
 const img = (f: string) => `${import.meta.env.BASE_URL}img/${f}`;
 const copyLook = (l: Look): Look => ({ paints: [...l.paints], patterns: [...l.patterns], pose: l.pose });
 
@@ -67,8 +72,8 @@ export default function App() {
   const [mapOpen, setMapOpen] = useState(false);
   const [scanPick, setScanPick] = useState<number[]>([]);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
-  const [shots, setShots] = useState<Shot[]>([]);
-  const [result, setResult] = useState<{ shots: Shot[]; r: SeekResult } | null>(null);
+  const [shots, setShots] = useState<Throw[]>([]);
+  const [result, setResult] = useState<{ kinds: Kind[]; r: SeekResult } | null>(null);
   const [me, setMe] = useState<{ x: number; y: number; z: number; yaw: number } | null>(null);
   // timer (pauses while the chain is working)
   const [deadline, setDeadline] = useState(0);
@@ -86,7 +91,8 @@ export default function App() {
   const [notes, setNotes] = useState<Note[]>([]);
   useEffect(() => {
     try {
-      setNotes(mode === "practice" ? [] : JSON.parse(localStorage.getItem(notesKey) ?? "[]"));
+      const saved = mode === "practice" ? [] : JSON.parse(localStorage.getItem(notesKey) ?? "[]");
+      setNotes(Array.isArray(saved) ? saved.filter((n) => typeof n?.gx === "number" && typeof n?.gz === "number") : []);
     } catch {
       setNotes([]);
     }
@@ -169,8 +175,8 @@ export default function App() {
     if (screen === "lobby") {
       r.clearMarkers();
       r.clearActors();
-      if (view.mine) r.addActor(view.mine, view.mine.patch, view.mine.cell, { glow: true });
-      for (const x of xray) r.addActor(x, x.patch, x.cell);
+      if (view.mine) r.addActor(view.mine, hideWorld(view.mine), PATCHES[view.mine.region], { glow: true });
+      for (const x of xray) r.addActor(x, hideWorld(x), PATCHES[x.region], { yaw: x.gx + x.gz });
     }
     if (screen === "hide") r.clearActors();
   }, [screen, view.mine, cipher, xray.length, notes, assets, scanPick, scanResult]);
@@ -178,37 +184,46 @@ export default function App() {
   useEffect(() => {
     if (screen === "hide") room.current?.setPlayLook(look);
   }, [look, screen]);
+  // while you paint, your catch box (only on your screen): the better the paint, the smaller it gets
+  const radius = spot ? catchRadius(camoError(PATCHES[spot.region], look)) : 0;
+  useEffect(() => {
+    room.current?.setCatchBox(screen === "hide" && spot && status?.perched ? { ...spot, radius } : null);
+  }, [screen, spot, radius, status?.perched]);
+
+  /** Hide where you stand (E or the Hide button): any floor, rug, lawn or tabletop you stand on. */
+  const hideHere = useCallback(() => {
+    const r = room.current;
+    if (!r || screen !== "hide" || busy) return;
+    const h = r.hereSpot();
+    if (!h) return flash(status?.climbing ? "Let go of the wall first" : "Stand on a floor to hide");
+    r.settle(look.pose, PATCHES[h.region]);
+    setSpot(h);
+    sfx.click();
+  }, [screen, look.pose, busy, status?.climbing]);
 
   const onPlayPick = useCallback(
-    (p: PlayPick | null) => {
+    (p: Aim | null) => {
       const r = room.current!;
-      if (screen === "hide") {
-        if (!p) return flash("Not a hiding surface");
-        if (p.dist > REACH) return flash("Too far. Walk closer");
-        r.perchAt(p, look.pose);
-        setSpot({ patch: p.patch, cell: p.cell });
-        sfx.click();
-      }
-      if (screen === "seek") {
-        if (busy) return;
-        if (!p) return flash("Nobody can hide there");
-        if (shots.length >= SHOTS) return flash("Out of paint. Fire!");
-        r.throwAt(p, shots.length + 1);
-        sfx.mark();
-        sfx.splat(0.35);
-        const next = [...shots, { patch: p.patch, cell: p.cell }];
-        setShots(next);
-        if (next.length >= SHOTS) {
-          r.releaseMouse();
-          flash("Five balls out. Fire!");
-        }
+      if (screen !== "seek" || busy) return;
+      if (!p) return flash("Nothing there to hit");
+      if (shots.length >= SHOTS) return flash("Out of paint. Fire!");
+      r.throwAt(p.point, p.normal, shots.length + 1);
+      sfx.mark();
+      sfx.splat(0.35);
+      const next = [...shots, { ...shotPosAt(...p.point), at: p.point, normal: p.normal }];
+      setShots(next);
+      if (next.length >= SHOTS) {
+        r.releaseMouse();
+        flash("Five balls out. Fire!");
       }
     },
-    [screen, look.pose, shots, busy],
+    [screen, shots, busy],
   );
   useEffect(() => {
-    if (room.current) room.current.onPlayPick = onPlayPick;
-  }, [onPlayPick]);
+    if (!room.current) return;
+    room.current.onPlayPick = onPlayPick;
+    room.current.onHideHere = hideHere;
+  }, [onPlayPick, hideHere]);
 
   // ---- flows
   const startHide = () => {
@@ -233,23 +248,24 @@ export default function App() {
     room.current?.clearActors();
     room.current?.startPlay("seek", SEEKER_LOOK, "third");
   };
-  /** Back to the room view; with a spot, the camera flies to it (e.g. to show where you just hid). */
-  const backToLobby = (show?: Spot) => {
+  /** Back to the room view; with a point, the camera flies to it (e.g. to show where you just hid). */
+  const backToLobby = (show?: V3) => {
     room.current?.endPlay();
     setStatus(null);
     setScreen("lobby");
     setResult(null);
     setMapOpen(false);
-    if (show) room.current?.focus(show.patch, show.cell, 1.8);
+    if (show) room.current?.focus(show, 2.4);
     else room.current?.overview();
   };
 
   const lockIn = async () => {
     if (!spot) return;
+    const { region, gx, gz } = spot;
     try {
-      await actions.hide({ ...spot, ...look });
+      await actions.hide({ region, gx, gz, ...look });
       sfx.lock();
-      backToLobby(spot);
+      backToLobby(hideWorld(spot));
     } catch {
       /* shown */
     }
@@ -279,29 +295,33 @@ export default function App() {
     setMapOpen(false);
     room.current?.releaseMouse();
     try {
-      const r = await actions.seek(fired);
+      const r = await actions.seek(fired.map(({ gx, gz }) => ({ gx, gz })));
       const rm = room.current!;
-      const kinds = fired.map((s, k) => (r.caught.some((c) => c.patch === s.patch) ? "hit" : r.rustles & (1 << k) ? "rustle" : "miss") as "hit" | "rustle" | "miss");
+      const kinds = fired.map((s, k): Kind => (r.caught.some((c) => wasHit(c, s)) ? "hit" : r.rustles & (1 << k) ? "rustle" : "miss"));
       rm.setZones({});
       rm.settleShots(fired, kinds);
       fired.forEach((_, k) => kinds[k] === "rustle" && sfx.rustle(k * 0.35 + 0.2));
       const end = fired.length * 350 + 300;
       if (r.caught.length) sfx.catch(end / 1000);
       else setTimeout(() => sfx.miss(), end);
-      const caughtPatches = new Set(r.caught.map((c) => c.patch));
-      const fresh: Note[] = fired
-        .map((s, k) => ({ ...s, kind: kinds[k], at: Date.now() }))
-        .filter((n): n is Note => n.kind !== "hit" && !caughtPatches.has(n.patch));
-      saveNotes([...fresh, ...notes.filter((n) => !caughtPatches.has(n.patch))].slice(0, NOTES_MAX));
+      // a rustle near someone you just caught was probably them: forget those squares
+      const caughtTiles = new Set(r.caught.map((c) => tileOf(c.gx, c.gz)));
+      const keep = (n: { gx: number; gz: number }) => !caughtTiles.has(tileOf(n.gx, n.gz));
+      const fresh: Note[] = [];
+      fired.forEach((s, k) => {
+        const kind = kinds[k];
+        if (kind !== "hit" && keep(s)) fresh.push({ gx: s.gx, gz: s.gz, y: s.at[1], kind, at: Date.now() });
+      });
+      saveNotes([...fresh, ...notes.filter(keep)].slice(0, NOTES_MAX));
       setTimeout(() => {
-        r.caught.forEach((c) => rm.addActor(c, c.patch, c.cell, { pop: true, glow: true, wave: true }));
+        r.caught.forEach((c) => rm.addActor(c, hideWorld(c), PATCHES[c.region], { pop: true, glow: true, wave: true }));
       }, end);
       setTimeout(() => {
         rm.endPlay();
         setStatus(null);
-        setResult({ shots: fired, r });
+        setResult({ kinds, r });
         setScreen("results");
-        if (r.caught[0]) rm.focus(r.caught[0].patch, r.caught[0].cell, 1.8);
+        if (r.caught[0]) rm.focus(hideWorld(r.caught[0]), 2.4);
       }, end + 900);
     } catch {
       /* shown */
@@ -350,9 +370,10 @@ export default function App() {
     if (!alert || screen !== "lobby" || !room.current) return;
     const r = room.current;
     r.clearActors();
-    r.addActor(alert.hider, alert.hider.patch, alert.hider.cell, { wave: true });
-    r.splat(alert.hider.patch, alert.hider.cell, "hit", 200);
-    r.focus(alert.hider.patch, alert.hider.cell, 1.8);
+    const at = hideWorld(alert.hider);
+    r.addActor(alert.hider, at, PATCHES[alert.hider.region], { wave: true });
+    r.splat(at, "hit", 200);
+    r.focus(at, 2.4);
   }, [alert, screen]);
 
   (window as any).__xray = xray;
@@ -360,8 +381,9 @@ export default function App() {
   const playing = (screen === "hide" || screen === "seek") && !!status;
   const perched = !!status?.perched;
   const aim = status?.aim ?? null;
-  // sitting on a spot you paint (and tap another surface to hop there); no crosshair over the paint dock
-  const showCross = playing && !perched && !mapOpen;
+  // seekers aim with a crosshair; hiders just walk and settle where they stand
+  const showCross = playing && screen === "seek" && !mapOpen;
+  const here = status?.here ?? null;
   const toggleMute = () => {
     setMuted(!muted);
     setMutedState(!muted);
@@ -463,7 +485,7 @@ export default function App() {
               .catch(() => {})
           }
           onResolve={() => actions.resolvePending().catch(() => {})}
-          onShowMine={() => view.mine && room.current?.focus(view.mine.patch, view.mine.cell, 1.8)}
+          onShowMine={() => view.mine && room.current?.focus(hideWorld(view.mine), 2.4)}
           onRoom={() => setDrawer(true)}
         />
       )}
@@ -472,15 +494,27 @@ export default function App() {
       {hint && <div className="toast-hint">{hint}</div>}
       {showCross && (
         <>
-          <div className={`crosshair ${screen} ${aim && (screen === "seek" || aim.dist <= REACH) ? "live" : ""}`} />
+          <div className={`crosshair ${screen} ${aim ? "live" : ""}`} />
         </>
       )}
       {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && <div className="prompt">{status?.drag ? "Drag to look around" : "Click to look around"}</div>}
-      {playing && touch && showKeys && screen === "hide" && !perched && <div className="prompt">Tap a surface to hide on it</div>}
+      {playing && screen === "hide" && !perched && !status?.hopping && (
+        <button className={`here-chip ${here !== null ? "ok" : ""}`} disabled={here === null} onClick={hideHere}>
+          {here !== null ? (
+            <>
+              {touch ? <Icon name="brush" size={18} /> : <Key k="E" />} Hide on the {where(here)}
+            </>
+          ) : status?.climbing ? (
+            "Let go of the wall to hide"
+          ) : (
+            "Stand on a floor to hide"
+          )}
+        </button>
+      )}
       {playing && !touch && status?.climbing && (
         <div className="keys">
           <Key k="Space" /> up <Key k="S" /> drop <Key k="A" />
-          <Key k="D" /> sideways{screen === "hide" && <> <Key k="E" /> hide here</>}
+          <Key k="D" /> sideways
         </div>
       )}
       {playing && !touch && showKeys && status?.locked && !perched && !status?.climbing && (
@@ -488,7 +522,18 @@ export default function App() {
           <Key k="W" />
           <Key k="A" />
           <Key k="S" />
-          <Key k="D" /> move <Key k="Space" /> jump · climb <Key k="V" /> view{screen === "seek" && <> <Key k="M" /> map</>}
+          <Key k="D" /> move <Key k="Space" /> jump · climb <Key k="V" /> view
+          {screen === "seek" ? (
+            <>
+              {" "}
+              <Key k="M" /> map
+            </>
+          ) : (
+            <>
+              {" "}
+              <Key k="E" /> hide
+            </>
+          )}
         </div>
       )}
       {playing && touch && !perched && <Stick onMove={(x, y) => room.current?.setStick(x, y)} />}
@@ -500,8 +545,8 @@ export default function App() {
 
       {screen === "hide" && perched && spot && (
         <PaintDock
-          patch={PATCHES[spot.patch]}
-          blocked={isBlocked(spot.patch, spot.cell)}
+          patch={PATCHES[spot.region]}
+          radius={radius}
           look={look}
           part={part}
           setPart={(k) => {
@@ -594,7 +639,7 @@ export default function App() {
           onClose={() => setDrawer(false)}
         />
       )}
-      {cipher && screen === "lobby" && <div className="cipher-note">What the chain sees: an empty room. Spots, paint, poses, scans and shots are ciphertext.</div>}
+      {cipher && screen === "lobby" && <div className="cipher-note">What the chain sees: an empty room. Positions, paint, poses, scans and shots are ciphertext.</div>}
 
       {/* ---------------- system layers */}
       {busy && <BusyPill label={busy.label} />}
@@ -605,7 +650,7 @@ export default function App() {
       )}
       {alert && screen !== "lobby" && !bannerGone && (
         <div className="alert-banner" onClick={() => setBannerGone(true)}>
-          <Icon name="target" /> {alert.by} found your Blendling on the {where(alert.hider.patch)} · −{alert.bounty}
+          <Icon name="target" /> {alert.by} found your Blendling on the {where(alert.hider.region)} · −{alert.bounty}
         </div>
       )}
       {alert && screen === "lobby" && (
@@ -613,7 +658,7 @@ export default function App() {
           <div className="sheet splash bad" onClick={(e) => e.stopPropagation()}>
             <div className="splash-word">Splat!</div>
             <p>
-              {alert.by} found you on the {where(alert.hider.patch)} and took <b>{alert.bounty}</b> seeds.
+              {alert.by} found you on the {where(alert.hider.region)} and took <b>{alert.bounty}</b> seeds.
             </p>
             <button className="btn big" onClick={() => setAlert(null)}>
               OK
@@ -695,7 +740,7 @@ function Title(props: {
                 <div className="mine-top">
                   <BodyDiagram look={m} size={44} />
                   <div>
-                    <b>Hiding on the {where(m.patch)}</b>
+                    <b>Hiding on the {where(m.region)}</b>
                     <span className={`badge ${g!.tone}`}>{g!.label} camouflage</span>
                     <span className="bounty">
                       <Icon name="seed" size={15} /> {m.bounty} bounty · {POSES[m.pose] ?? ""}
@@ -912,11 +957,10 @@ function ScanSheet(p: {
 
 // ------------------------------------------------------------------ results
 
-function ResultSplash({ res, onDone }: { res: { shots: Shot[]; r: SeekResult }; onDone: () => void }) {
-  const { r, shots } = res;
+function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult }; onDone: () => void }) {
+  const { r, kinds } = res;
   const total = r.caught.reduce((a, c) => a + c.bounty, 0);
-  const caughtOn = new Set(r.caught.map((c) => c.patch));
-  const rustled = shots.filter((s, k) => r.rustles & (1 << k) && !caughtOn.has(s.patch)).length;
+  const rustled = kinds.filter((k) => k === "rustle").length;
   const hit = r.caught.length > 0;
   return (
     <div className={`sheet splash ${hit ? "good" : "bad"}`} role="status">
@@ -931,7 +975,7 @@ function ResultSplash({ res, onDone }: { res: { shots: Shot[]; r: SeekResult }; 
               <li key={i}>
                 <BodyDiagram look={c} size={30} />
                 <span>
-                  <b>{c.name}</b> on the {where(c.patch)}
+                  <b>{c.name}</b> on the {where(c.region)}
                 </span>
               </li>
             ))}
@@ -942,7 +986,7 @@ function ResultSplash({ res, onDone }: { res: { shots: Shot[]; r: SeekResult }; 
       )}
       {rustled > 0 && (
         <p className="rustle">
-          <b>{rustled}</b> ball{rustled > 1 ? "s" : ""} landed on a surface where someone hides. Marked <b>?</b> on your map.
+          <b>{rustled}</b> ball{rustled > 1 ? "s" : ""} landed in an 8 m square where someone hides. Marked <b>?</b> on your map.
         </p>
       )}
       <button className="btn big" onClick={onDone}>
@@ -978,17 +1022,19 @@ function Help({ onClose }: { onClose: () => void }) {
           </div>
           <div>
             <BodyDiagram look={demo} size={50} />
-            <b>Stick & paint</b>
-            <p>Click any surface. Paint each part by eye: legs like the surface, the rest like what's behind you.</p>
+            <b>Hide anywhere</b>
+            <p>
+              Stop on any floor, rug, lawn or tabletop and press <Key k="E" />. Paint each part by eye: legs like the floor, the rest like what's behind you.
+            </p>
           </div>
           <div>
             <img src={img("pose-crouch.png")} alt="" />
             <b>Seek</b>
-            <p>Scan two areas, throw up to five paint balls, fire. Better paint means they must land closer.</p>
+            <p>Scan two areas, throw up to five paint balls anywhere, fire. Better paint means they must land closer.</p>
           </div>
         </div>
         <p className="muted small">
-          <Icon name="lock" size={14} /> Spots, paint, poses, scans and shots are encrypted in your browser. The contract compares ciphertexts with
+          <Icon name="lock" size={14} /> Positions, paint, poses, scans and shots are encrypted in your browser. The contract compares ciphertexts with
           Zama FHEVM, so nobody, not even the game, knows where anyone is. Only a catch is revealed, with a proof.
         </p>
         <p className="muted small">Not audited, endorsed or operated by Zama. Use at your own risk.</p>

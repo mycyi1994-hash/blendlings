@@ -1,5 +1,5 @@
-// The House, in either version: level sanity (spots, areas, backdrops), every area and spot reachable from the spawn,
-// and bot balance. `house` is the practice map (the whole neighbourhood); `home` is the Sepolia map (the house, its
+// The House, in either version: level sanity (regions, areas, backdrops), every area reachable from the spawn, every
+// place you can walk to has a floor region to hide on, and bot balance. `house` is the practice map (the whole neighbourhood); `home` is the Sepolia map (the house, its
 // basement and garden), which must also match the constants compiled into the contract.
 // Run: node --experimental-strip-types src/game/house.test.ts [house|home]
 import assert from "node:assert/strict";
@@ -9,7 +9,7 @@ const WHICH = process.argv[2] === "home" ? "home" : "house";
 process.env.BLENDLINGS_LEVEL = WHICH;
 const R = await import("./room.ts");
 const E = await import("./engine.ts");
-const { LEVEL, PATCHES, BLOCKED, ZONE_OF, ZONE_NAMES, camoError, catchRadius, perfectLook } = R;
+const { LEVEL, PATCHES, ZONE_OF, ZONE_NAMES, GRID_MAP, camoError, catchRadius, hidePosAt, perfectLook, regionBox } = R;
 
 let passed = 0;
 const it = (name: string, fn: () => void) => {
@@ -18,47 +18,41 @@ const it = (name: string, fn: () => void) => {
   console.log(`  ok  ${name}`);
 };
 
-const AREAS = WHICH === "home" ? { all: 14, under: 2, min: 128, max: 128 } : { all: 22, under: 3, min: 300, max: 420 };
-it(`the ${WHICH} level has ${AREAS.all} areas (${AREAS.under} underground) and ${AREAS.max} spots at most`, () => {
+const AREAS = WHICH === "home" ? { all: 14, under: 2, min: 100, max: 128 } : { all: 22, under: 3, min: 200, max: 420 };
+it(`the ${WHICH} level has ${AREAS.all} areas (${AREAS.under} underground) and ${AREAS.max} regions at most`, () => {
   assert.equal(LEVEL.id, WHICH);
   assert.equal(ZONE_NAMES.length, AREAS.all);
   assert.equal(LEVEL.zones.filter((z) => z.under).length, AREAS.under);
-  assert.ok(PATCHES.length >= AREAS.min && PATCHES.length <= AREAS.max, `${PATCHES.length} spots`);
+  assert.ok(PATCHES.length >= AREAS.min && PATCHES.length <= AREAS.max, `${PATCHES.length} regions`);
   PATCHES.forEach((p, i) => assert.equal(p.id, i));
-  for (let i = 1; i < PATCHES.length; i++) assert.ok(ZONE_OF[i] >= ZONE_OF[i - 1], "spots are numbered area by area");
-  for (let z = 0; z < ZONE_NAMES.length; z++) assert.ok(ZONE_OF.filter((x) => x === z).length >= 8, `${ZONE_NAMES[z]} has enough spots`);
+  for (let i = 1; i < PATCHES.length; i++) assert.ok(ZONE_OF[i] >= ZONE_OF[i - 1], "regions are numbered area by area");
+  for (let z = 0; z < ZONE_NAMES.length; z++) assert.ok(ZONE_OF.filter((x) => x === z).length >= 3, `${ZONE_NAMES[z]} has a few regions`);
 });
 
-it("colours, patterns and sizes are valid; furniture hardly covers any cell", () => {
+it("colours, patterns and sizes are valid", () => {
   for (const p of PATCHES) {
     assert.ok(p.color >= 0 && p.color < 256 && p.back >= 0 && p.back < 256);
     assert.ok([0, 1, 2].includes(p.pattern) && [0, 1, 2].includes(p.backPattern));
-    assert.ok(p.hu > 0.15 && p.hv > 0.15, `${p.name} is big enough`);
+    assert.ok(p.flat && p.hu > 0.1 && p.hv > 0.1, `${p.name} is a flat region`);
   }
-  const covered = BLOCKED.reduce((n, m) => n + (m ? 1 : 0), 0);
-  // the contract has no lookup of covered cells, so the Sepolia map has none
-  assert.ok(covered <= (WHICH === "home" ? 0 : 4), `${covered} spots have covered cells`);
 });
 
 if (WHICH === "home")
   it("the Sepolia map matches the constants compiled into the contract", () => {
     const sol = readFileSync(new URL("../../../contracts/contracts/Blendlings.sol", import.meta.url), "utf8");
     const num = (name: string) => Number(sol.match(new RegExp(`uint8 public constant ${name} = (\\d+);`))![1]);
-    assert.equal(num("PATCHES"), PATCHES.length);
+    assert.equal(num("REGIONS"), R.REGIONS);
     assert.equal(num("ZONES"), ZONE_NAMES.length);
-    const hex = (n: number) => n.toString(16).padStart(2, "0");
-    const spots = sol.match(/SPOTS =\s*hex"([0-9a-f]+)"/)![1];
-    assert.equal(spots, PATCHES.map((p) => hex(p.color) + hex(p.back) + hex(p.pattern) + hex(p.backPattern)).join(""));
-    const ranges = sol.match(/ZONE_RANGE = \[([^\]]+)\]/)![1].split(",").map((x) => Number(x.trim()));
-    assert.deepEqual(ranges.slice(0, ZONE_NAMES.length), R.ZONE_RANGES.map(([a, b]) => a | (b << 8)));
-    assert.ok(ranges.slice(ZONE_NAMES.length).every((x) => x === 0));
-    // areas are back-to-back ranges covering every spot
-    R.ZONE_RANGES.forEach(([a, b], z) => assert.equal(a, z ? R.ZONE_RANGES[z - 1][1] : 0));
-    assert.equal(R.ZONE_RANGES.at(-1)![1], PATCHES.length);
+    assert.equal(sol.match(/REGION_TABLE = hex"([0-9a-f]+)"/)![1], R.regionTable());
+    // every region, and every catch box round it, fits the contract's byte grid
+    for (const p of PATCHES) {
+      const [x0, x1, z0, z1] = regionBox(GRID_MAP, p);
+      assert.ok(x0 >= 8 && z0 >= 8 && x1 <= 247 && z1 <= 247, p.name);
+    }
   });
 
 it("a perfect paint job is perfect camouflage everywhere", () => {
-  for (const p of PATCHES) assert.equal(catchRadius(camoError(p, perfectLook(p))), 1);
+  for (const p of PATCHES) assert.equal(catchRadius(camoError(p, perfectLook(p))), 3);
 });
 
 // Explore the map from the spawn with the game's own movement rules. Every area must be reachable on foot (stairs, the
@@ -141,6 +135,21 @@ function climb(x: number, z: number, y: number, ux: number, uz: number): { hang:
     return { hang, land: [tx, groundAt(tx, tz, low.y1), tz] };
   }
 }
+// The game's hop (scene.ts ledgeAhead): Space facing a top up to 1.5 m above your feet hops you onto it.
+const LEDGE = 1.5;
+function ledge(x: number, z: number, y: number, ux: number, uz: number): Pt | null {
+  for (const ahead of [0.15, 0.3, 0.45]) {
+    const tx = x + ux * (RADIUS + ahead);
+    const tz = z + uz * (RADIUS + ahead);
+    const top = groundAt(tx, tz, y + LEDGE);
+    if (top <= y + STEP + 0.02 || top > y + LEDGE) continue;
+    if (blocked(tx, tz, top) || ceilingAt(tx, tz, top) - top < BODY_H + 0.05) continue;
+    let clear = true;
+    for (let d = 0.05; d < RADIUS + ahead && clear; d += 0.08) clear = !blocked(x + ux * d, z + uz * d, top);
+    if (clear) return [tx, top, tz];
+  }
+  return null;
+}
 // Breadth-first over a G grid from the spawn: walk (step up at most STEP, drop down any height, take steps in halves
 // like the game's substeps), and with `climbs`, also climb any wall you bump into.
 function explore(climbs: boolean) {
@@ -171,7 +180,16 @@ function explore(climbs: boolean) {
         yy = groundAt(x + dx * f, z + dz * f, yy);
       }
       if (ok) add([+(x + dx).toFixed(3), yy, +(z + dz).toFixed(3)]);
-      else if (climbs) {
+      if (climbs) {
+        const top = ledge(x, z, y, Math.sign(dx), Math.sign(dz));
+        if (top) {
+          out.push(top);
+          const sx = +(Math.round(top[0] / G) * G).toFixed(3);
+          const sz = +(Math.round(top[2] / G) * G).toFixed(3);
+          if (!blocked(sx, sz, top[1]) && Math.abs(groundAt(sx, sz, top[1] + 0.01) - top[1]) < 0.01) add([sx, top[1], sz]);
+        }
+      }
+      if (!ok && climbs) {
         const c = climb(x, z, y, Math.sign(dx), Math.sign(dz));
         if (!c) continue;
         for (const h of c.hang) hangs.push(h);
@@ -205,14 +223,22 @@ it("every area can be walked into from the spawn, the underground ones down the 
   }
 });
 
-it("every spot is within hopping reach of somewhere you can stand or hang", () => {
-  const REACH = 3.2;
-  const far: string[] = [];
+it("wherever you can walk, there is a floor region under you to hide on (stairs aside)", () => {
+  const bare = reach.filter(([x, y, z]) => !hidePosAt(x, y, z));
+  // stairs and ramps are the only places with nothing to hide on
+  const share = bare.length / reach.length;
+  console.log(`      ${reach.length} walkable grid points, ${bare.length} (${(share * 100).toFixed(1)}%) with no region (stairs, ramps)`);
+  assert.ok(share < 0.03, `too much of the map has nothing to hide on: ${bare.slice(0, 5).map((p) => p.map((v) => v.toFixed(2)).join(","))}`);
+});
+
+it("every region can be stood on, walking or climbing", () => {
+  const away: string[] = [];
   for (const p of PATCHES) {
-    const ok = climbReach.some(([x, y, z]) => Math.hypot(p.center[0] - x, p.center[1] - (y + 0.35), p.center[2] - z) < REACH);
-    if (!ok) far.push(`${p.name} @ ${p.center.map((v) => v.toFixed(1)).join(",")}`);
+    const [x0, x1, z0, z1] = R.patchRect(p);
+    const ok = climbReach.some(([x, y, z]) => x >= x0 - 0.15 && x <= x1 + 0.15 && z >= z0 - 0.15 && z <= z1 + 0.15 && Math.abs(y - p.center[1]) < 0.2);
+    if (!ok) away.push(`${p.name} @ ${p.center.map((v) => v.toFixed(1)).join(",")}`);
   }
-  assert.deepEqual(far, []);
+  assert.deepEqual(away, []);
 });
 
 it("balance: bots catch and escape; good paint keeps you hidden longer", () => {
@@ -231,7 +257,8 @@ it("balance: bots catch and escape; good paint keeps you hidden longer", () => {
       const p = PATCHES[Math.floor(r() * PATCHES.length)];
       const look = perfectLook(p);
       if (sloppy) look.paints = look.paints.map((c) => (c + 40) % 256);
-      E.hide(ww, E.ME, { patch: p.id, cell: 5, ...look });
+      const [x0, x1, z0, z1] = regionBox(GRID_MAP, p);
+      E.hide(ww, E.ME, { region: p.id, gx: (x0 + x1) >> 1, gz: (z0 + z1) >> 1, ...look });
       let beats = 0;
       while (beats < 400 && !E.tick(ww, r).youWereCaught) beats++;
       total += beats;
@@ -241,7 +268,7 @@ it("balance: bots catch and escape; good paint keeps you hidden longer", () => {
   const good = survive(false);
   const bad = survive(true);
   console.log(`      you stay hidden ${good.toFixed(0)} beats with perfect paint, ${bad.toFixed(0)} with sloppy paint`);
-  // at cell 5 a perfect paint job is caught from 9 of 16 cells, a sloppy one from all 16
+  // a perfect paint job has a 1.5 m box and bots rarely spot it; a sloppy one has a 3.5 m box and is easy to spot
   assert.ok(good > bad * 1.5);
 });
 

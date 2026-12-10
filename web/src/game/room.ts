@@ -6,7 +6,7 @@
 import { ATELIER, ATELIER_ROOM, FURNITURE_FROM as ATELIER_FURNITURE_FROM, UPPER_WALLS as ATELIER_UPPER_WALLS } from "./atelier.ts";
 import { HOME } from "./home.ts";
 import { HOUSE } from "./house.ts";
-import { computeBlocked, type Level } from "./kit.ts";
+import { GRID, camoError, catchRadius, gridX, gridZ, inRegion, isCaught, makeGrid, patchRect, regionBox, worldX, worldZ, type HidePos, type Level, type Look, type Patch, type ShotPos, type V3 } from "./kit.ts";
 
 export * from "./kit.ts";
 
@@ -27,8 +27,52 @@ export const UPPER_WALLS = IS_ATELIER ? ATELIER_UPPER_WALLS : [];
 /** Patches from this id on belong to furniture (The Atelier; the contract scripts use it). */
 export const FURNITURE_FROM = ATELIER_FURNITURE_FROM;
 
-export const BLOCKED = computeBlocked(PATCHES, PROPS);
-export const isBlocked = (patch: number, cell: number) => ((BLOCKED[patch] >> cell) & 1) === 1;
+// ---------------------------------------------------------------- where you are, as the contract sees it
+
+/** The level's position grid (0.5 m steps). */
+export const GRID_MAP = makeGrid(LEVEL.bounds);
+const area = (p: Patch) => p.hu * p.hv;
+
+/** The region you stand in: the highest one under your feet (a rug over a floor, a sofa seat over the rug),
+ *  or the floor below you when you stand on something that is not a region. Null where there is none (stairs). */
+export function regionAt(x: number, y: number, z: number): Patch | null {
+  let best: Patch | null = null;
+  for (const p of PATCHES) {
+    if (!p.flat) continue;
+    const [x0, x1, z0, z1] = patchRect(p);
+    if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+    const top = p.center[1];
+    if (top > y + 0.25 || y - top > 6) continue;
+    if (!best || top > best.center[1] + 1e-3 || (Math.abs(top - best.center[1]) <= 1e-3 && area(p) < area(best))) best = p;
+  }
+  return best;
+}
+/** Hiding where you stand: the region and the grid step under your feet. */
+export function hidePosAt(x: number, y: number, z: number): (HidePos & { y: number }) | null {
+  const r = regionAt(x, y, z);
+  if (!r) return null;
+  const gx = gridX(GRID_MAP, x);
+  const gz = gridZ(GRID_MAP, z, r.center[1]);
+  return inRegion(GRID_MAP, r, gx, gz) ? { region: r.id, gx, gz, y: r.center[1] } : null;
+}
+/** Where a paint ball that hit this point lands on the grid. */
+export const shotPosAt = (x: number, y: number, z: number): ShotPos => ({ gx: gridX(GRID_MAP, x), gz: gridZ(GRID_MAP, z, y) });
+/** Where a hider stands in the world (on top of its region). */
+export const hideWorld = (h: HidePos): V3 => [worldX(GRID_MAP, h.gx), PATCHES[h.region]?.center[1] ?? 0, worldZ(GRID_MAP, h.gz)];
+/** Would this ball have caught this (revealed) hider? Same rule as the contract. */
+export function wasHit(h: HidePos & Look, s: ShotPos) {
+  const region = PATCHES[h.region];
+  const inside = !!region && inRegion(GRID_MAP, region, h.gx, h.gz);
+  return isCaught({ gx: h.gx, gz: h.gz, inside, radius: inside ? catchRadius(camoError(region, h)) : 0 }, s);
+}
+/** A rustle square (16 x 16 grid steps, 8 m) in metres: x0, x1, z0, z1. */
+export function tileRect(gx: number, gz: number): [number, number, number, number] {
+  const g = GRID_MAP;
+  const tx = gx & ~15;
+  const tz = gz & ~15;
+  const row = (r: number) => g.z0 + (gz >= g.underDz ? r - g.underDz : r) * GRID;
+  return [g.x0 + tx * GRID, g.x0 + (tx + 16) * GRID, row(tz), row(tz + 16)];
+}
 
 // ---------------------------------------------------------------- zones (for the seeker's scanner)
 
@@ -37,15 +81,28 @@ export const ZONE_NAMES = LEVEL.zones.map((z) => z.name);
 export const ZONE_OF = LEVEL.zoneOf;
 /** The level the contract plays (Sepolia). */
 export const ONCHAIN = LEVEL.id === "home";
-/** Each area as a range of spot ids: first, one past the last (spots are numbered area by area). */
-export const ZONE_RANGES = ZONE_NAMES.map((_, z) => {
-  const ids = PATCHES.filter((p) => ZONE_OF[p.id] === z).map((p) => p.id);
-  return [Math.min(...ids), Math.max(...ids) + 1] as [number, number];
-});
 export const SCAN_ZONES = 2;
 
-export function isCaught(h: { patch: number; cell: number; radius: number }, shot: { patch: number; cell: number }) {
-  if (h.patch !== shot.patch) return false;
-  if (isBlocked(h.patch, h.cell)) return true;
-  return Math.abs((h.cell >> 2) - (shot.cell >> 2)) <= h.radius && Math.abs((h.cell & 3) - (shot.cell & 3)) <= h.radius;
+// ---------------------------------------------------------------- the contract's copy of the level
+
+/** Regions the contract holds (a 7-bit encrypted index). */
+export const REGIONS = 128;
+/** REGION_TABLE for the contract: 8 bytes per region: x0, x1, z0, z1 (grid steps, inclusive), surface colour,
+ *  backdrop colour, patterns (surface | backdrop << 2), area. Unused rows are empty boxes (x0 > x1) in no area. */
+export function regionTable(): string {
+  if (PATCHES.length > REGIONS) throw new Error(`${PATCHES.length} regions; the contract takes ${REGIONS}`);
+  const hex = (n: number) => {
+    if (!Number.isInteger(n) || n < 0 || n > 255) throw new Error(`not a byte: ${n}`);
+    return n.toString(16).padStart(2, "0");
+  };
+  return [...Array(REGIONS).keys()]
+    .map((i) => {
+      const p = PATCHES[i];
+      if (!p) return "ff00ff00" + "000000ff";
+      const [x0, x1, z0, z1] = regionBox(GRID_MAP, p);
+      // padding keeps every catch box (up to 7 steps out) on the byte grid
+      if (x0 < 8 || z0 < 8 || x1 > 247 || z1 > 247) throw new Error(`${p.name} (${p.id}) runs off the grid: ${[x0, x1, z0, z1]}`);
+      return hex(x0) + hex(x1) + hex(z0) + hex(z1) + hex(p.color) + hex(p.back) + hex(p.pattern | (p.backPattern << 2)) + hex(ZONE_OF[p.id]);
+    })
+    .join("");
 }

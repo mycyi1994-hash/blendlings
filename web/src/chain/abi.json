@@ -135,9 +135,9 @@
       },
       {
         "indexed": false,
-        "internalType": "bytes32[8]",
+        "internalType": "bytes32[9]",
         "name": "look",
-        "type": "bytes32[8]"
+        "type": "bytes32[9]"
       }
     ],
     "name": "Caught",
@@ -334,7 +334,7 @@
   },
   {
     "inputs": [],
-    "name": "CELLS",
+    "name": "BASE_RADIUS",
     "outputs": [
       {
         "internalType": "uint8",
@@ -425,19 +425,6 @@
   },
   {
     "inputs": [],
-    "name": "PATCHES",
-    "outputs": [
-      {
-        "internalType": "uint8",
-        "name": "",
-        "type": "uint8"
-      }
-    ],
-    "stateMutability": "view",
-    "type": "function"
-  },
-  {
-    "inputs": [],
     "name": "REFILL_COOLDOWN",
     "outputs": [
       {
@@ -457,6 +444,32 @@
         "internalType": "uint64",
         "name": "",
         "type": "uint64"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "REGIONS",
+    "outputs": [
+      {
+        "internalType": "uint8",
+        "name": "",
+        "type": "uint8"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "REGION_TABLE",
+    "outputs": [
+      {
+        "internalType": "bytes",
+        "name": "",
+        "type": "bytes"
       }
     ],
     "stateMutability": "view",
@@ -529,12 +542,12 @@
   },
   {
     "inputs": [],
-    "name": "SPOTS",
+    "name": "START_SEEDS",
     "outputs": [
       {
-        "internalType": "bytes",
+        "internalType": "uint64",
         "name": "",
-        "type": "bytes"
+        "type": "uint64"
       }
     ],
     "stateMutability": "view",
@@ -542,12 +555,25 @@
   },
   {
     "inputs": [],
-    "name": "START_SEEDS",
+    "name": "TILE_SHIFT",
     "outputs": [
       {
-        "internalType": "uint64",
+        "internalType": "uint8",
         "name": "",
-        "type": "uint64"
+        "type": "uint8"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "WORST",
+    "outputs": [
+      {
+        "internalType": "uint8",
+        "name": "",
+        "type": "uint8"
       }
     ],
     "stateMutability": "view",
@@ -745,9 +771,9 @@
         "type": "uint32"
       },
       {
-        "internalType": "bytes32[8]",
+        "internalType": "bytes32[9]",
         "name": "look",
-        "type": "bytes32[8]"
+        "type": "bytes32[9]"
       },
       {
         "internalType": "euint8",

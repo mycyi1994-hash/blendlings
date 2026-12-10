@@ -52,8 +52,11 @@ async function connect(w: Wallet) {
 /** Confirms that an address holds this game's contract before the game uses it. */
 async function check(address: string) {
   const c = new Contract(address, abi, provider!);
-  const [patches, spots] = await Promise.all([c.PATCHES(), c.SPOTS()]);
-  if (Number(patches) !== 128 || (spots as string).length !== 2 + 128 * 8) throw new Error("That address is not a Blendlings contract.");
+  const ok = await Promise.all([c.REGIONS(), c.REGION_TABLE()]).then(
+    ([regions, table]) => Number(regions) === 128 && (table as string).length === 2 + 128 * 16,
+    () => false,
+  );
+  if (!ok) throw new Error("That address is not a Blendlings contract (or an older version of it).");
 }
 
 function done(address: string, block: number) {

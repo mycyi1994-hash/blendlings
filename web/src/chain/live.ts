@@ -5,7 +5,7 @@ import { Contract, Interface, type EventLog, type Provider, type Signer } from "
 import abi from "./abi.json" with { type: "json" };
 import type { CaughtInfo, FeedItem, Hider, SeekResult, Shot } from "../game/engine.ts";
 import { SHOTS } from "../game/engine.ts";
-import { PATCHES, packPatterns, unpackPatterns } from "../game/room.ts";
+import { PATCHES, packPatterns, regionTable, unpackPatterns } from "../game/room.ts";
 
 /** The encryption and decryption the game needs. Browser: relayer SDK. Tests: the FHEVM mock. */
 export type FheAdapter = {
@@ -57,6 +57,13 @@ export class LiveGame {
     this.game = new Contract(contract, abi, signer);
   }
 
+  /** The contract must hold the same map as this website (an older deployment has another one, or none). */
+  async checkMap() {
+    const table = await this.game.REGION_TABLE().catch(() => null);
+    if (String(table).toLowerCase() !== "0x" + regionTable())
+      throw new Error("This contract was built for another version of the map. Deploy a fresh one from the deploy page, or play Practice.");
+  }
+
   async load(): Promise<LiveState> {
     const g = this.game;
     const [p, slotsRaw, pending] = await Promise.all([g.getPlayer(this.account), g.getSlots(), g.pendingSeeks()]);
@@ -73,7 +80,7 @@ export class LiveGame {
       const hs = [...s.look, s.radius] as string[];
       const v = lower(await this.fhe.userDecrypt(this.contract, this.account, hs));
       const n = hs.map((h) => Number(v[h.toLowerCase()]));
-      mine = { ...decodeLook(n), radius: n[8], bounty: Number(s.bounty), escapeAt: Number(s.hiddenAt) + MIN_HIDE };
+      mine = { ...decodeLook(n), radius: n[9], bounty: Number(s.bounty), escapeAt: Number(s.hiddenAt) + MIN_HIDE };
     }
     const { feed, reveals, leaders } = await this.history();
     return {
@@ -146,7 +153,7 @@ export class LiveGame {
       if (l.eventName === "Caught") {
         const r = await this.decodeCaught(a);
         if (r) reveals.push(r);
-        const where = r ? ` on the ${PATCHES[r.patch].name.toLowerCase()}` : "";
+        const where = r && PATCHES[r.region] ? ` on the ${PATCHES[r.region].name.toLowerCase()}` : "";
         feed.push({ id: ++id, kind: "catch", text: `${this.name(a.seeker)} splattered ${this.name(a.hider)}'s Blendling${where} for ${a.bounty} seeds.` });
       }
     }
@@ -165,19 +172,19 @@ export class LiveGame {
   slipAway = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.slipAway(), step));
 
   async hide(h: Hider, step: Step) {
-    step("Encrypting your spot, paint and pose in the browser…");
+    step("Encrypting where you stand, your paint and pose in the browser…");
     const e = await this.fhe.encrypt8s(this.contract, this.account, encodeLook(h));
     step("Confirm in your wallet…");
     await this.send(this.game.hide(e.handles, e.proof), step, "Hiding… the chain only sees ciphertext");
   }
 
   async seek(shots: Shot[], step: Step): Promise<SeekResult> {
-    step("Encrypting your shots…");
+    step("Encrypting your paint balls…");
     const flat: number[] = [];
-    for (let k = 0; k < SHOTS; k++) flat.push(shots[k]?.patch ?? 255, shots[k]?.cell ?? 0);
+    for (let k = 0; k < SHOTS; k++) flat.push(shots[k]?.gx ?? 255, shots[k]?.gz ?? 255);
     const e = await this.fhe.encrypt8s(this.contract, this.account, flat);
     step("Confirm in your wallet…");
-    const receipt = await this.send(this.game.seek(e.handles, e.proof), step, "Checking every hiding spot under encryption…");
+    const receipt = await this.send(this.game.seek(e.handles, e.proof), step, "Checking every hider under encryption…");
     const ev = receipt.logs.map((l: any) => this.game.interface.parseLog(l)).find((x: any) => x?.name === "Sought");
     const id = ev.args.seekId as bigint;
     const sk = await this.game.getSeek(id);
@@ -226,9 +233,9 @@ export class LiveGame {
   }
 }
 
-/** hide() inputs: patch, cell, paints of head, torso, arms, legs, packed patterns, pose. */
-export const encodeLook = (h: Hider) => [h.patch, h.cell, ...h.paints.slice(0, 4), packPatterns(h.patterns), h.pose];
-export const decodeLook = (n: number[]): Hider => ({ patch: n[0], cell: n[1], paints: n.slice(2, 6), patterns: unpackPatterns(n[6]), pose: n[7] });
+/** hide() inputs: region, x, z (grid steps), paints of head, torso, arms, legs, packed patterns, pose. */
+export const encodeLook = (h: Hider) => [h.region, h.gx, h.gz, ...h.paints.slice(0, 4), packPatterns(h.patterns), h.pose];
+export const decodeLook = (n: number[]): Hider => ({ region: n[0], gx: n[1], gz: n[2], paints: n.slice(3, 7), patterns: unpackPatterns(n[7]), pose: n[8] });
 
 function lower<T>(r: Record<string, T>): Record<string, T> {
   const out: Record<string, T> = {};

@@ -27,6 +27,8 @@ export type Patch = {
   flat: boolean;
   /** Part of a piece of furniture (bots like those a little more). */
   furniture: boolean;
+  /** A floor, a lawn or a path: drawn under rugs and furniture. */
+  ground?: boolean;
 };
 
 /** The four paintable body parts, in the order the contract takes them. */
@@ -54,6 +56,8 @@ export type Zone = { name: string; /** [x0, z0, x1, z1] areas, for the map */ re
 export type Level = {
   id: "atelier" | "house" | "home";
   title: string;
+  /** Hiding regions: flat, axis-aligned surfaces (floors, lawns, rugs, furniture tops). You hide wherever you stand;
+   *  the region under your feet sets the colours you paint against. */
   patches: Patch[];
   props: Prop[];
   /** Walls, fences and other big solids (house). */
@@ -66,7 +70,8 @@ export type Level = {
   ceilings: { x0: number; x1: number; z0: number; z1: number; h: number }[];
   /** World units per design unit (The House is built 1.5x the size it was drawn at). Textures follow it. */
   scale?: number;
-  /** Surfaces drawn in the world that are not spots on this level (The House on Sepolia draws all of The House). */
+  /** Painted surfaces drawn in the world that are not regions on this level: walls, panels, fronts (backdrops), and on
+   *  Sepolia the parts of The House the contract does not list. */
   scenery?: Patch[];
   zones: Zone[];
   zoneOf: number[];
@@ -74,7 +79,6 @@ export type Level = {
   overview: { eye: V3; target: V3 };
 };
 
-export const CELLS = 4; // 4 x 4 cells per patch
 /** Paint is one byte: hue (0..31) * 8 + shade (0..7). 256 colours, picked with two sliders. */
 export const HUES = 32;
 export const SHADES = 8;
@@ -113,38 +117,43 @@ export const Z: V3 = [0, 0, 1];
 export const NX: V3 = [-1, 0, 0];
 export const NZ: V3 = [0, 0, -1];
 
-/** World position of a cell centre on a patch. */
-export function cellPoint(p: Patch, cell: number, lift = 0): V3 {
-  const ui = cell >> 2;
-  const vi = cell & 3;
-  const fu = ((ui + 0.5) / CELLS) * 2 - 1;
-  const fv = ((vi + 0.5) / CELLS) * 2 - 1;
-  return [0, 1, 2].map((k) => p.center[k] + p.u[k] * fu * p.hu + p.v[k] * fv * p.hv + p.normal[k] * lift) as V3;
-}
+// ---------------------------------------------------------------- positions (mirror the contract)
 
-/** Cell index of a world point lying on a patch. */
-export function cellAt(p: Patch, point: V3): number {
-  const d = [0, 1, 2].map((k) => point[k] - p.center[k]);
-  const du = d[0] * p.u[0] + d[1] * p.u[1] + d[2] * p.u[2];
-  const dv = d[0] * p.v[0] + d[1] * p.v[1] + d[2] * p.v[2];
-  const ui = Math.min(CELLS - 1, Math.max(0, Math.floor(((du / p.hu + 1) / 2) * CELLS)));
-  const vi = Math.min(CELLS - 1, Math.max(0, Math.floor(((dv / p.hv + 1) / 2) * CELLS)));
-  return ui * 4 + vi;
+/** Hiding positions and paint balls live on a grid of 0.5 m steps (one byte per axis onchain). */
+export const GRID = 0.5;
+/** Empty steps round the map, so a catch box never runs off the grid. */
+export const GRID_PAD = 12;
+/** Feet below this height are underground (basement, cellar, underpass): those positions get their own rows. */
+export const UNDER_Y = -1;
+export type Grid = { x0: number; z0: number; underDz: number };
+export function makeGrid(b: Level["bounds"]): Grid {
+  const rows = Math.ceil((b.z1 - b.z0) / GRID);
+  return { x0: b.x0 - GRID_PAD * GRID, z0: b.z0 - GRID_PAD * GRID, underDz: rows + 2 * GRID_PAD };
 }
+export const gridX = (g: Grid, x: number) => Math.floor((x - g.x0) / GRID);
+export const gridZ = (g: Grid, z: number, y: number) => Math.floor((z - g.z0) / GRID) + (y < UNDER_Y ? g.underDz : 0);
+/** Centre of a grid step, in metres. */
+export const worldX = (g: Grid, gx: number) => g.x0 + (gx + 0.5) * GRID;
+export const worldZ = (g: Grid, gz: number) => g.z0 + ((gz >= g.underDz ? gz - g.underDz : gz) + 0.5) * GRID;
 
-/** Cells covered by furniture (their centre sits inside a prop). Hiding there is legal but is caught by any shot on
- *  the patch, so nobody can become unreachable. Mirrored in the contract as BLOCKED. */
-export function computeBlocked(patches: Patch[], props: Prop[]): number[] {
-  return patches.map((p) => {
-    let m = 0;
-    for (let c = 0; c < 16; c++) {
-      const q = cellPoint(p, c, 0.05);
-      const inside = props.some((b) => [0, 1, 2].every((k) => Math.abs(q[k] - b.center[k]) < b.size[k] / 2 + 0.02));
-      if (inside) m |= 1 << c;
-    }
-    return m;
-  });
+/** Rectangle of a flat patch in metres: x0, x1, z0, z1. */
+export function patchRect(p: Patch): [number, number, number, number] {
+  const ex = Math.abs(p.u[0]) * p.hu + Math.abs(p.v[0]) * p.hv;
+  const ez = Math.abs(p.u[2]) * p.hu + Math.abs(p.v[2]) * p.hv;
+  return [p.center[0] - ex, p.center[0] + ex, p.center[2] - ez, p.center[2] + ez];
 }
+/** A region in grid steps, inclusive: x0, x1, z0, z1. */
+export function regionBox(g: Grid, p: Patch): [number, number, number, number] {
+  const [x0, x1, z0, z1] = patchRect(p);
+  const e = 1e-6;
+  return [gridX(g, x0 + e), gridX(g, x1 - e), gridZ(g, z0 + e, p.center[1]), gridZ(g, z1 - e, p.center[1])];
+}
+export function inRegion(g: Grid, p: Patch, gx: number, gz: number) {
+  const [x0, x1, z0, z1] = regionBox(g, p);
+  return gx >= x0 && gx <= x1 && gz >= z0 && gz <= z1;
+}
+/** Rustle tiles: 16 x 16 steps (8 m). Onchain (gx & 0xf0) | gz >> 4. */
+export const tileOf = (gx: number, gz: number) => (gx >> 4) * 4096 + (gz >> 4);
 
 // ---------------------------------------------------------------- rules (mirror the contract)
 
@@ -176,5 +185,18 @@ export function perfectLook(p: Patch, pose = 0): Look {
   return { paints: t.map((x) => x.color), patterns: t.map((x) => x.pattern), pose };
 }
 
-/** Catch radius in cells (Chebyshev): error 0-1 -> 1 (3x3), 2-3 -> 2, 4+ -> 3 (the whole patch). */
-export const catchRadius = (err: number) => 1 + Math.min(err >> 1, 2);
+/** Part error of a Blendling that is not inside the region it claims. */
+export const WORST = 10;
+export const BASE_RADIUS = 3;
+/** Catch box half-size in grid steps: error 0-1 -> 3 (1.5 m), 2-3 -> 5 (2.5 m), 4+ -> 7 (3.5 m). */
+export const catchRadius = (err: number) => BASE_RADIUS + 2 * Math.min(err >> 1, 2);
+
+/** Where a hider is, as the contract sees it. */
+export type HidePos = { region: number; gx: number; gz: number };
+/** Where a paint ball lands. */
+export type ShotPos = { gx: number; gz: number };
+/** A ball inside the box catches. Outside its region a hider's box is the whole map. */
+export function isCaught(h: { gx: number; gz: number; radius: number; inside: boolean }, s: ShotPos) {
+  if (!h.inside) return true;
+  return Math.abs(s.gx - h.gx) <= h.radius && Math.abs(s.gz - h.gz) <= h.radius;
+}

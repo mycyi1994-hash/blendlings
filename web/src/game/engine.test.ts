@@ -1,19 +1,22 @@
 // Run with: npm test   (plain Node, no test framework)
-// The game rules on The Atelier, the first level: a room whose spots and furniture these tests know by name.
-// The onchain level (The House on Sepolia) and its contract constants are checked in house.test.ts.
+// The game rules, on the practice map (The House and its neighbourhood): where you stand, how paint sets the catch
+// box, rustles, scans, bounties. The onchain map and its contract constants are checked in house.test.ts.
 import assert from "node:assert/strict";
 import type { World } from "./engine.ts";
 import type { Look } from "./room.ts";
 
-process.env.BLENDLINGS_LEVEL = "atelier";
+process.env.BLENDLINGS_LEVEL = "house";
 const { HIDE_STAKE, ME, SCAN_COST, SEEK_COST, START_SEEDS, hide, mulberry32, newWorld, scan, seek, slipAway, tick } = await import("./engine.ts");
-const { BLOCKED, FURNITURE_FROM, PATCHES, ZONE_OF, camoError, catchRadius, cellAt, cellPoint, isCaught, perfectLook } = await import("./room.ts");
+const R = await import("./room.ts");
+const { GRID_MAP, PATCHES, ZONE_OF, camoError, catchRadius, gridX, gridZ, hidePosAt, inRegion, isCaught, perfectLook, regionBox, tileOf, wasHit, worldX, worldZ } = R;
 
 const plain = (paint = 0, pattern = 0): Look => ({ paints: [paint, paint, paint, paint], patterns: [pattern, pattern, pattern, pattern], pose: 0 });
-
-// Patches with no furniture over them, so the plain radius rules apply.
-const CLEAR = PATCHES.filter((p) => BLOCKED[p.id] === 0).map((p) => p.id);
-const CLEAR_FURNITURE = CLEAR.filter((id) => id >= FURNITURE_FROM);
+const named = (name: string) => PATCHES.find((p) => p.name === name)!;
+/** A grid step well inside a region. */
+const middle = (id: number) => {
+  const [x0, x1, z0, z1] = regionBox(GRID_MAP, PATCHES[id]);
+  return { region: id, gx: (x0 + x1) >> 1, gz: (z0 + z1) >> 1 };
+};
 
 let passed = 0;
 const it = (name: string, fn: () => void) => {
@@ -24,102 +27,123 @@ const it = (name: string, fn: () => void) => {
 const total = (w: World) =>
   Object.values(w.players).reduce((a, p) => a + p.seeds, 0) + w.slots.reduce((a, s) => a + (s?.bounty ?? 0), 0);
 
-it("the room has 64 patches with valid colours and patterns", () => {
-  assert.equal(PATCHES.length, 64);
+it("regions are flat rectangles with valid colours and patterns", () => {
   for (const p of PATCHES) {
-    assert.ok(p.color >= 0 && p.color < 256);
-    assert.ok([0, 1, 2].includes(p.pattern));
+    assert.ok(p.flat && p.normal[1] === 1, `${p.name} is flat`);
+    assert.ok(p.color >= 0 && p.color < 256 && p.back >= 0 && p.back < 256);
+    assert.ok([0, 1, 2].includes(p.pattern) && [0, 1, 2].includes(p.backPattern));
+    const [x0, x1, z0, z1] = regionBox(GRID_MAP, p);
+    assert.ok(x0 <= x1 && z0 <= z1, `${p.name} covers a grid step`);
   }
 });
 
-it("a hider under furniture is caught anywhere on that patch", () => {
-  const patch = BLOCKED.findIndex((m) => m !== 0);
-  const cell = [...Array(16).keys()].find((c) => (BLOCKED[patch] >> c) & 1)!;
-  const far = cell < 8 ? 15 : 0;
-  assert.equal(isCaught({ patch, cell, radius: 1 }, { patch, cell: far }), true);
+it("the grid: 0.5 m steps, world and grid convert both ways, underground gets its own rows", () => {
+  for (const x of [-30, -0.26, 0, 12.3, 60]) assert.ok(Math.abs(worldX(GRID_MAP, gridX(GRID_MAP, x)) - x) <= 0.25);
+  for (const z of [-20, 0.1, 30]) {
+    assert.ok(Math.abs(worldZ(GRID_MAP, gridZ(GRID_MAP, z, 0)) - z) <= 0.25);
+    const under = gridZ(GRID_MAP, z, -3);
+    assert.ok(under >= GRID_MAP.underDz, "a basement step is in the underground rows");
+    assert.ok(Math.abs(worldZ(GRID_MAP, under) - z) <= 0.25);
+  }
 });
 
-it("the new furniture adds hideable surfaces: 28 room surfaces + 36 on furniture", () => {
-  assert.equal(PATCHES.filter((p) => p.id >= FURNITURE_FROM).length, 36);
-  assert.ok(CLEAR_FURNITURE.length >= 30);
+it("you hide on whatever region you stand on: a rug over the floor, the floor next to it", () => {
+  const rug = named("Living room rug");
+  const [x, y, z] = rug.center;
+  assert.equal(hidePosAt(x, y, z)!.region, rug.id);
+  // a little off the rug: the floorboards under it
+  const [rx0, , rz0] = R.patchRect(rug);
+  const off = hidePosAt(rx0 - 0.4, y - 0.02, rz0 + 0.5)!;
+  assert.equal(PATCHES[off.region].ground, true);
+  assert.notEqual(off.region, rug.id);
+  // standing on the sofa seat, you hide on the sofa seat
+  const seat = named("Sofa seat");
+  assert.equal(hidePosAt(seat.center[0], seat.center[1], seat.center[2])!.region, seat.id);
+  // nothing under you (out of the map): you can't hide
+  assert.equal(hidePosAt(-500, 0, -500), null);
 });
 
-it("cellAt inverts cellPoint on every patch", () => {
-  for (const p of PATCHES) for (let c = 0; c < 16; c++) assert.equal(cellAt(p, cellPoint(p, c)), c, `${p.id}/${c}`);
-});
-
-it("camouflage: perfect paint gives radius 1, sloppy gives 3", () => {
-  const p = PATCHES[20];
-  assert.equal(catchRadius(camoError(p, perfectLook(p))), 1);
+it("camouflage: perfect paint gives a 1.5 m box, sloppy 3.5 m; the worst part counts; poses never matter", () => {
+  const p = named("Kitchen rug");
+  assert.equal(catchRadius(camoError(p, perfectLook(p))), 3);
   const opposite = ((((p.color >> 3) + 16) % 32) << 3) | (p.color & 7);
-  assert.equal(catchRadius(camoError(p, plain(opposite, (p.pattern + 1) % 3))), 3);
-  const q = { ...p, color: 0, back: 0 };
+  assert.equal(catchRadius(camoError(p, plain(opposite, (p.pattern + 1) % 3))), 7);
+  const q = { ...p, color: 0, back: 0, backPattern: p.pattern };
   assert.equal(camoError(q, plain(31 << 3, q.pattern)), 1); // hue wraps around the wheel
-  assert.equal(catchRadius(camoError(q, plain((2 << 3) | 1, q.pattern))), 2); // three steps off
-  assert.equal(catchRadius(camoError(q, plain(0, (q.pattern + 1) % 3))), 2); // right colour, wrong pattern
-});
-
-it("per-part paint: legs match the surface, the rest the backdrop, the worst part counts", () => {
-  const p = PATCHES.find((x) => x.name === "Floorboards" && x.backName === "Blue wall panelling")!;
-  assert.notEqual(p.color, p.back);
-  assert.equal(catchRadius(camoError(p, perfectLook(p))), 1);
-  // painting everything like the floor gives the upper body away
-  assert.ok(camoError(p, plain(p.color, p.pattern)) >= 4);
-  // one bad part is enough
+  assert.equal(catchRadius(camoError(q, plain((2 << 3) | 1, q.pattern))), 5); // three steps off
+  assert.equal(catchRadius(camoError(q, plain(0, (q.pattern + 1) % 3))), 5); // right colour, wrong pattern
   const look = perfectLook(p);
   look.paints[0] = ((((p.back >> 3) + 8) % 32) << 3) | (p.back & 7);
-  assert.equal(catchRadius(camoError(p, look)), 3);
-  // walls are their own backdrop
-  const wall = PATCHES.find((x) => !x.flat)!;
-  assert.equal(wall.back, wall.color);
-  // the pose never matters
+  assert.equal(catchRadius(camoError(p, look)), 7);
   assert.equal(camoError(p, { ...perfectLook(p), pose: 5 }), 0);
 });
 
-it("catch region is a Chebyshev square of the radius", () => {
-  const [a, b] = CLEAR;
-  const h = { patch: a, cell: 5, radius: 1 }; // row 1, col 1
-  assert.equal(isCaught(h, { patch: a, cell: 10 }), true);
-  assert.equal(isCaught(h, { patch: a, cell: 15 }), false);
-  assert.equal(isCaught(h, { patch: b, cell: 5 }), false);
-  assert.equal(isCaught({ ...h, radius: 3 }, { patch: a, cell: 15 }), true);
+it("per-part paint: legs match the floor, the rest the backdrop behind you", () => {
+  const p = PATCHES.find((x) => x.back !== x.color && x.backName !== x.name)!;
+  assert.equal(catchRadius(camoError(p, perfectLook(p))), 3);
+  assert.ok(camoError(p, plain(p.color, p.pattern)) >= 2, "painting everything like the floor gives the upper body away");
 });
 
-it("a full round: hide, get found, bounty and fees add up", () => {
-  const rng = mulberry32(1);
-  const w = newWorld(rng, 0);
-  const p = PATCHES[CLEAR_FURNITURE[0]];
-  hide(w, ME, { patch: p.id, cell: 5, ...perfectLook(p) });
-  const miss = seek(w, "Pip", [{ patch: p.id, cell: 15 }]);
+it("a ball catches inside the square box of the radius; outside its region a hider is caught by any ball", () => {
+  const h = { gx: 100, gz: 100, radius: 3, inside: true };
+  assert.equal(isCaught(h, { gx: 103, gz: 97 }), true);
+  assert.equal(isCaught(h, { gx: 104, gz: 100 }), false);
+  assert.equal(isCaught({ ...h, radius: 7 }, { gx: 107, gz: 93 }), true);
+  assert.equal(isCaught({ ...h, inside: false }, { gx: 255, gz: 255 }), true);
+  // the engine works it out the same way: claiming a region you are not in is a giveaway
+  const w = newWorld(mulberry32(5), 0);
+  const rug = named("Living room rug");
+  const at = middle(rug.id);
+  const s = hide(w, ME, { ...at, gx: at.gx + 200, ...perfectLook(rug) });
+  assert.equal(s.inside, false);
+  assert.equal(seek(w, "Pip", [{ gx: 0, gz: 0 }]).caught.length, 1);
+});
+
+it("a full round: hide, a rustle in the same 8 m square, get found; bounty and fees add up", () => {
+  const w = newWorld(mulberry32(1), 0);
+  const rug = named("Kitchen rug");
+  const at = middle(rug.id);
+  const look = perfectLook(rug);
+  hide(w, ME, { ...at, ...look });
+  // 4 steps away (2 m): a miss, but the same 8 m square rustles... unless the square ends in between
+  const near = { gx: at.gx + 4, gz: at.gz };
+  const miss = seek(w, "Pip", [near]);
   assert.equal(miss.caught.length, 0);
-  assert.equal(miss.rustles, 1);
-  const hit = seek(w, "Pip", [{ patch: CLEAR[0], cell: 0 }, { patch: p.id, cell: 6 }]);
+  assert.equal(miss.rustles, tileOf(near.gx, near.gz) === tileOf(at.gx, at.gz) ? 1 : 0);
+  const hit = seek(w, "Pip", [{ gx: at.gx + 40, gz: at.gz }, { gx: at.gx - 3, gz: at.gz + 2 }]);
   assert.equal(hit.caught.length, 1);
   assert.equal(hit.caught[0].bounty, HIDE_STAKE + 2 * SEEK_COST);
-  assert.equal(hit.rustles, 0b10);
+  assert.equal(hit.rustles & 0b10, 0b10);
+  // the reveal says which ball found you
+  assert.equal(wasHit(hit.caught[0], { gx: at.gx - 3, gz: at.gz + 2 }), true);
+  assert.equal(wasHit(hit.caught[0], { gx: at.gx + 40, gz: at.gz }), false);
 });
 
-it("a scan counts other hiders per zone and pays the hiders", () => {
-  const rng = mulberry32(9);
-  const w = newWorld(rng, 0);
-  const couch = PATCHES.find((p) => p.name === "Couch seat")!;
-  const arm = PATCHES.find((p) => p.name === "Armchair seat")!;
-  hide(w, "Pip", { patch: couch.id, cell: 0, ...plain() });
-  hide(w, "Fern", { patch: arm.id, cell: 0, ...plain() });
-  hide(w, ME, { patch: couch.id, cell: 3, ...plain() });
-  const counts = scan(w, "Mossy", [ZONE_OF[couch.id], ZONE_OF[arm.id]]);
+it("a scan counts other hiders per area and pays the hiders", () => {
+  const w = newWorld(mulberry32(9), 0);
+  const sofa = named("Sofa seat");
+  const bed = named("Duvet");
+  hide(w, "Pip", { ...middle(sofa.id), ...plain() });
+  hide(w, "Fern", { ...middle(bed.id), ...plain() });
+  hide(w, ME, { ...middle(sofa.id), ...plain() });
+  const counts = scan(w, "Mossy", [ZONE_OF[sofa.id], ZONE_OF[bed.id]]);
   assert.deepEqual(counts, [2, 1]);
-  assert.deepEqual(scan(w, ME, [ZONE_OF[couch.id]]), [1]); // never counts yourself
+  assert.deepEqual(scan(w, ME, [ZONE_OF[sofa.id]]), [1]); // never counts yourself
   assert.equal(w.players[ME].seeds, START_SEEDS - HIDE_STAKE - SCAN_COST);
 });
 
 it("slipping away pays the bounty", () => {
-  const rng = mulberry32(3);
-  const w = newWorld(rng, 0);
-  hide(w, ME, { patch: CLEAR[0], cell: 0, ...plain() });
-  seek(w, "Pip", [{ patch: CLEAR[1], cell: 0 }]);
+  const w = newWorld(mulberry32(3), 0);
+  const at = middle(0);
+  hide(w, ME, { ...at, ...plain() });
+  seek(w, "Pip", [{ gx: at.gx + 60, gz: at.gz + 60 }]);
   assert.equal(slipAway(w, ME), HIDE_STAKE + SEEK_COST);
   assert.equal(w.players[ME].seeds, START_SEEDS + SEEK_COST);
+});
+
+it("bots hide inside their region", () => {
+  const w = newWorld(mulberry32(11), 6);
+  for (const s of w.slots) if (s) assert.ok(inRegion(GRID_MAP, PATCHES[s.region], s.gx, s.gz) && s.inside);
 });
 
 it("seeds are conserved over a long simulated game (except refills)", () => {
@@ -136,22 +160,4 @@ it("seeds are conserved over a long simulated game (except refills)", () => {
   }
 });
 
-it("balance: in bot play, hiders get found sometimes but not always", () => {
-  const rng = mulberry32(7);
-  const w = newWorld(rng, 4);
-  let catches = 0;
-  let escapes = 0;
-  for (let i = 0; i < 5000; i++) {
-    const before = w.feed[0]?.id;
-    tick(w, rng);
-    for (const f of w.feed) {
-      if (f.id === before) break;
-      if (f.kind === "catch") catches++;
-      if (f.kind === "escape") escapes++;
-    }
-  }
-  console.log(`      bot play over 5000 beats: ${catches} catches, ${escapes} escapes`);
-  assert.ok(catches > 20 && escapes > 20);
-});
-
-console.log(`\n${passed} passing (the atelier)`);
+console.log(`\n${passed} passing (the rules)`);

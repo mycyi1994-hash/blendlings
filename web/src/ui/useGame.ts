@@ -117,7 +117,7 @@ export function useGame(mode: Mode) {
       catches: me.catches,
       escapes: me.escapes,
       best: me.best,
-      mine: s ? { patch: s.patch, cell: s.cell, paints: s.paints, patterns: s.patterns, pose: s.pose, radius: s.radius, bounty: s.bounty } : null,
+      mine: s ? { region: s.region, gx: s.gx, gz: s.gz, paints: s.paints, patterns: s.patterns, pose: s.pose, radius: s.radius, bounty: s.bounty } : null,
       slots: w.slots.map((x) => (x ? { label: w.players[x.owner].name, bounty: x.bounty, mine: x.owner === E.ME } : null)),
       feed: w.feed,
       reveals: reveals.current,
@@ -197,6 +197,8 @@ export function useGame(mode: Mode) {
         run("Connecting", async (step) => {
           step("Confirm in your wallet…");
           const g = await connectLiveGame(eth);
+          step("Checking the contract…");
+          await g.checkMap();
           live.current = g;
           step("Reading the room…");
           setLiveState(await g.load());
@@ -227,7 +229,7 @@ export function useGame(mode: Mode) {
 
 /** Camouflage grade shown after hiding. */
 export function grade(radius: number) {
-  return radius <= 1 ? { label: "Perfect", tone: "good" } : radius === 2 ? { label: "Good", tone: "ok" } : { label: "Sloppy", tone: "warn" };
+  return radius <= 3 ? { label: "Perfect", tone: "good" } : radius <= 5 ? { label: "Good", tone: "ok" } : { label: "Sloppy", tone: "warn" };
 }
 
-export const previewRadius = (h: E.Hider) => catchRadius(camoError(PATCHES[h.patch], h));
+export const previewRadius = (h: E.Hider) => catchRadius(camoError(PATCHES[h.region], h));

@@ -975,6 +975,103 @@ kbd.key {
   display: grid;
   gap: 8px;
   justify-items: center;
+  position: relative;
+}
+/* how close a ball must land to find you (the red square around you in the room) */
+.catch-line {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.catch-line b {
+  color: #fff;
+  border-radius: 99px;
+  padding: 2px 9px;
+  background: var(--bad);
+}
+.catch-line.good b {
+  background: var(--good);
+}
+.catch-line.ok b {
+  background: var(--ok);
+}
+
+/* every pose at once, as cards; pick one */
+.pose-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 12px);
+  width: 330px;
+  max-width: calc(100vw - 32px);
+  background: var(--cream);
+  border-radius: 18px;
+  padding: 12px;
+  box-shadow: var(--shadow);
+  z-index: 8;
+  animation: rise 0.18s ease-out;
+}
+.pose-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.pose-card {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  border: 2px solid transparent;
+  background: var(--cream-2);
+  border-radius: 14px;
+  padding: 8px 4px 6px;
+  font-weight: 800;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.pose-card img {
+  width: 58px;
+  height: 58px;
+  object-fit: contain;
+}
+.pose-card:hover {
+  border-color: var(--ink-2);
+}
+.pose-card.on {
+  border-color: var(--ink);
+  background: #fff;
+}
+.pose-pop p {
+  margin: 8px 2px 0;
+  text-align: center;
+}
+
+/* hiding: where you would hide; click or tap it (or press E) to hide there */
+.here-chip {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--sun);
+  box-shadow: 0 4px 0 var(--sun-d);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 900;
+  font-size: 17px;
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 6;
+}
+.here-chip:disabled {
+  background: rgba(20, 12, 36, 0.72);
+  box-shadow: none;
+  color: #e8e2f5;
+  cursor: default;
 }
 .dock .btn.go {
   width: 100%;

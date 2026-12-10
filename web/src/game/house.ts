@@ -6,7 +6,7 @@
 // The areas are the seeker's scan zones; three of them are underground. Every hideable surface is a patch on a
 // wall, a floor or a piece of furniture, as in The Atelier. Tall furniture, hedges, cars, hanging sheets and walls
 // break the line of sight, so where you hide matters as much as how you paint.
-import { NX, NZ, X, Y, Z, col, paintCss, surfacePaint, type Coarse, type Decor, type Level, type Patch, type Pattern, type Prop, type V3, type Zone } from "./kit.ts";
+import { NX, NZ, X, Y, Z, col, paintCss, paintHsl, surfacePaint, type Coarse, type Decor, type Level, type Patch, type Pattern, type Prop, type V3, type Zone } from "./kit.ts";
 
 const H = 3.4; // ceiling height of the house
 const E = 0.006; // lift patches off their faces
@@ -195,8 +195,13 @@ function rug(name: string, x0: number, z0: number, x1: number, z1: number, paint
     addPatch(name, [cx, y + E * 2, cz], X, Y, hu, hv, paint, pattern, false);
   }
 }
-const floor = (x0: number, z0: number, x1: number, z1: number, mat: string, color: string, y = 0) =>
-  wallBox([(x0 + x1) / 2, y - 0.05, (z0 + z1) / 2], [x1 - x0, 0.1, z1 - z0], color, mat);
+/** Floors and lawns are hiding regions too: they are drawn as painted patches over the slab (see floorRegions). */
+type FloorRect = { r: Rect; y: number; color: string; mat: string; ground: boolean };
+const floorRects: FloorRect[] = [];
+function floor(x0: number, z0: number, x1: number, z1: number, mat: string, color: string, y = 0) {
+  floorRects.push({ r: [x0, z0, x1, z1], y, color, mat, ground: false });
+  return wallBox([(x0 + x1) / 2, y - 0.05, (z0 + z1) / 2], [x1 - x0, 0.1, z1 - z0], color, mat);
+}
 const ceiling = (x0: number, z0: number, x1: number, z1: number, h: number) => wallBox([(x0 + x1) / 2, h + 0.05, (z0 + z1) / 2], [x1 - x0, 0.1, z1 - z0], "#f4ede2", "ceiling");
 
 type Rect = [number, number, number, number]; // x0, z0, x1, z1
@@ -221,7 +226,10 @@ function cut(r: Rect, holes: Rect[]): Rect[] {
 }
 /** Ground (grass, pavement, road) with holes for stairwells and the pool; its underside is the ceiling below. */
 function ground(r: Rect, holes: Rect[], mat: string, color: string, y = 0) {
-  for (const [x0, z0, x1, z1] of cut(r, holes)) wallBox([(x0 + x1) / 2, y - 0.07, (z0 + z1) / 2], [x1 - x0, 0.1, z1 - z0], color, mat);
+  for (const [x0, z0, x1, z1] of cut(r, holes)) {
+    floorRects.push({ r: [x0, z0, x1, z1], y, color, mat, ground: true });
+    wallBox([(x0 + x1) / 2, y - 0.07, (z0 + z1) / 2], [x1 - x0, 0.1, z1 - z0], color, mat);
+  }
 }
 /** A straight flight of stairs inside [x0, z0, x1, z1], going down toward dir from yTop to yBottom. Each step is low
  *  enough to walk up, and you can walk under the high end. */
@@ -1122,6 +1130,62 @@ function zoneAt(x: number, y: number, z: number) {
   return k;
 }
 
+// Floors and lawns as hiding regions: each slab becomes painted patches, one per area it crosses (an area's floor is
+// one region), cut round the floors laid on top of it (a garage floor on the lawn), clipped to the walkable map.
+// Their paint is the nearest paint byte to the slab's colour, so what you see is what you match.
+const BOUNDS_D: Rect = [-23.8, -19.8, 42.8, 42.5];
+const FLOOR_NAME: Record<string, string> = { "wood-floor": "Floorboards", "tile-floor": "Floor tiles", carpet: "Carpet", concrete: "Concrete", grass: "Grass", asphalt: "Road", stone: "Paving" };
+const FLOOR_PATTERN: Record<string, Pattern> = { "wood-floor": 1, carpet: 2, grass: 2 };
+function hexRgb(h: string) {
+  const n = parseInt(h.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function hslRgb(c: number) {
+  const [h, s, l] = paintHsl(c);
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => {
+    const k = (n + h / 30) % 12;
+    return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  };
+  return [f(0), f(8), f(4)];
+}
+function coarseOf(hex: string, name: string): Coarse {
+  const want = hexRgb(hex);
+  let best = col(0, 0);
+  let bestD = Infinity;
+  for (let h = 0; h < 16; h++)
+    for (let sh = 0; sh < 4; sh++) {
+      const got = hslRgb(surfacePaint(col(h, sh), name));
+      const d = got.reduce((m, v, k) => m + (v - want[k]) ** 2, 0);
+      if (d < bestD) [best, bestD] = [col(h, sh), d];
+    }
+  return best;
+}
+const clip = (a: Rect, b: Rect): Rect | null => {
+  const r: Rect = [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+  return r[2] - r[0] > 0.05 && r[3] - r[1] > 0.05 ? r : null;
+};
+for (const f of floorRects) {
+  const name = FLOOR_NAME[f.mat] ?? "Floor";
+  const paint = coarseOf(f.color, name);
+  // a lawn under a laid floor (garage, shed, terrace) is cut round it
+  const above = f.ground ? floorRects.filter((g) => !g.ground && Math.abs(g.y - f.y) < 0.3).map((g) => g.r) : [];
+  for (const piece of cut(f.r, above)) {
+    const inMap = clip(piece, BOUNDS_D);
+    if (!inMap) continue;
+    for (const zn of ZONES) {
+      if (!!zn.under !== f.y < -0.5) continue;
+      for (const zr of zn.rects) {
+        const r = clip(inMap, zr);
+        // slivers (a strip of lawn behind a fence) are no place to stand
+        if (!r || Math.min(r[2] - r[0], r[3] - r[1]) < 0.5) continue;
+        const p = addPatch(name, [(r[0] + r[2]) / 2, f.y + E, (r[1] + r[3]) / 2], X, Y, (r[2] - r[0]) / 2, (r[3] - r[1]) / 2, paint, FLOOR_PATTERN[f.mat] ?? 0, false);
+        p.ground = true;
+      }
+    }
+  }
+}
+
 // Backdrops: a flat spot in front of an upright one (a wall panel, a sofa back, a headboard, a hedge) is judged
 // against it for head, torso and arms, and faces away from it.
 for (const p of patches) {
@@ -1158,14 +1222,21 @@ for (const p of patches) {
 const zoned = patches.map((p) => ({ p, z: zoneAt(p.center[0], p.center[1], p.center[2]) }));
 zoned.sort((a, b) => a.z - b.z || a.p.id - b.p.id);
 zoned.forEach((x, i) => (x.p.id = i));
-const ordered = zoned.map((x) => x.p);
-
-if (ordered.length > 420) throw new Error(`the house has ${ordered.length} spots; keep it at 420 or fewer`);
+// Regions are the flat, axis-aligned surfaces you can stand on; upright ones (walls, panels, fronts) are scenery
+// and backdrops.
+const axisAligned = (p: Patch) => [p.u, p.v].every((a) => Math.abs(a[1]) < 1e-6 && (Math.abs(a[0]) < 1e-6 || Math.abs(a[2]) < 1e-6));
+// Tops too high to hop onto and with nothing to climb up (the playground's slide and climbing frame) are scenery.
+const OUT_OF_REACH = new Set(["Slide platform", "Climbing frame"]);
+const regionsZoned = zoned.filter((x) => x.p.flat && axisAligned(x.p) && !OUT_OF_REACH.has(x.p.name));
+regionsZoned.forEach((x, i) => (x.p.id = i));
+const ordered = regionsZoned.map((x) => x.p);
+const upright = zoned.filter((x) => !regionsZoned.includes(x)).map((x) => x.p);
+upright.forEach((p, i) => (p.id = 100000 + i));
 
 // ---------------------------------------------------------------- built 1.5x the size it is drawn at
 const S = 1.5;
 const sv = (v: V3): V3 => [v[0] * S, v[1] * S, v[2] * S];
-for (const p of ordered) {
+for (const p of [...ordered, ...upright]) {
   p.center = sv(p.center);
   p.hu *= S;
   p.hv *= S;
@@ -1198,8 +1269,9 @@ export const HOUSE: Level = {
     box([7, 25.1, 10.1, 34.9], -0.12),
     box([10, 27.4, 17.1, 32.6], -0.12),
   ],
+  scenery: upright,
   zones: ZONES.map((zn) => ({ ...zn, rects: zn.rects.map(sr) })),
-  zoneOf: zoned.map((x) => x.z),
+  zoneOf: regionsZoned.map((x) => x.z),
   spawn: { x: -6 * S, z: 3.6 * S, yaw: 0 },
   overview: { eye: sv([30, 34, 60]), target: sv([9, 0, 11]) },
   scale: S,

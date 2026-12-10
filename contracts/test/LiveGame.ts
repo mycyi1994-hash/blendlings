@@ -9,7 +9,7 @@ import { ethers, fhevm } from "hardhat";
 import path from "path";
 
 import type { FheAdapter, LiveGame as LiveGameT } from "../../web/src/chain/live";
-import type { Look, Patch } from "../../web/src/game/room";
+import type { Grid, Look, Patch } from "../../web/src/game/room";
 
 // The web package is native ESM: load it with a real import() (TypeScript would turn a plain one into require()).
 const esm = new Function("p", "return import(p)") as (p: string) => Promise<any>;
@@ -17,6 +17,9 @@ const web = (f: string) => "file://" + path.resolve(__dirname, "../../web/src", 
 let LiveGame: typeof LiveGameT;
 let PATCHES: Patch[];
 let perfectLook: (p: Patch, pose?: number) => Look;
+let regionBox: (g: Grid, p: Patch) => [number, number, number, number];
+let tileOf: (gx: number, gz: number) => number;
+let GRID_MAP: Grid;
 const flat = { paints: [0, 0, 0, 0], patterns: [0, 0, 0, 0], pose: 0 };
 
 function adapter(signer: HardhatEthersSigner): FheAdapter {
@@ -44,7 +47,7 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
 
   before(async function () {
     ({ LiveGame } = await esm(web("chain/live.ts")));
-    ({ PATCHES, perfectLook } = await esm(web("game/room.ts")));
+    ({ PATCHES, perfectLook, regionBox, tileOf, GRID_MAP } = await esm(web("game/room.ts")));
   });
   const steps: string[] = [];
   const step = (s: string) => steps.push(s);
@@ -59,15 +62,18 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
   });
 
   it("plays a full round exactly the way the website does", async function () {
+    await hiderGame.checkMap(); // the contract holds the website's map
     await hiderGame.join(step);
     await seekerGame.join(step);
 
     const rug = PATCHES.find((p) => p.name === "Living room rug")!;
+    const [x0, , z0] = regionBox(GRID_MAP, rug);
+    const at = { region: rug.id, gx: x0 + 4, gz: z0 + 2 };
     const look = { ...perfectLook(rug), pose: 3 };
-    await hiderGame.hide({ patch: rug.id, cell: 5, ...look }, step);
+    await hiderGame.hide({ ...at, ...look }, step);
 
     let h = await hiderGame.load();
-    expect(h.mine).to.deep.include({ patch: rug.id, cell: 5, ...look, radius: 1, bounty: 40 });
+    expect(h.mine).to.deep.include({ ...at, ...look, radius: 3, bounty: 40 });
     expect(h.slots.filter(Boolean)).to.have.length(1);
     expect(h.feed[0].text).to.match(/You vanished/);
 
@@ -75,8 +81,10 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     expect(s.mine).to.eq(null);
     expect(s.slots.find(Boolean)!.mine).to.eq(false);
 
-    // miss, but on the right surface: a private rustle on shot #2
-    const miss = await seekerGame.seek([{ patch: (rug.id + 1) % 128, cell: 0 }, { patch: rug.id, cell: 15 }], step);
+    // a miss far away, then a miss 4 steps off in the same 8 m tile: a private rustle on shot #2
+    const sameTile = { gx: at.gx + 4, gz: at.gz };
+    expect(tileOf(sameTile.gx, sameTile.gz)).to.eq(tileOf(at.gx, at.gz));
+    const miss = await seekerGame.seek([{ gx: at.gx + 40, gz: at.gz + 40 }, sameTile], step);
     expect(miss.caught).to.have.length(0);
     expect(miss.rustles).to.eq(0b10);
 
@@ -86,14 +94,14 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     expect(h.pendingSeeks).to.eq(0);
 
     // catch, and the reveal decodes the true spot and paint
-    const hit = await seekerGame.seek([{ patch: rug.id, cell: 10 }], step);
+    const hit = await seekerGame.seek([{ gx: at.gx - 2, gz: at.gz + 3 }], step);
     expect(hit.caught).to.have.length(1);
-    expect(hit.caught[0]).to.deep.include({ patch: rug.id, cell: 5, ...look, bounty: 90 });
+    expect(hit.caught[0]).to.deep.include({ ...at, ...look, bounty: 90 });
 
     s = await seekerGame.load();
     expect(s.catches).to.eq(1);
     expect(s.seeds).to.eq(300 - 25 - 25 + 90);
-    expect(s.reveals[0]).to.deep.include({ patch: rug.id, cell: 5 });
+    expect(s.reveals[0]).to.deep.include(at);
     expect(s.feed[0].text).to.match(/splattered/);
 
     h = await hiderGame.load();
@@ -105,7 +113,8 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     await seekerGame.join(step);
     const { ZONE_OF } = await esm(web("game/room.ts"));
     const couch = PATCHES.find((p) => p.name === "Sofa seat")!;
-    await hiderGame.hide({ patch: couch.id, cell: 3, ...flat }, step);
+    const [cx, , cz] = regionBox(GRID_MAP, couch);
+    await hiderGame.hide({ region: couch.id, gx: cx + 1, gz: cz + 1, ...flat }, step);
     const z = ZONE_OF[couch.id];
     const counts = await seekerGame.scan([z, (z + 3) % 14], step);
     expect(counts).to.deep.eq([1, 0]);
@@ -117,8 +126,9 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
   it("lets a hider slip away and keeps the spot secret", async function () {
     await hiderGame.join(step);
     await seekerGame.join(step);
-    await hiderGame.hide({ patch: 3, cell: 0, ...flat }, step);
-    await seekerGame.seek([{ patch: 9, cell: 9 }], step);
+    const [x0, , z0] = regionBox(GRID_MAP, PATCHES[3]);
+    await hiderGame.hide({ region: 3, gx: x0, gz: z0, ...flat }, step);
+    await seekerGame.seek([{ gx: x0 + 60, gz: z0 + 60 }], step);
     await time.increase(120); // the minimum hiding time
     await hiderGame.slipAway(step);
     const h = await hiderGame.load();

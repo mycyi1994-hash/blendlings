@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: BSD-3-Clause-Clear
 pragma solidity ^0.8.24;
 
-import {FHE, ebool, euint8, euint16, euint32, euint64, externalEuint8} from "@fhevm/solidity/lib/FHE.sol";
+import {FHE, ebool, euint8, euint64, externalEuint8} from "@fhevm/solidity/lib/FHE.sol";
 import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 
 /// @title Blendlings: paint-yourself hide-and-seek in an encrypted 3D house
-/// @notice Hiders pick a surface patch and a cell on it, then paint each body part (head, torso, arms, legs:
-///         hue, shade and pattern) and strike a pose. Everything is an encrypted input. Legs are judged against
-///         the surface, the upper body against the backdrop behind the spot; the worst-painted part sets a catch
-///         radius, all under encryption. Seekers fire up to five encrypted paint shots. Only which hiders were
-///         caught becomes public, through a KMS decryption proof.
+/// @notice Hiders stop wherever they like and hide there: their position on the map (a 0.5 m grid), the floor region
+///         they stand in, the paint of each body part (head, torso, arms, legs: hue, shade, pattern) and a pose are
+///         encrypted inputs. Legs are judged against the region's surface, the upper body against its backdrop; the
+///         worst-painted part sets how close a paint ball must land, all under encryption. Seekers throw up to five
+///         encrypted paint balls. Only which hiders were caught becomes public, through a KMS decryption proof.
 /// @dev    Not audited. Testnet game with non-transferable points ("seeds").
 contract Blendlings is ZamaEthereumConfig {
     // ------------------------------------------------------------------
     // Rules
     // ------------------------------------------------------------------
 
-    uint8 public constant PATCHES = 128; // hiding spots in The House, numbered area by area
-    uint8 public constant CELLS = 16; // 4 x 4 cells per patch
+    uint8 public constant REGIONS = 128; // floor regions of The House: floors, lawns, rugs and furniture tops
     uint8 public constant MAX_SLOTS = 6;
     uint8 public constant SHOTS = 5;
-    uint8 public constant NO_SHOT = 255;
+    uint8 public constant NO_SHOT = 255; // an unused shot lands at (255, 255), off the map
 
     uint64 public constant START_SEEDS = 300;
     uint64 public constant REFILL_SEEDS = 150;
@@ -34,28 +33,18 @@ contract Blendlings is ZamaEthereumConfig {
     uint8 public constant ZONES = 14;
     uint8 public constant SCAN_ZONES = 2;
     uint8 public constant PARTS = 4; // head, torso, arms, legs
-    /// @notice hide() inputs: patch, cell, paint of each part, patterns (2 bits per part), pose (cosmetic).
-    uint8 public constant LOOK_INPUTS = 8;
+    /// @notice hide() inputs: region, x, z, paint of each part, patterns (2 bits per part), pose (cosmetic).
+    uint8 public constant LOOK_INPUTS = 9;
+    /// @notice Catch box half-size in grid steps (0.5 m) by paint quality: 3 + 2 * min(worst part error / 2, 2).
+    uint8 public constant BASE_RADIUS = 3;
+    /// @notice Rustle tiles are 16 x 16 grid steps (8 m): a ball that lands in a hider's tile rustles.
+    uint8 public constant TILE_SHIFT = 4;
+    uint8 public constant WORST = 10; // part error of a hider outside the region they claim
 
-    /// @notice Every spot, 4 bytes per patch: surface colour, backdrop colour, surface pattern, backdrop pattern.
-    ///         Colours are hue (0..31) * 8 + shade (0..7). Generated from web/src/game/home.ts
-    ///         (web/scripts/sync-contract.py).
-    bytes public constant SPOTS =
-        hex"cb1902013d68000122220000a2aa0000aaaa0000242400000c15000019190101a9a900005252020260600202686801014c4c01016a6a0101277c00027c7c020296960000d3d301012e2e000018180000424201010d7c02000b0b01017c7c000002020101021a0100242400009898020248480101501c00015a5a02021a1a00001a1a0000d8c80201c8c801018a8a0000080801011dbb0000bcbc000058530000f8f80101bbbb0000888800007c7c0202fcfc01019e9e000098980000ecec0101667c00028c8c02028b8b0101f0f002021c1c0101ebeb0101bdbd0202eaea0101d0d001013e3e02020b0b00002826000226260202323201012d2d00002d2d00005b5b0000aaaa000050500101202001012a2a00002121010118180202484801016a6a02026a6a02022c2c0101767600001c1c01011c7a0100989800001f1f0101dfdf02021a1a00005050020250500000b0b000002a2a01012e2e0202f4f40101202000006a6a0202f3f302027a7a02027a7a0202181801011a180000181800000a0a0202505002023b3b0000181802022828010125250000256a000250500202325002021c1c02026a6a02028e8e00009f3a00003a3a0000000000009a9a0101aeae000022220101cece010134ce02012c2c01012d2d0000c8d00000d0d000003a3a000010100101101001011010010118180101181001012a1000012a180001";
-
-    // Catch region = rows within r of the hider's row AND columns within r of its column.
-    // Index = centre * 4 + r, bit = cell (row * 4 + column).
-    uint16[16] private ROW_BAND = [
-        15, 255, 4095, 65535, 240, 4095, 65535, 65535, 3840, 65520, 65535, 65535, 61440, 65280, 65520, 65535
-    ];
-    uint16[16] private COL_BAND = [
-        4369, 13107, 30583, 65535, 8738, 30583, 65535, 65535, 17476, 61166, 65535, 65535, 34952, 52428, 61166, 65535
-    ];
-
-    // The areas of the house, for the seeker's scan. Spots are numbered area by area, so an area is a range of ids:
-    // first | (one past the last) << 8. Unused entries are empty ranges, so a bad area number counts nobody.
-    // No spot on this level is covered by furniture, so every cell of every spot can be hit (checked by the web tests).
-    uint16[16] private ZONE_RANGE = [3328, 6157, 8472, 10785, 12842, 14898, 16954, 19010, 21322, 23379, 25435, 27491, 30827, 32888, 0, 0];
+    /// @notice Every floor region, 8 bytes each: x0, x1, z0, z1 (grid steps, inclusive), surface colour, backdrop
+    ///         colour, patterns (surface | backdrop << 2), area. Colours are hue (0..31) * 8 + shade (0..7).
+    ///         Generated from web/src/game/home.ts (web/scripts/sync-contract.py). Unused entries are empty rectangles.
+    bytes public constant REGION_TABLE = hex"2c37353bcb1906002c373b41cb1906004a52343c3d680400292b373e22220000383a373ba2aa0000383a3b3fa2aa00003033393d242400002d2f30320c15000040452f31a9a9000029592f47141405005c622f31277c080162682f31277c08016e782f31277c0801666b383c2e2e00016b70383c2e2e00015f65404318180001747c3d450d7c02016f7343460b0b0501597d2f472e2e00014653292c020205025b67292c021a0102454c262724240002747a2627501c0402397d272b141a0102297d2b2f141a0102353b0c0fd8c80603353b0f13d8c8060333340c0d2bc804033b3d0c0d2bc80403292b1e231dbb0003333d1319bcbc00032a2c0e105853000329470c26dede0a03575913179e9e0004484c0f11667c080447590c268efc0404595c0c128b8b0505595c0c12f0f00a05666a24261c1c00057a7c1f234c4c0005676f0b0c1c1c0005666c141ebdbd0a056c71141ebdbd0a05597d0c261616050513181f250b0b00060f161012282608060f2138442d2d00060f2144502d2d00060c240f35280b00060c290c0f43430a0624290f3543430a060c29354743430a060c29474d43430a060c294d5f43430a068b93131520200507959920232a2a000787991224222105077d9b0c1143430a077d9b111243430a077d87122443430a07999b122443430a077d9b243543430a077d9b354743430a077d9b474d43430a077d9b4d5f43430a07293548562c2c0508354148562c2c0508414d48562c2c05084d5948562c080108353b4e517676000860634b511c1c050865674b511c7a0108757c484a50500a08676c484a707a0008297d474d43430a08297d4d5f43430a08121e6e7a505000092935626e50500009323e727e505000091d267f87b0b000092f3681892e2e0a091018626b2020000917238b8ef3f30a09232f8b8ef3f30a090f18626b141405090c415f6243430a090c0f626b43430a091841626b43430a090c416b7143430a090c41717743430a090c41778943430a090c41898f43430a094a536f7c7a7a0a0a535c6f7c7a7a0a0a5155606c3b3b000a416b5f6243430a0a416b626b430a0a0a416b6b7143430a0a416b717743430a0a416b77894318020a416b898f43430a0a6e77666a18180a0b7a83666a18180a0b6e77717418180a0b7a83717418180a0b8794787a2525000b85917b8532500a0b6f7b818a1c1c0a0b839577892850080b6b9b5f6243430a0b6b9b626b43430a0b6b9b6b714328060b6b9b717743430a0b6b83778943430a0b959b778943430a0b6b9b898f436a0a0b4347c9cb9f3a000c2d36aeb234ce060c3b3fb7bb2d2d000c3b3fb3b72d2d000c3f42bdc12d2d000c4549bcc02d2d000c294aa8cb2828000c4b4da8ab1818050d4e51a8ab1810050d4f52b2b72a10040d4b55aeb22a18040d4a59a8cb2810040d";
 
     // ------------------------------------------------------------------
     // State
@@ -66,13 +55,16 @@ contract Blendlings is ZamaEthereumConfig {
         uint64 bounty;
         uint64 hiddenAt;
         uint32 nonce;
-        euint8 patch; // 0..127
-        euint8 cell; // 0..15
+        euint8 region; // 0..127
+        euint8 x; // grid steps
+        euint8 z;
         euint8[4] paints; // head, torso, arms, legs: hue * 8 + shade
         euint8 patterns; // 2 bits per part: 0 plain, 1 stripes, 2 dots
         euint8 pose; // cosmetic, revealed with the rest when caught
-        euint8 radius; // 1..3, how far off a shot may land and still catch
-        euint16 region; // cells of the patch where a shot catches this hider
+        euint8 radius; // 3, 5 or 7 grid steps
+        euint8[4] box; // x0, x1, z0, z1: a ball landing inside catches this hider
+        euint8 tile; // (x >> 4) << 4 | z >> 4, for rustles
+        euint8 zone; // the region's area, for scans
     }
 
     struct Seek {
@@ -82,7 +74,7 @@ contract Blendlings is ZamaEthereumConfig {
         uint8 caughtMask; // cleartext after resolve
         uint256 nonces; // 6 x uint32 slot nonces at seek time
         euint8 encMask; // encrypted bitmask of caught slots, publicly decryptable
-        euint8 rustles; // encrypted bitmask of shots that landed on a hider's patch, seeker only
+        euint8 rustles; // encrypted bitmask of balls that landed in a hider's tile, seeker only
     }
 
     struct Player {
@@ -116,14 +108,14 @@ contract Blendlings is ZamaEthereumConfig {
     event Sought(uint256 indexed seekId, address indexed seeker, uint8 targets);
     event Scanned(uint256 indexed scanId, address indexed seeker, uint8 targets);
     event SeekResolved(uint256 indexed seekId, uint8 caughtMask);
-    /// @param look handles in hide() input order (patch, cell, 4 paints, patterns, pose), now publicly decryptable.
+    /// @param look handles in hide() input order (region, x, z, 4 paints, patterns, pose), now publicly decryptable.
     event Caught(
         uint256 indexed seekId,
         address indexed seeker,
         address indexed hider,
         uint8 slot,
         uint64 bounty,
-        bytes32[8] look
+        bytes32[9] look
     );
     event SeekCancelled(uint256 indexed seekId);
     event SlippedAway(address indexed player, uint8 indexed slot, uint64 bounty);
@@ -174,9 +166,9 @@ contract Blendlings is ZamaEthereumConfig {
     // Hiding
     // ------------------------------------------------------------------
 
-    /// @notice Hide on an encrypted spot with an encrypted paint job.
-    /// @param look patch, cell, paint of head, torso, arms and legs, patterns (2 bits per part, head in the low
-    ///        bits), pose. Out-of-range spots are wrapped and bad patterns never match, revealing nothing.
+    /// @notice Hide where you stand, with an encrypted paint job.
+    /// @param look region, x, z, paint of head, torso, arms and legs, patterns (2 bits per part, head in the low bits),
+    ///        pose. A position outside the claimed region can be caught by any ball anywhere, revealing nothing.
     function hide(externalEuint8[] calldata look, bytes calldata inputProof) external {
         if (look.length != LOOK_INPUTS) revert BadLook();
         Player storage p = _players[msg.sender];
@@ -186,22 +178,24 @@ contract Blendlings is ZamaEthereumConfig {
         uint8 s = _freeSlot();
         Slot storage slot = _slots[s];
 
-        slot.patch = FHE.and(FHE.fromExternal(look[0], inputProof), uint8(PATCHES - 1));
-        slot.cell = FHE.and(FHE.fromExternal(look[1], inputProof), uint8(15));
-        for (uint8 k = 0; k < PARTS; k++) slot.paints[k] = FHE.fromExternal(look[2 + k], inputProof);
-        slot.patterns = FHE.fromExternal(look[6], inputProof);
-        slot.pose = FHE.fromExternal(look[7], inputProof);
-        slot.radius = _radius(slot.patch, slot.paints, slot.patterns);
-        slot.region = _region(slot.cell, slot.radius);
+        slot.region = FHE.and(FHE.fromExternal(look[0], inputProof), uint8(REGIONS - 1));
+        slot.x = FHE.fromExternal(look[1], inputProof);
+        slot.z = FHE.fromExternal(look[2], inputProof);
+        for (uint8 k = 0; k < PARTS; k++) slot.paints[k] = FHE.fromExternal(look[3 + k], inputProof);
+        slot.patterns = FHE.fromExternal(look[7], inputProof);
+        slot.pose = FHE.fromExternal(look[8], inputProof);
+        _place(slot, _lookupRegion(slot.region));
 
-        bytes32[8] memory hs = _lookHandles(slot);
+        bytes32[9] memory hs = _lookHandles(slot);
         for (uint8 k = 0; k < LOOK_INPUTS; k++) {
             FHE.allowThis(euint8.wrap(hs[k]));
             FHE.allow(euint8.wrap(hs[k]), msg.sender);
         }
         FHE.allowThis(slot.radius);
         FHE.allow(slot.radius, msg.sender);
-        FHE.allowThis(slot.region);
+        for (uint8 k = 0; k < 4; k++) FHE.allowThis(slot.box[k]);
+        FHE.allowThis(slot.tile);
+        FHE.allowThis(slot.zone);
 
         p.seeds -= HIDE_STAKE;
         p.slotPlusOne = s + 1;
@@ -234,19 +228,21 @@ contract Blendlings is ZamaEthereumConfig {
     // Seeking
     // ------------------------------------------------------------------
 
-    /// @notice Fire up to five encrypted paint shots. shots[2k] = patch, shots[2k+1] = cell.
-    ///         Unused shots use patch 255 and never match.
+    /// @notice Throw up to five encrypted paint balls. shots[2k] = x, shots[2k+1] = z, in grid steps.
+    ///         Unused balls land at (NO_SHOT, NO_SHOT) and never catch or rustle.
     function seek(externalEuint8[] calldata shots, bytes calldata inputProof) external returns (uint256 id) {
         if (shots.length != 2 * SHOTS) revert BadShots();
         Player storage p = _players[msg.sender];
         if (!p.joined) revert NotJoined();
         if (p.seeds < SEEK_COST) revert NotEnoughSeeds();
 
-        euint8[SHOTS] memory sp;
-        euint8[SHOTS] memory sc;
+        euint8[SHOTS] memory sx;
+        euint8[SHOTS] memory sz;
+        euint8[SHOTS] memory st;
         for (uint8 k = 0; k < SHOTS; k++) {
-            sp[k] = FHE.fromExternal(shots[2 * k], inputProof);
-            sc[k] = FHE.and(FHE.fromExternal(shots[2 * k + 1], inputProof), uint8(15));
+            sx[k] = FHE.fromExternal(shots[2 * k], inputProof);
+            sz[k] = FHE.fromExternal(shots[2 * k + 1], inputProof);
+            st[k] = FHE.or(FHE.and(sx[k], uint8(0xf0)), FHE.shr(sz[k], TILE_SHIFT));
         }
 
         euint8 caught = FHE.asEuint8(0);
@@ -262,10 +258,8 @@ contract Blendlings is ZamaEthereumConfig {
             nonces |= uint256(slot.nonce) << (32 * i);
             ebool hit = FHE.asEbool(false);
             for (uint8 k = 0; k < SHOTS; k++) {
-                ebool samePatch = FHE.eq(slot.patch, sp[k]);
-                ebool inRegion = FHE.ne(FHE.and(FHE.shr(slot.region, sc[k]), uint16(1)), uint16(0));
-                hit = FHE.or(hit, FHE.and(samePatch, inRegion));
-                rustle[k] = FHE.or(rustle[k], samePatch);
+                hit = FHE.or(hit, _inSlotBox(slot.box, sx[k], sz[k]));
+                rustle[k] = FHE.or(rustle[k], FHE.eq(slot.tile, st[k]));
             }
             caught = FHE.or(caught, FHE.select(hit, FHE.asEuint8(uint8(1) << i), FHE.asEuint8(0)));
         }
@@ -300,17 +294,14 @@ contract Blendlings is ZamaEthereumConfig {
         emit Sought(id, msg.sender, targets);
     }
 
-    /// @notice Scan two encrypted zones. Returns, privately to the seeker, how many Blendlings hide in each.
-    ///         Nobody learns which zones were scanned. Invalid zone numbers count zero.
+    /// @notice Scan two encrypted areas. Returns, privately to the seeker, how many Blendlings hide in each.
+    ///         Nobody learns which areas were scanned. Invalid area numbers count zero.
     function scan(externalEuint8 zoneA, externalEuint8 zoneB, bytes calldata inputProof) external returns (uint256 id) {
         Player storage p = _players[msg.sender];
         if (!p.joined) revert NotJoined();
         if (p.seeds < SCAN_COST) revert NotEnoughSeeds();
 
-        euint8[2] memory from;
-        euint8[2] memory to;
-        (from[0], to[0]) = _zoneRange(FHE.fromExternal(zoneA, inputProof));
-        (from[1], to[1]) = _zoneRange(FHE.fromExternal(zoneB, inputProof));
+        euint8[2] memory zones = [FHE.fromExternal(zoneA, inputProof), FHE.fromExternal(zoneB, inputProof)];
         euint8[2] memory counts = [FHE.asEuint8(0), FHE.asEuint8(0)];
         uint8 targets;
         for (uint8 i = 0; i < MAX_SLOTS; i++) {
@@ -318,8 +309,7 @@ contract Blendlings is ZamaEthereumConfig {
             if (slot.owner == address(0) || slot.owner == msg.sender) continue;
             targets++;
             for (uint8 k = 0; k < SCAN_ZONES; k++) {
-                ebool inZone = FHE.and(FHE.ge(slot.patch, from[k]), FHE.lt(slot.patch, to[k]));
-                counts[k] = FHE.add(counts[k], FHE.select(inZone, FHE.asEuint8(1), FHE.asEuint8(0)));
+                counts[k] = FHE.add(counts[k], FHE.asEuint8(FHE.eq(slot.zone, zones[k])));
             }
         }
         if (targets == 0) revert NothingToSeek();
@@ -362,7 +352,7 @@ contract Blendlings is ZamaEthereumConfig {
             seeker.catches += 1;
             _players[hider].slotPlusOne = 0;
             // The reveal: where it was, how it was painted and how it posed.
-            bytes32[8] memory look = _lookHandles(slot);
+            bytes32[9] memory look = _lookHandles(slot);
             for (uint8 k = 0; k < LOOK_INPUTS; k++) FHE.makePubliclyDecryptable(euint8.wrap(look[k]));
             slot.owner = address(0);
             slot.bounty = 0;
@@ -380,6 +370,7 @@ contract Blendlings is ZamaEthereumConfig {
         pendingSeeks -= 1;
         emit SeekCancelled(id);
     }
+
 
     // ------------------------------------------------------------------
     // Views
@@ -404,13 +395,13 @@ contract Blendlings is ZamaEthereumConfig {
         );
     }
 
-    /// @notice look = handles in hide() input order (patch, cell, 4 paints, patterns, pose).
+    /// @notice look = handles in hide() input order (region, x, z, 4 paints, patterns, pose).
     function getSlot(
         uint8 i
     )
         external
         view
-        returns (address owner, uint64 bounty, uint64 hiddenAt, uint32 nonce, bytes32[8] memory look, euint8 radius)
+        returns (address owner, uint64 bounty, uint64 hiddenAt, uint32 nonce, bytes32[9] memory look, euint8 radius)
     {
         Slot storage s = _slots[i];
         return (s.owner, s.bounty, s.hiddenAt, s.nonce, _lookHandles(s), s.radius);
@@ -469,13 +460,6 @@ contract Blendlings is ZamaEthereumConfig {
         }
     }
 
-    /// @dev The range of spot ids of an encrypted area number; out of range areas get an empty range.
-    function _zoneRange(euint8 zone) private returns (euint8 from, euint8 to) {
-        euint16 r = FHE.select(FHE.lt(zone, ZONES), _lookup16(ZONE_RANGE, FHE.and(zone, uint8(15))), FHE.asEuint16(0));
-        from = FHE.asEuint8(r);
-        to = FHE.asEuint8(FHE.shr(r, uint8(8)));
-    }
-
     function _freeSlot() private view returns (uint8) {
         for (uint8 i = 0; i < MAX_SLOTS; i++) {
             if (_slots[i].owner == address(0)) return i;
@@ -483,12 +467,13 @@ contract Blendlings is ZamaEthereumConfig {
         revert RoomFull();
     }
 
-    function _lookHandles(Slot storage s) private view returns (bytes32[8] memory h) {
-        h[0] = euint8.unwrap(s.patch);
-        h[1] = euint8.unwrap(s.cell);
-        for (uint8 k = 0; k < PARTS; k++) h[2 + k] = euint8.unwrap(s.paints[k]);
-        h[6] = euint8.unwrap(s.patterns);
-        h[7] = euint8.unwrap(s.pose);
+    function _lookHandles(Slot storage s) private view returns (bytes32[9] memory h) {
+        h[0] = euint8.unwrap(s.region);
+        h[1] = euint8.unwrap(s.x);
+        h[2] = euint8.unwrap(s.z);
+        for (uint8 k = 0; k < PARTS; k++) h[3 + k] = euint8.unwrap(s.paints[k]);
+        h[7] = euint8.unwrap(s.patterns);
+        h[8] = euint8.unwrap(s.pose);
     }
 
     /// A colour (or pattern) a part is judged against, pre-split into hue and shade.
@@ -496,22 +481,6 @@ contract Blendlings is ZamaEthereumConfig {
         euint8 hue;
         euint8 shade;
         euint8 pattern;
-    }
-
-    /// @dev Paint and colours are hue (0..31) * 8 + shade (0..7).
-    ///      part error = min(circular hue distance + shade distance, 8) + 2 for a wrong pattern;
-    ///      legs are judged against the surface, head, torso and arms against the backdrop;
-    ///      radius = 1 + min(worst part error / 2, 2), all encrypted.
-    function _radius(euint8 patch, euint8[4] storage paints, euint8 patterns) private returns (euint8) {
-        euint32 spot = _lookupSpot(patch);
-        Target memory surface = _target(FHE.asEuint8(spot), FHE.asEuint8(FHE.shr(spot, uint8(16))));
-        Target memory backdrop = _target(FHE.asEuint8(FHE.shr(spot, uint8(8))), FHE.asEuint8(FHE.shr(spot, uint8(24))));
-        euint8 worst = _partError(paints[3], FHE.shr(patterns, uint8(6)), surface);
-        for (uint8 k = 0; k < 3; k++) {
-            euint8 pat = FHE.and(k == 0 ? patterns : FHE.shr(patterns, uint8(2 * k)), uint8(3));
-            worst = FHE.max(worst, _partError(paints[k], pat, backdrop));
-        }
-        return FHE.add(FHE.min(FHE.shr(worst, uint8(1)), uint8(2)), uint8(1));
     }
 
     function _target(euint8 color, euint8 pattern) private returns (Target memory t) {
@@ -531,43 +500,64 @@ contract Blendlings is ZamaEthereumConfig {
         return FHE.select(FHE.ge(a, b), FHE.sub(a, b), FHE.sub(b, a));
     }
 
-    /// @dev Encrypted-index lookup into SPOTS: a binary tree of selects over the 7 index bits (127 selects, the
-    ///      bulk of hide()'s cost). One 32-bit tree fetches the surface and the backdrop together.
-    function _lookupSpot(euint8 patch) private returns (euint32) {
-        bytes memory spots = SPOTS;
-        euint32[] memory level = new euint32[](PATCHES);
-        for (uint8 i = 0; i < PATCHES; i++) {
-            uint256 o = 4 * uint256(i);
-            uint32 v = uint32(uint8(spots[o])) |
-                (uint32(uint8(spots[o + 1])) << 8) |
-                (uint32(uint8(spots[o + 2])) << 16) |
-                (uint32(uint8(spots[o + 3])) << 24);
-            level[i] = FHE.asEuint32(v);
+    /// @dev Scores the paint job against the region and sets the catch box, the rustle tile and the area.
+    ///      part error = min(circular hue distance + shade distance, 8) + 2 for a wrong pattern; legs are judged
+    ///      against the surface, head, torso and arms against the backdrop. Outside the claimed region the error is
+    ///      WORST and the box covers the whole map. radius = BASE_RADIUS + 2 * min(worst / 2, 2), all encrypted.
+    function _place(Slot storage slot, euint64 r) private {
+        euint8 pats = FHE.asEuint8(FHE.shr(r, uint8(48)));
+        Target memory surface = _target(FHE.asEuint8(FHE.shr(r, uint8(32))), pats);
+        Target memory backdrop = _target(FHE.asEuint8(FHE.shr(r, uint8(40))), FHE.shr(pats, uint8(2)));
+        euint8 worst = _partError(slot.paints[3], FHE.shr(slot.patterns, uint8(6)), surface);
+        for (uint8 k = 0; k < 3; k++) {
+            euint8 pat = FHE.and(k == 0 ? slot.patterns : FHE.shr(slot.patterns, uint8(2 * k)), uint8(3));
+            worst = FHE.max(worst, _partError(slot.paints[k], pat, backdrop));
         }
-        uint256 n = PATCHES;
+        ebool inside = _inBox(
+            [
+                FHE.asEuint8(r),
+                FHE.asEuint8(FHE.shr(r, uint8(8))),
+                FHE.asEuint8(FHE.shr(r, uint8(16))),
+                FHE.asEuint8(FHE.shr(r, uint8(24)))
+            ],
+            slot.x,
+            slot.z
+        );
+        worst = FHE.select(inside, worst, FHE.asEuint8(WORST));
+        euint8 radius = FHE.add(FHE.shl(FHE.min(FHE.shr(worst, uint8(1)), uint8(2)), uint8(1)), BASE_RADIUS);
+        slot.radius = radius;
+        // Regions sit inside [8, 247], so the box never wraps.
+        slot.box[0] = FHE.select(inside, FHE.sub(slot.x, radius), FHE.asEuint8(0));
+        slot.box[1] = FHE.select(inside, FHE.add(slot.x, radius), FHE.asEuint8(255));
+        slot.box[2] = FHE.select(inside, FHE.sub(slot.z, radius), FHE.asEuint8(0));
+        slot.box[3] = FHE.select(inside, FHE.add(slot.z, radius), FHE.asEuint8(255));
+        slot.tile = FHE.or(FHE.and(slot.x, uint8(0xf0)), FHE.shr(slot.z, TILE_SHIFT));
+        slot.zone = FHE.asEuint8(FHE.shr(r, uint8(56)));
+    }
+
+    /// @dev box = x0, x1, z0, z1 (inclusive).
+    function _inBox(euint8[4] memory box, euint8 x, euint8 z) private returns (ebool) {
+        return FHE.and(FHE.and(FHE.ge(x, box[0]), FHE.le(x, box[1])), FHE.and(FHE.ge(z, box[2]), FHE.le(z, box[3])));
+    }
+
+    function _inSlotBox(euint8[4] storage box, euint8 x, euint8 z) private returns (ebool) {
+        return FHE.and(FHE.and(FHE.ge(x, box[0]), FHE.le(x, box[1])), FHE.and(FHE.ge(z, box[2]), FHE.le(z, box[3])));
+    }
+
+    /// @dev Encrypted-index lookup into REGION_TABLE: a binary tree of selects over the 7 index bits (127 selects,
+    ///      the bulk of hide()'s cost). One 64-bit tree fetches the whole region.
+    function _lookupRegion(euint8 region) private returns (euint64) {
+        bytes memory t = REGION_TABLE;
+        euint64[] memory level = new euint64[](REGIONS);
+        for (uint8 i = 0; i < REGIONS; i++) {
+            uint256 o = 8 * uint256(i);
+            uint64 v;
+            for (uint8 b = 0; b < 8; b++) v |= uint64(uint8(t[o + b])) << (8 * b);
+            level[i] = FHE.asEuint64(v);
+        }
+        uint256 n = REGIONS;
         for (uint8 b = 0; n > 1; b++) {
-            ebool bit = FHE.ne(FHE.and(patch, uint8(1) << b), uint8(0));
-            n /= 2;
-            for (uint256 j = 0; j < n; j++) level[j] = FHE.select(bit, level[2 * j + 1], level[2 * j]);
-        }
-        return level[0];
-    }
-
-    function _region(euint8 cell, euint8 radius) private returns (euint16) {
-        return
-            FHE.and(
-                _lookup16(ROW_BAND, FHE.or(FHE.and(cell, uint8(12)), radius)),
-                _lookup16(COL_BAND, FHE.or(FHE.shl(FHE.and(cell, uint8(3)), uint8(2)), radius))
-            );
-    }
-
-    /// @dev Encrypted-index lookup into a 16-entry table (index 0..15).
-    function _lookup16(uint16[16] storage table, euint8 idx) private returns (euint16) {
-        euint16[] memory level = new euint16[](16);
-        for (uint8 i = 0; i < 16; i++) level[i] = FHE.asEuint16(table[i]);
-        uint256 n = 16;
-        for (uint8 b = 0; b < 4; b++) {
-            ebool bit = FHE.ne(FHE.and(idx, uint8(1) << b), uint8(0));
+            ebool bit = FHE.ne(FHE.and(region, uint8(1) << b), uint8(0));
             n /= 2;
             for (uint256 j = 0; j < n; j++) level[j] = FHE.select(bit, level[2 * j + 1], level[2 * j]);
         }
