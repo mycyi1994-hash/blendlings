@@ -18,8 +18,8 @@
 #   back, or under the sole for feet), so lines of constant U are the vertex columns and a texture that varies
 #   along U (stripes) runs straight down the body and limbs. V is arc length along the part, increasing upward on
 #   head, torso, arms and legs and from heel to toe on feet.
-# Animations (24 fps): "Walk" 1.0 s and "Wave" 1.5 s loops, and "Pose_Stand/Crouch/Sit/Star/Curl/Lie" 2.5 s
-#   breathing loops. In every pose the lowest point is on the floor (y = 0) on every frame; all poses except
+# Animations (24 fps): "Walk" 1.0 s, "Wave" 1.5 s and "Climb" 1.0 s loops, and "Hang" and
+#   "Pose_Stand/Crouch/Sit/Star/Curl/Lie" 2.5 s breathing loops. In every pose the lowest point is on the floor (y = 0) on every frame; all poses except
 #   Stand are also centred over the origin.
 import json
 import math
@@ -554,6 +554,39 @@ def walk_spec(f):
     return s
 
 
+def climb_spec(f):
+    """Climbing a wall in front of you (-Y): hands reach up in turn, the opposite knee comes up and out, frog-style,
+    so the knees never push into the wall; the head looks up the wall."""
+    p = 2 * math.pi * f / 24
+    s = {}
+    for side, sg in (("L", 1), ("R", -1)):
+        a = 0.5 + 0.5 * sg * math.sin(p)  # 1: this hand at the top of its reach
+        k = 1 - a  # the diagonal: left hand up with right knee up
+        mix = lambda lo, hi, t: tuple(sg * x if i == 0 else x for i, x in enumerate(lerp(Vector(lo), Vector(hi), t)))
+        s[f"upper_arm.{side}"] = {"aim": mix((0.6, -0.45, 0.35), (0.3, -0.32, 1), a)}
+        s[f"forearm.{side}"] = {"aim": mix((0.25, -0.75, 0.75), (0.12, -0.28, 1), a)}
+        s[f"hand.{side}"] = (-10, 0, 0)
+        s[f"thigh.{side}"] = {"aim": mix((0.2, -0.06, -1), (0.75, -0.35, -0.45), k)}
+        s[f"shin.{side}"] = {"aim": mix((0.1, 0.04, -1), (0.25, -0.05, -1), k)}
+        s[f"foot.{side}"] = {"aim": (0.05 * sg, -1, -0.25)}
+    s["hips"] = (0, 0, 5 * math.sin(p))
+    s["spine"] = (-3, 0, -3 * math.sin(p))
+    s["chest"] = (-3, 0, -3 * math.sin(p))
+    s["neck"] = (-4, 0, 0)
+    s["head"] = (-14, 0, 2 * math.sin(p))
+    return s
+
+
+def hang_spec(b):
+    """Hanging still on a wall: both hands up holding on, legs dangling a little apart, looking up."""
+    s = sym({
+        "upper_arm.L": {"aim": (0.3, -0.26, 1)}, "forearm.L": {"aim": (0.14, -0.3, 1)}, "hand.L": (-10, 0, 0),
+        "thigh.L": {"aim": (0.16, -0.1, -1)}, "shin.L": {"aim": (0.1, 0.06, -1)}, "foot.L": {"aim": (0.05, -0.7, -1)},
+    })
+    s.update({"spine": (-2, 0, 0), "neck": (-3, 0, 0), "head": (-12, 0, 0)})
+    return breathe(s, b, arms=False)
+
+
 def walk_lift(f):  # a little hop at each passing position
     return 0.014 * max(0.0, math.cos(4 * math.pi * f / 24)) ** 2
 
@@ -603,6 +636,18 @@ def build_actions(arm, body):
         apply_spec(arm, specs[f])
         lo = min(lo, eval_points(body)[:, 2].min())
     plans["Wave"] = (frames, specs, [Vector((0, 0, -lo))] * len(frames))
+    # on a wall: centred over the origin like the poses, lowest point on the floor
+    for name, frames, specs in (("Climb", list(range(0, 25)), [climb_spec(f) for f in range(0, 25)]),
+                                ("Hang", list(range(0, 61)), [hang_spec(math.sin(2 * math.pi * f / 60)) for f in range(0, 61)])):
+        lo, box = 1e9, None
+        for f in range(0, len(frames), 3):
+            apply_spec(arm, specs[f])
+            co = eval_points(body)
+            lo = min(lo, co[:, 2].min())
+            box = (co.min(0), co.max(0)) if box is None else (np.minimum(box[0], co.min(0)), np.maximum(box[1], co.max(0)))
+        c = (box[0] + box[1]) / 2
+        plans[name] = (frames, specs, [Vector((-c[0], -c[1], -lo))] * len(frames))
+        report[name] = [round(float(x), 3) for x in (box[1] - box[0])]
     apply_spec(arm, {})
     print("POSE_SIZES", json.dumps(report))
     return plans
@@ -611,7 +656,7 @@ def build_actions(arm, body):
 def key_actions(arm, plans):
     arm.animation_data_create()
     ad = arm.animation_data
-    for name in ["Walk", "Wave"] + [f"Pose_{p}" for p in POSES]:
+    for name in ["Walk", "Wave", "Climb", "Hang"] + [f"Pose_{p}" for p in POSES]:
         frames, specs, offs = plans[name]
         act = bpy.data.actions.new(name)
         act.use_fake_user = True
@@ -896,7 +941,10 @@ if BUILD:
     turn = [(0, -1, 0.15), (1, -0.15, 0.15), (0, 1, 0.15), (-0.7, -0.7, 0.6)]
     sheets = [(p, f"Pose_{p}", [0], turn, 4) for p in POSES]
     sheets += [("Walk", "Walk", [0, 3, 6, 9, 12, 15, 18, 21], [(1, -0.15, 0.12)], 4),
-               ("Wave", "Wave", [0, 3, 6, 9], [(0.25, -1, 0.15)], 4)]
+               ("Wave", "Wave", [0, 3, 6, 9], [(0.25, -1, 0.15)], 4),
+               ("Climb", "Climb", [0, 3, 6, 9, 12, 15, 18, 21], [(0.15, 1, 0.2)], 4),
+               ("ClimbSide", "Climb", [0, 6, 12, 18], [(1, -0.1, 0.1)], 4),
+               ("Hang", "Hang", [0], turn, 4)]
     only = os.environ.get("MANNEQUIN_CHECKS")  # dev shortcut: comma-separated sheet labels
     sheets = [sh for sh in sheets if not only or sh[0] in only.split(",")]
     for label, act, frames, views, cols in ([] if "check" in SKIP else sheets):

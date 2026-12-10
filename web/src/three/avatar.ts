@@ -192,15 +192,17 @@ export class Avatar {
     if (walk && now) walk.timeScale = THREE.MathUtils.clamp(speed / (BODY_H * 0.9), 0.8, 3.2);
   }
 
-  /** On a wall: spread out and still while hanging, the walk cycle while climbing. null: back to normal. */
+  /** On a wall: hands up holding on while hanging, hand over hand while climbing. null: back to normal. Older
+   *  models without these clips fall back to the star pose and the walk cycle. */
   setClimbing(state: "hang" | "move" | null) {
     if (state === this.climbState) return;
     this.climbState = state;
     if (state === "move") {
-      this.play("Walk", 0.15);
-      const walk = this.actions.get("Walk");
-      if (walk) walk.timeScale = 2.2;
-    } else if (state === "hang") this.play("Pose_Star", 0.2);
+      const clip = this.actions.has("Climb") ? "Climb" : "Walk";
+      this.play(clip, 0.15);
+      const a = this.actions.get(clip);
+      if (a) a.timeScale = clip === "Climb" ? 1.5 : 2.2;
+    } else if (state === "hang") this.play(this.actions.has("Hang") ? "Hang" : "Pose_Star", 0.2);
     else {
       this.walkSpeed = 0;
       this.play(poseClip(this.look.pose));
@@ -288,6 +290,8 @@ const FALLBACK_POSES: Record<string, FallbackPose> = {
   Pose_Crouch: { y: 0.22, hips: [0.3, 0, 0], legL: [-1.9, 0, 0], legR: [-1.9, 0, 0], shinL: [2.2, 0, 0], shinR: [2.2, 0, 0], armL: [-1.2, 0, 0.2], armR: [-1.2, 0, -0.2], chest: [0.4, 0, 0] },
   Pose_Sit: { y: 0.12, legL: [-1.5, 0, 0.08], legR: [-1.5, 0, -0.08], armL: [-0.3, 0, 0.4], armR: [-0.3, 0, -0.4] },
   Pose_Star: { y: 0.42, armL: [0, 0, 2.1], armR: [0, 0, -2.1], legL: [0, 0, 0.5], legR: [0, 0, -0.5] },
+  Hang: { armL: [0, 0, 2.7], armR: [0, 0, -2.7], legL: [0, 0, 0.12], legR: [0, 0, -0.12] },
+  Climb: { armL: [0, 0, 2.4], armR: [0, 0, -2.0], legL: [-0.6, 0, 0.5], legR: [0, 0, -0.2] },
   Pose_Curl: { y: 0.16, hips: [1.2, 0, 0], chest: [0.6, 0, 0], head: [0.4, 0, 0], legL: [-2.4, 0, 0], legR: [-2.4, 0, 0], shinL: [2.4, 0, 0], shinR: [2.4, 0, 0], armL: [-1.8, 0, 0.3], armR: [-1.8, 0, -0.3] },
   Pose_Lie: { y: 0.1, hips: [-1.5, 0, 0], armL: [0, 0, 0.5], armR: [0, 0, -0.5], legL: [0, 0, 0.12], legR: [0, 0, -0.12] },
 };
