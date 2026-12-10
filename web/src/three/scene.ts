@@ -67,14 +67,15 @@ const SOLIDS: Box[] = (IS_ATELIER ? PROPS.filter((b) => Math.min(b.size[0], b.si
 const B = LEVEL.bounds;
 const clampX = (x: number, m = 0.25) => THREE.MathUtils.clamp(x, B.x0 + m, B.x1 - m);
 const clampZ = (z: number, m = 0.25) => THREE.MathUtils.clamp(z, B.z0 + m, B.z1 - m);
-/** Ceiling height over a point (open sky: high up). */
-function ceilingAt(x: number, z: number) {
-  for (const c of LEVEL.ceilings) if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1) return c.h;
-  return 60;
+/** The ceiling above a point at height y: the lowest one over it (a basement's, or the storey's above). Open sky: high up. */
+function ceilingAt(x: number, z: number, y: number) {
+  let h = 200;
+  for (const c of LEVEL.ceilings) if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1 && c.h > y + 0.3 && c.h < h) h = c.h;
+  return h;
 }
 
 function groundAt(x: number, z: number, y: number) {
-  let g = 0;
+  let g = IS_ATELIER ? 0 : -40;
   for (const b of SOLIDS)
     if (x > b.min.x - 0.05 && x < b.max.x + 0.05 && z > b.min.z - 0.05 && z < b.max.z + 0.05 && b.max.y <= y + STEP) g = Math.max(g, b.max.y);
   return g;
@@ -108,17 +109,22 @@ function solidAt(x: number, y: number, z: number) {
 type Wall = { n: THREE.Vector3; face: number };
 /** A wall right in front of you (feet at pos, facing dir): its outward normal and where its face is. */
 function wallAhead(pos: THREE.Vector3, dir: THREE.Vector3): Wall | null {
-  const q = pos.clone().addScaledVector(dir, RADIUS + 0.22);
-  for (const h of [0.2, 0.5, 0.85]) {
-    const b = solidAt(q.x, pos.y + h * BODY_H, q.z);
-    if (!b || b.max.y <= pos.y + STEP) continue;
-    const dx = pos.x < b.min.x ? b.min.x - pos.x : pos.x > b.max.x ? pos.x - b.max.x : 0;
-    const dz = pos.z < b.min.z ? b.min.z - pos.z : pos.z > b.max.z ? pos.z - b.max.z : 0;
-    if (dx === 0 && dz === 0) continue;
-    if (dx >= dz) return pos.x < b.min.x ? { n: new THREE.Vector3(-1, 0, 0), face: b.min.x } : { n: new THREE.Vector3(1, 0, 0), face: b.max.x };
-    return pos.z < b.min.z ? { n: new THREE.Vector3(0, 0, -1), face: b.min.z } : { n: new THREE.Vector3(0, 0, 1), face: b.max.z };
-  }
+  // a few depths, so thin things (a ladder, a fence) count as well as thick walls
+  for (const ahead of [0.06, 0.14, 0.22])
+    for (const h of [0.2, 0.5, 0.85]) {
+      const q = pos.clone().addScaledVector(dir, RADIUS + ahead);
+      const w = wallFace(pos, solidAt(q.x, pos.y + h * BODY_H, q.z));
+      if (w) return w;
+    }
   return null;
+}
+function wallFace(pos: THREE.Vector3, b: Box | null): Wall | null {
+  if (!b || b.max.y <= pos.y + STEP) return null;
+  const dx = pos.x < b.min.x ? b.min.x - pos.x : pos.x > b.max.x ? pos.x - b.max.x : 0;
+  const dz = pos.z < b.min.z ? b.min.z - pos.z : pos.z > b.max.z ? pos.z - b.max.z : 0;
+  if (dx === 0 && dz === 0) return null;
+  if (dx >= dz) return pos.x < b.min.x ? { n: new THREE.Vector3(-1, 0, 0), face: b.min.x } : { n: new THREE.Vector3(1, 0, 0), face: b.max.x };
+  return pos.z < b.min.z ? { n: new THREE.Vector3(0, 0, -1), face: b.min.z } : { n: new THREE.Vector3(0, 0, 1), face: b.max.z };
 }
 
 /** Pulls a camera back toward its target so it never ends up inside furniture or outside the room. */
@@ -135,7 +141,7 @@ function clipCamera(target: THREE.Vector3, want: THREE.Vector3) {
   const out = target.clone().add(d.multiplyScalar(Math.max(0.15, t)));
   out.x = clampX(out.x, 0.12);
   out.z = clampZ(out.z, 0.12);
-  out.y = THREE.MathUtils.clamp(out.y, 0.12, ceilingAt(target.x, target.z) - 0.12);
+  out.y = THREE.MathUtils.clamp(out.y, groundAt(out.x, out.z, target.y) + 0.12, ceilingAt(target.x, target.z, target.y) - 0.12);
   return out;
 }
 
@@ -466,19 +472,20 @@ export class Room {
   private buildHouseScene() {
     const s = this.scene;
     s.background = new THREE.Color(0xbfe0f2);
-    s.fog = new THREE.Fog(0xcfe6f2, 45, 120);
+    s.fog = new THREE.Fog(0xcfe6f2, 80, 230);
     s.environmentIntensity = 0.3;
     s.add(new THREE.HemisphereLight(0xe8f4ff, 0x6f8f4a, 0.75));
     const sun = new THREE.DirectionalLight(0xfff0d6, 2.6);
     sun.position.set(16, 30, 22);
     sun.target.position.set(0, 0, 2);
+    this.sun = sun;
     sun.castShadow = true;
     sun.shadow.mapSize.set(4096, 4096);
     const e = 34;
     sun.shadow.camera.left = sun.shadow.camera.bottom = -e;
     sun.shadow.camera.right = sun.shadow.camera.top = e;
     sun.shadow.camera.near = 5;
-    sun.shadow.camera.far = 90;
+    sun.shadow.camera.far = 110;
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.03;
     sun.shadow.radius = 3;
@@ -489,11 +496,11 @@ export class Room {
     s.add(fill);
     const { blockers } = buildHouse(s, LEVEL);
     this.blockers = blockers;
-    this.camera.far = 160;
+    this.camera.far = 320;
     this.camera.updateProjectionMatrix();
     this.camera.position.set(...LEVEL.overview.eye);
     this.controls.target.set(...LEVEL.overview.target);
-    this.controls.maxDistance = 70;
+    this.controls.maxDistance = 120;
     this.controls.maxPolarAngle = Math.PI * 0.48;
   }
 
@@ -543,6 +550,21 @@ export class Room {
       });
     }
     this.resize();
+  }
+
+  /** The House's sun: its shadow box follows you (or what the camera looks at), so the big map keeps sharp shadows. */
+  private sun: THREE.DirectionalLight | null = null;
+  private followSun() {
+    const sun = this.sun;
+    if (!sun) return;
+    const f = this.play ? this.play.pos : this.controls.target;
+    const cam = sun.shadow.camera;
+    const texel = (cam.right - cam.left) / sun.shadow.mapSize.x;
+    // snap to whole shadow texels so the edges do not crawl as you move
+    const x = Math.round(f.x / texel) * texel;
+    const z = Math.round(f.z / texel) * texel;
+    sun.target.position.set(x, 0, z);
+    sun.position.set(x + 16, 30, z + 22);
   }
 
   /** True once prepare() has built the level and warmed it up; nothing is drawn before that. */
@@ -595,6 +617,7 @@ export class Room {
     else this.tickOrbit(dt, t);
     this.animations = this.animations.filter((a) => a(t, dt));
     for (const a of this.avatars) a.update(dt);
+    this.followSun();
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -630,7 +653,7 @@ export class Room {
       const t2 = this.controls.target.clone().add(mv);
       t2.x = clampX(t2.x, 0.5);
       t2.z = clampZ(t2.z, 0.5);
-      t2.y = THREE.MathUtils.clamp(t2.y, 0.2, IS_ATELIER ? 3.6 : 20);
+      t2.y = THREE.MathUtils.clamp(t2.y, IS_ATELIER ? 0.2 : -4, IS_ATELIER ? 3.6 : 30);
       const applied = t2.sub(this.controls.target);
       this.controls.target.add(applied);
       this.camera.position.add(applied);
@@ -644,7 +667,7 @@ export class Room {
     } else {
       c.x = THREE.MathUtils.clamp(c.x, B.x0 - 30, B.x1 + 30);
       c.z = THREE.MathUtils.clamp(c.z, B.z0 - 30, B.z1 + 30);
-      c.y = THREE.MathUtils.clamp(c.y, 0.25, 60);
+      c.y = THREE.MathUtils.clamp(c.y, 0.25, 110);
     }
   }
 
@@ -734,7 +757,7 @@ export class Room {
     const p = this.play;
     if (!p) return null;
     const at = p.avatar.root.position;
-    return { x: at.x, z: at.z, yaw: p.perch ? Math.atan2(-this.camera.getWorldDirection(new THREE.Vector3()).x, -this.camera.getWorldDirection(new THREE.Vector3()).z) : p.yaw };
+    return { x: at.x, y: at.y, z: at.z, yaw: p.perch ? Math.atan2(-this.camera.getWorldDirection(new THREE.Vector3()).x, -this.camera.getWorldDirection(new THREE.Vector3()).z) : p.yaw };
   }
 
   private pickOwnPart(e: PointerEvent) {
@@ -826,7 +849,7 @@ export class Room {
       }
     }
     if (climbing) {
-      const top = ceilingAt(pos.x, pos.z) - BODY_H - 0.03;
+      const top = ceilingAt(pos.x, pos.z, pos.y) - BODY_H - 0.03;
       const y = Math.min(pos.y + CLIMB * dt, top);
       const low = wallAt(pos.x, y + 0.15 * BODY_H, pos.z);
       const upper = wallAt(pos.x, y + 0.6 * BODY_H, pos.z) || wallAt(pos.x, y + 0.95 * BODY_H, pos.z);
@@ -839,7 +862,7 @@ export class Room {
         if (w.n.x) to.x = w.face - w.n.x * d;
         else to.z = w.face - w.n.z * d;
         to.y = low.max.y;
-        if (!blockedAt(to.x, to.z, to.y) && ceilingAt(to.x, to.z) - to.y > BODY_H + 0.05) {
+        if (!blockedAt(to.x, to.z, to.y) && ceilingAt(to.x, to.z, to.y) - to.y > BODY_H + 0.05) {
           const q = new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(-w.n.x, -w.n.z));
           this.startHop(to, q, () => {
             p.pos.copy(to);
@@ -1040,8 +1063,18 @@ export class Room {
       const w = wallAhead(pos, fwd);
       if (w) return this.grab(w);
     }
-    if (!blockedAt(pos.x + mv.x, pos.z, pos.y)) pos.x += mv.x;
-    if (!blockedAt(pos.x, pos.z + mv.z, pos.y)) pos.z += mv.z;
+    // small substeps, so fast running climbs every stair instead of bumping into the next one
+    const n = Math.max(1, Math.ceil(Math.hypot(mv.x, mv.z) / 0.06));
+    for (let i = 0; i < n; i++) {
+      const sx = mv.x / n;
+      const sz = mv.z / n;
+      if (!blockedAt(pos.x + sx, pos.z, pos.y)) pos.x += sx;
+      if (!blockedAt(pos.x, pos.z + sz, pos.y)) pos.z += sz;
+      if (p.vy <= 0) {
+        const g = groundAt(pos.x, pos.z, pos.y);
+        if (g > pos.y && g - pos.y <= STEP) pos.y = g;
+      }
+    }
     // gravity, jumping and landing on furniture
     const ground = groundAt(pos.x, pos.z, pos.y);
     p.vy -= 9.8 * dt;
@@ -1213,12 +1246,12 @@ export class Room {
   }
 
   /** Test hook: put your Blendling somewhere and look somewhere (yaw/pitch in radians). */
-  teleport(x: number, z: number, yaw: number, pitch = 0) {
+  teleport(x: number, z: number, yaw: number, pitch = 0, y = 0.3) {
     const p = this.play;
     if (!p) return;
     p.perch = null;
     p.hop = null;
-    p.pos.set(x, groundAt(x, z, Math.min(5, ceilingAt(x, z) - 0.5)), z);
+    p.pos.set(x, groundAt(x, z, y), z);
     p.yaw = yaw;
     p.pitch = pitch;
   }

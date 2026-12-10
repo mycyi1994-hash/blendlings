@@ -69,7 +69,7 @@ export default function App() {
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [shots, setShots] = useState<Shot[]>([]);
   const [result, setResult] = useState<{ shots: Shot[]; r: SeekResult } | null>(null);
-  const [me, setMe] = useState<{ x: number; z: number; yaw: number } | null>(null);
+  const [me, setMe] = useState<{ x: number; y: number; z: number; yaw: number } | null>(null);
   // timer (pauses while the chain is working)
   const [deadline, setDeadline] = useState(0);
   const [now, setNow] = useState(Date.now());

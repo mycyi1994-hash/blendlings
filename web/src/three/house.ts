@@ -141,6 +141,15 @@ const MATS: Record<string, MatSpec> = {
   lacquer: { tile: 1, rough: 0.25, draw: (g, n, r) => noise(g, n, r, 200, 8, 240, 255) },
   metal: { tile: 1, rough: 0.35, metal: 0.6, draw: (g, n, r) => noise(g, n, r, 400, 4, 220, 255) },
   glass: { tile: 1, rough: 0.05, cast: false },
+  asphalt: {
+    tile: 2.5,
+    rough: 0.95,
+    cast: false,
+    draw: (g, n, r) => {
+      noise(g, n, r, 5000, 3, 150, 235);
+      noise(g, n, r, 60, 18, 175, 215);
+    },
+  },
 };
 
 const texCache = new Map<string, THREE.Texture>();
@@ -218,11 +227,11 @@ function roofGeometry(l: number, h: number, d: number) {
 
 const ROUNDED = new Set(["fabric", "paint", "wood", "lacquer", "ceramic", "foliage"]);
 
-function propGeometry(p: Prop) {
+function propGeometry(p: Prop, s: number) {
   const [sx, sy, sz] = p.size;
   const m = Math.min(sx, sy, sz);
-  const rounded = ROUNDED.has(p.mat ?? "paint") && m > 0.08;
-  const geo = rounded ? new RoundedBoxGeometry(sx, sy, sz, 2, Math.min(p.mat === "fabric" ? 0.08 : 0.03, m / 3)) : new THREE.BoxGeometry(sx, sy, sz);
+  const rounded = ROUNDED.has(p.mat ?? "paint") && m > 0.08 * s;
+  const geo = rounded ? new RoundedBoxGeometry(sx, sy, sz, 2, Math.min((p.mat === "fabric" ? 0.08 : 0.03) * s, m / 3)) : new THREE.BoxGeometry(sx, sy, sz);
   geo.translate(p.center[0], p.center[1], p.center[2]);
   return geo;
 }
@@ -258,15 +267,16 @@ function decorGeometry(d: Decor) {
 /** Adds The House to the scene. Returns the invisible boxes that block shots and the camera. */
 export function buildHouse(scene: THREE.Scene, level: Level) {
   const buckets = new Map<string, THREE.BufferGeometry[]>();
+  const S = level.scale ?? 1;
   const push = (mat: string, geo: THREE.BufferGeometry, color: string) => {
     const spec = MATS[mat] ?? MATS.paint;
-    const g = finish(geo.index ? geo.toNonIndexed() : geo, new THREE.Color(color), spec.tile);
+    const g = finish(geo.index ? geo.toNonIndexed() : geo, new THREE.Color(color), spec.tile * S);
     g.deleteAttribute("uv1");
     const key = MATS[mat] ? mat : "paint";
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key)!.push(g);
   };
-  for (const p of [...level.walls, ...level.props]) push(p.mat ?? "paint", propGeometry(p), p.color);
+  for (const p of [...level.walls, ...level.props]) push(p.mat ?? "paint", propGeometry(p, S), p.color);
   for (const d of level.decor) push(d.mat ?? "paint", decorGeometry(d), d.color);
 
   const group = new THREE.Group();

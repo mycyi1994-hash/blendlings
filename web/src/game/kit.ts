@@ -48,7 +48,7 @@ export type Prop = { center: V3; size: V3; color: string; mat?: string };
  *  gable along x whose base sits at center.y: size [length, height, depth]. */
 export type Decor = { shape: "box" | "cyl" | "sphere" | "cone" | "roof"; center: V3; size: V3; color: string; mat?: string; axis?: "x" | "y" | "z" };
 
-export type Zone = { name: string; /** [x0, z0, x1, z1] areas, for the map */ rects: [number, number, number, number][] };
+export type Zone = { name: string; /** [x0, z0, x1, z1] areas, for the map */ rects: [number, number, number, number][]; /** below ground */ under?: boolean };
 
 export type Level = {
   id: "atelier" | "house";
@@ -60,8 +60,11 @@ export type Level = {
   decor: Decor[];
   /** Walkable area. */
   bounds: { x0: number; x1: number; z0: number; z1: number };
-  /** Indoor areas and their ceiling height (keeps the camera inside). */
+  /** Ceilings (keep the camera and climbers inside): the lowest one above you counts, so a basement ceiling and the
+   *  storey above can share a spot on the map. */
   ceilings: { x0: number; x1: number; z0: number; z1: number; h: number }[];
+  /** World units per design unit (The House is built 1.5x the size it was drawn at). Textures follow it. */
+  scale?: number;
   zones: Zone[];
   zoneOf: number[];
   spawn: { x: number; z: number; yaw: number };

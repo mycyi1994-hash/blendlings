@@ -105,11 +105,11 @@ The timer pauses while the chain is working, so waiting for a block never costs 
 
 | Criterion | Evidence |
 |---|---|
-| Gameplay and UX | A full-screen game: title screen over the live 3D room, first or third person, hop onto any surface, a paint dock where you click your own body to pick a part and mix its colour by eye against the surface and the backdrop, poses, paint balls with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones. Practice plays The House: a single-storey house and garden (about 48 × 44 m, 12 areas, 190 hiding spots) |
+| Gameplay and UX | A full-screen game: title screen over the live 3D room, first or third person, hop onto any surface, a paint dock where you click your own body to pick a part and mix its colour by eye against the surface and the backdrop, poses, paint balls with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones. Practice plays The House: a house with a basement, its garden, the neighbours' bungalow and pool, a street with an underpass, and a park with a corner shop (about 100 × 95 m, 22 areas including 3 underground, 372 hiding spots). Climb any wall: hold Space to go up, let go to hang, S to drop. A 20-second waiting room loads the map before the round |
 | Confidentiality design | The table above. "Show what the chain sees" (room panel) turns the room into what an observer gets. Make the state public and the game is over |
 | Fairness | Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. Spots under furniture are caught by any shot on that surface, so nobody can become unreachable |
 | Functionality | `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
-| Code quality | 25 contract tests on the FHEVM mock including per-part camouflage parity, HCU budgets and the scanner; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 13 engine tests including room-contract parity; 6 tests for The House (every area walkable from the spawn, every spot reachable, paint quality matters to the bots); typed frontend |
+| Code quality | 25 contract tests on the FHEVM mock including per-part camouflage parity, HCU budgets and the scanner; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 13 engine tests including room-contract parity; 6 tests for The House (every area walkable from the spawn, stairs and underground included; every spot within reach of somewhere you can stand or climb to; paint quality matters to the bots); typed frontend |
 
 ## Architecture
 
@@ -123,7 +123,7 @@ blendlings/
     └── src/
         ├── game/room.ts      picks the level: The Atelier on Sepolia, The House in practice
         ├── game/atelier.ts   The Atelier: 64 surfaces with backdrops, colours, patterns, covered cells (matches the contract)
-        ├── game/house.ts     The House: house and garden, 12 areas, 190 surfaces
+        ├── game/house.ts     The House: house, garden, street, park and underground, 22 areas, 372 surfaces
         ├── game/engine.ts    practice mode: same rules as the contract, with bots
         ├── three/scene.ts    rendering, first/third-person controller, hopping, picking, splats
         ├── three/house.ts    builds The House from its level data (merged meshes, procedural textures)

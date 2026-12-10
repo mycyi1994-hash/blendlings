@@ -1,10 +1,12 @@
-// The House: a family house with its garden, about 48 x 44 m (some 20 times The Atelier). Practice mode only for
-// now; the deployed contract still knows The Atelier.
+// The House: a family house and garden, the neighbours' bungalow and pool, the street with an underpass, a park and
+// a corner shop, and a basement under the house. About 100 x 95 m, built 1.5 times the size it is drawn at below
+// (design units; S scales everything at the end), so a small Blendling hides among big furniture. Practice mode
+// only for now; the deployed contract still knows The Atelier.
 //
-// Twelve areas (the seeker's scan zones): six rooms indoors, six parts of the garden. Every hideable surface is a
-// patch on a wall, a floor or a piece of furniture, as in The Atelier. Tall furniture, hedges, a car, hanging
-// sheets and walls break the line of sight, so where you hide matters as much as how you paint.
-import { NX, NZ, X, Y, Z, col, paintCss, surfacePaint, type Coarse, type Decor, type Level, type Patch, type Pattern, type Prop, type V3 } from "./kit.ts";
+// The areas are the seeker's scan zones; three of them are underground. Every hideable surface is a patch on a
+// wall, a floor or a piece of furniture, as in The Atelier. Tall furniture, hedges, cars, hanging sheets and walls
+// break the line of sight, so where you hide matters as much as how you paint.
+import { NX, NZ, X, Y, Z, col, paintCss, surfacePaint, type Coarse, type Decor, type Level, type Patch, type Pattern, type Prop, type V3, type Zone } from "./kit.ts";
 
 const H = 3.4; // ceiling height of the house
 const E = 0.006; // lift patches off their faces
@@ -121,11 +123,11 @@ const WALL_IN = "#efe5d3";
 const WALL_OUT = "#e7c9a3";
 
 /** A straight wall along x (at z) or along z (at x), with openings. Windows get glass. */
-function wall(axis: "x" | "z", line: number, a0: number, a1: number, h: number, thick: number, openings: Opening[], color = WALL_IN, mat = "plaster", offset = 0) {
+function wall(axis: "x" | "z", line: number, a0: number, a1: number, h: number, thick: number, openings: Opening[], color = WALL_IN, mat = "plaster", offset = 0, base = 0) {
   const piece = (b0: number, b1: number, y0: number, y1: number) => {
     if (b1 - b0 < 0.01 || y1 - y0 < 0.01) return;
     const c = (b0 + b1) / 2;
-    const center: V3 = axis === "x" ? [c, (y0 + y1) / 2, line + offset] : [line + offset, (y0 + y1) / 2, c];
+    const center: V3 = axis === "x" ? [c, base + (y0 + y1) / 2, line + offset] : [line + offset, base + (y0 + y1) / 2, c];
     const size: V3 = axis === "x" ? [b1 - b0, y1 - y0, thick] : [thick, y1 - y0, b1 - b0];
     wallBox(center, size, color, mat);
   };
@@ -138,7 +140,7 @@ function wall(axis: "x" | "z", line: number, a0: number, a1: number, h: number, 
     piece(o0, o1, o.y1, h);
     piece(o0, o1, 0, o.y0);
     if (o.y0 > 0 && offset === 0) {
-      const gc: V3 = axis === "x" ? [o.c, (o.y0 + o.y1) / 2, line] : [line, (o.y0 + o.y1) / 2, o.c];
+      const gc: V3 = axis === "x" ? [o.c, base + (o.y0 + o.y1) / 2, line] : [line, base + (o.y0 + o.y1) / 2, o.c];
       const gs: V3 = axis === "x" ? [o.w, o.y1 - o.y0, 0.03] : [0.03, o.y1 - o.y0, o.w];
       wallBox(gc, gs, "#bfe3f2", "glass");
     }
@@ -178,6 +180,69 @@ function rug(name: string, x0: number, z0: number, x1: number, z1: number, paint
 const floor = (x0: number, z0: number, x1: number, z1: number, mat: string, color: string, y = 0) =>
   wallBox([(x0 + x1) / 2, y - 0.05, (z0 + z1) / 2], [x1 - x0, 0.1, z1 - z0], color, mat);
 const ceiling = (x0: number, z0: number, x1: number, z1: number, h: number) => wallBox([(x0 + x1) / 2, h + 0.05, (z0 + z1) / 2], [x1 - x0, 0.1, z1 - z0], "#f4ede2", "ceiling");
+
+type Rect = [number, number, number, number]; // x0, z0, x1, z1
+/** A rectangle minus holes, as rectangles (bands along z, cut along x). */
+function cut(r: Rect, holes: Rect[]): Rect[] {
+  const [x0, z0, x1, z1] = r;
+  const hs = holes.map(([a, b, c, d]) => [Math.max(a, x0), Math.max(b, z0), Math.min(c, x1), Math.min(d, z1)] as Rect).filter(([a, b, c, d]) => c > a && d > b);
+  if (!hs.length) return [r];
+  const zs = [...new Set([z0, z1, ...hs.flatMap(([, b, , d]) => [b, d])])].sort((a, b) => a - b);
+  const out: Rect[] = [];
+  for (let i = 0; i + 1 < zs.length; i++) {
+    const [b0, b1] = [zs[i], zs[i + 1]];
+    const cuts = hs.filter(([, b, , d]) => b < b1 && d > b0).map(([a, , c]) => [a, c]).sort((p, q) => p[0] - q[0]);
+    let at = x0;
+    for (const [a, c] of cuts) {
+      if (a > at) out.push([at, b0, a, b1]);
+      at = Math.max(at, c);
+    }
+    if (at < x1) out.push([at, b0, x1, b1]);
+  }
+  return out;
+}
+/** Ground (grass, pavement, road) with holes for stairwells and the pool; its underside is the ceiling below. */
+function ground(r: Rect, holes: Rect[], mat: string, color: string, y = 0) {
+  for (const [x0, z0, x1, z1] of cut(r, holes)) wallBox([(x0 + x1) / 2, y - 0.07, (z0 + z1) / 2], [x1 - x0, 0.1, z1 - z0], color, mat);
+}
+/** A straight flight of stairs inside [x0, z0, x1, z1], going down toward dir from yTop to yBottom. Each step is low
+ *  enough to walk up, and you can walk under the high end. */
+function stairs(x0: number, z0: number, x1: number, z1: number, dir: Dir, yTop: number, yBottom: number, color = "#b9b2a6", mat = "concrete") {
+  const along = dir === "px" || dir === "nx";
+  const len = along ? x1 - x0 : z1 - z0;
+  const rise = 0.07; // design units: 0.105 m, under the 0.12 m a Blendling steps up
+  const n = Math.ceil((yTop - yBottom) / rise);
+  const tread = len / n;
+  for (let k = 0; k < n; k++) {
+    const top = yTop - ((k + 1) * (yTop - yBottom)) / n;
+    const a = k * tread;
+    // position along the flight, from its top end
+    const s0 = dir === "px" || dir === "pz" ? (along ? x0 : z0) + a : (along ? x1 : z1) - a - tread;
+    const s1 = s0 + tread;
+    const center: V3 = along ? [(s0 + s1) / 2, top - 0.15, (z0 + z1) / 2] : [(x0 + x1) / 2, top - 0.15, (s0 + s1) / 2];
+    const size: V3 = along ? [tread + 0.01, 0.3, z1 - z0] : [x1 - x0, 0.3, tread + 0.01];
+    wallBox(center, size, color, mat);
+  }
+}
+/** A railing: solid, so nobody walks into a stairwell by accident (you can still climb over it). */
+function railing(axis: "x" | "z", line: number, a0: number, a1: number, y = 0, h = 0.75) {
+  const c = (a0 + a1) / 2;
+  solid(axis === "x" ? [c, y + h / 2, line] : [line, y + h / 2, c], axis === "x" ? [a1 - a0, h, 0.06] : [0.06, h, a1 - a0], "#3c4148", "metal");
+}
+/** Four walls round a room at floor height y (no doors in this helper: pass openings per side). */
+function room(x0: number, z0: number, x1: number, z1: number, h: number, y: number, color: string, mat: string, doors: { n?: Opening[]; s?: Opening[]; w?: Opening[]; e?: Opening[] } = {}, thick = 0.15) {
+  wall("x", z0, x0 - thick / 2, x1 + thick / 2, h, thick, doors.n ?? [], color, mat, 0, y);
+  wall("x", z1, x0 - thick / 2, x1 + thick / 2, h, thick, doors.s ?? [], color, mat, 0, y);
+  wall("z", x0, z0 + thick / 2, z1 - thick / 2, h, thick, doors.w ?? [], color, mat, 0, y);
+  wall("z", x1, z0 + thick / 2, z1 - thick / 2, h, thick, doors.e ?? [], color, mat, 0, y);
+}
+
+/** Runs a builder that works at floor level and lifts everything it made to height y (basement, underpass). */
+function atY(y: number, build: () => void) {
+  const [n, p, w, k] = [patches.length, props.length, walls.length, decor.length];
+  build();
+  for (const x of [...patches.slice(n), ...props.slice(p), ...walls.slice(w), ...decor.slice(k)]) x.center[1] += y;
+}
 
 // ---------------------------------------------------------------- furniture
 
@@ -257,7 +322,9 @@ function hanging(axis: "x" | "z", line: number, a0: number, a1: number, y0: numb
 // floors
 floor(-14, -8, 2, 0, "wood-floor", "#b98a5a"); // living room
 floor(2, -8, 14, 0, "tile-floor", "#e9dfcf"); // kitchen
-floor(-14, -11, 14, -8, "wood-floor", "#a87b4f"); // hallway
+// hallway, with the stairwell down to the basement
+const STAIRWELL: Rect = [-13.6, -10.6, -8.6, -9.2];
+for (const [x0, z0, x1, z1] of cut([-14, -11, 14, -8], [STAIRWELL])) floor(x0, z0, x1, z1, "wood-floor", "#a87b4f");
 floor(-14, -20, -4, -11, "carpet", "#cdb8d6"); // bedroom
 floor(-4, -20, 2, -11, "tile-floor", "#d7ecef"); // bathroom
 floor(2, -20, 14, -11, "wood-floor", "#c9a06d"); // kids' room
@@ -349,7 +416,9 @@ d("cone", [-9.6, 1.65, -1.2], [0.5, 0.35, 0.5], "#f0d28c", "fabric");
 }
 
 // ---------------------------------------------------------------- hallway (x -14..14, z -11..-8)
-rug("Hall runner", -12, -10, -8, -9, col(0, 1), 1);
+railing("x", STAIRWELL[1] - 0.04, STAIRWELL[0], STAIRWELL[2]);
+railing("x", STAIRWELL[3] + 0.04, STAIRWELL[0], STAIRWELL[2]);
+railing("z", STAIRWELL[0] - 0.04, STAIRWELL[1], STAIRWELL[3]);
 rug("Hall runner", -4.2, -10, 0, -9, col(0, 1), 1);
 rug("Hall runner", 2.6, -10, 6.8, -9, col(0, 1), 1);
 table(frame(-3.5, -10.7, "pz"), 2.2, 0.4, 0.85, col(2, 2), "Console table");
@@ -628,19 +697,352 @@ for (let k = 0; k < 6; k++) d("sphere", [5 + k * 0.35, 0.12, -17.6 + (k % 2) * 0
   d("box", [18, 1.3, 11], [0.5, 0.6, 0.3], "#5f7fb0", "fabric");
 }
 
-// ================================================================ ground and fence
-wallBox([0, -0.07, 2], [49, 0.1, 45], "#6f9e4a", "grass");
+// ================================================================ basement (under the west of the house, floor at -3)
+const BY = -3; // basement floor
+const BH = 2.9; // up to the underside of the house floor
+{
+  floor(-14, -20, 2, -8, "concrete", "#a9a49a", BY);
+  // outer walls and the rooms south of the corridor under the hall
+  room(-14, -20, 2, -8, BH, BY, "#c9c3b8", "concrete", {}, 0.2);
+  wall("x", -11, -13.9, 1.9, BH, 0.15, [door(-11, 1.4), door(-5.5, 1.4), door(-0.5, 1.2)], "#c9c3b8", "concrete", 0, BY);
+  wall("z", -8, -19.9, -11.08, BH, 0.15, [], "#c9c3b8", "concrete", 0, BY);
+  wall("z", -3, -19.9, -11.08, BH, 0.15, [], "#8a5a3c", "planks", 0, BY);
+  stairs(STAIRWELL[0], STAIRWELL[1], STAIRWELL[2], STAIRWELL[3], "nx", 0, BY);
+  for (const x of [-12, -6, 0]) {
+    d("cyl", [x, BY + BH - 0.2, -9.5], [0.02, 0.4, 0.02], "#333", "metal");
+    d("sphere", [x, BY + BH - 0.45, -9.5], [0.22, 0.26, 0.22], "#ffe9b0", "ceramic");
+  }
+  // corridor: pipes along the ceiling, a chest freezer and boxes
+  d("cyl", [-6, BY + BH - 0.15, -8.25], [0.14, 15.6, 0.14], "#8d9aa3", "metal", "x");
+  d("cyl", [-6, BY + BH - 0.35, -8.25], [0.1, 15.6, 0.1], "#b46a42", "metal", "x");
+  atY(BY, () => {
+    cabinet(frame(-4.6, -8.45, "nz"), 1.6, 0.7, 0.9, col(9, 3), 0, "Chest freezer", { top: [col(9, 3), 0, "Freezer lid"], mat: "ceramic" });
+    panel("Basement wall", "x", -11, 1, -7.6, -6.3, 0, 1.4, col(3, 1), 0, 0.15);
+    panel("Basement wall", "x", -11, 1, -4.7, -1.2, 0, 1.4, col(3, 1), 0, 0.15);
+  });
+  // boiler room and laundry (x -14..-8)
+  {
+    const b = solid([-13.2, BY + 1.1, -18.8], [1.3, 2.2, 1.3], css(col(0, 1), "Boiler"), "metal");
+    face(b, "px", "Boiler", col(0, 1), 0);
+    face(b, "pz", "Boiler", col(0, 1), 0);
+    d("cyl", [-13.2, BY + 2.5, -18.8], [0.3, 0.8, 0.3], "#7d8890", "metal");
+    const tank = solid([-10.9, BY + 0.9, -19.3], [1.6, 1.8, 0.9], css(col(9, 1), "Water tank"), "metal");
+    face(tank, "pz", "Water tank", col(9, 1), 1);
+    const dr = solid([-9, BY + 0.45, -19.4], [0.9, 0.9, 0.8], css(col(10, 3), "Tumble dryer"), "ceramic");
+    face(dr, "pz", "Tumble dryer", col(10, 3), 0);
+    d("cyl", [-9, BY + 0.5, -18.98], [0.5, 0.03, 0.5], "#3d4a56", "glass", "z");
+    const shelf = solid([-13.6, BY + 1.0, -13.6], [0.6, 2.0, 2.6], css(col(2, 1), "Tool rack"), "wood");
+    face(shelf, "px", "Tool rack", col(2, 1), 1, { split: 2 });
+    atY(BY, () => hanging("x", -15.2, -12.6, -9.4, 0.6, 1.9, col(12, 3), 1, "Drying sheets", ["pz", "nz"]));
+    d("box", [-11, BY + 1.95, -15.2], [3.4, 0.02, 0.02], "#ddd", "metal");
+    rug("Boiler room floor", -12.6, -17.6, -9.6, -16.2, col(3, 2), 2, 1, BY);
+  }
+  // storage room (x -8..-3): boxes stacked high, an old sofa, a bike
+  {
+    atY(BY, () => cabinet(frame(-5.5, -19.55, "pz"), 4.6, 0.7, 2.4, col(2, 2), 1, "Storage shelves", { split: 2, mat: "wood" }));
+    for (const [x, z, w, h] of [[-7.3, -14, 1.1, 1.0], [-7.3, -15.3, 1.1, 1.6], [-6.1, -12, 1.2, 0.8], [-4.1, -12.2, 1.3, 1.3]] as const) {
+      const bx = solid([x, BY + h / 2, z], [w, h, w], css(col(3, 2), "Cardboard boxes"), "paint");
+      face(bx, x < -6 ? "px" : "nz", "Cardboard boxes", col(3, 2), 0);
+      face(bx, "top", "Cardboard boxes", col(3, 2), 0);
+    }
+    atY(BY, () => sofa(frame(-4.6, -16.6, "nx"), 2.0, col(13, 0), "Old sofa"));
+    d("cyl", [-6.4, BY + 0.35, -17.6], [0.7, 0.06, 0.7], "#222", "metal", "z");
+    d("cyl", [-5.4, BY + 0.35, -17.6], [0.7, 0.06, 0.7], "#222", "metal", "z");
+    d("box", [-5.9, BY + 0.6, -17.6], [1.0, 0.06, 0.06], "#2f7fd0", "metal");
+  }
+  // wine cellar (x -3..2): racks of bottles, barrels, a tasting table
+  {
+    for (const z of [-19.6, -17.4, -15.2]) {
+      const r = solid([1.6, BY + 1.1, z + 0.9], [0.6, 2.2, 1.8], css(col(1, 0), "Wine rack"), "wood");
+      face(r, "nx", "Wine rack", col(1, 0), 1);
+      for (let k = 0; k < 6; k++) d("cyl", [1.25, BY + 0.35 + k * 0.32, z + 0.9], [0.1, 0.5, 0.1], "#2f4a2a", "glass", "x");
+    }
+    for (const [x, z] of [[-2.3, -19.2], [-1.1, -19.2], [-2.3, -12.2]] as const) {
+      const br = solid([x, BY + 0.55, z], [1.0, 1.1, 1.0], css(col(2, 0), "Barrel"), "wood");
+      face(br, "top", "Barrel", col(2, 0), 1);
+      face(br, z < -15 ? "pz" : "nz", "Barrel", col(2, 0), 1);
+      d("cyl", [x, BY + 0.55, z], [1.1, 1.0, 1.1], css(col(2, 0), "Barrel"), "wood");
+    }
+    atY(BY, () => table(frame(-0.9, -15.4, "px"), 1.6, 0.9, 0.8, col(2, 1), "Tasting table"));
+    rug("Cellar flagstones", -2.6, -17.6, 0.6, -16.4, col(2, 1), 0, 1, BY);
+  }
+}
+
+// ================================================================ the neighbours' bungalow (x 27..41, z -18..-6)
+{
+  const NH = 3.2;
+  floor(27, -18, 35, -6, "wood-floor", "#c49a6c");
+  floor(35, -18, 41, -6, "concrete", "#cfc8bb");
+  ceiling(26.87, -18.13, 41.13, -5.87, NH);
+  d("roof", [34, NH + 0.1, -12], [14.8, 2.2, 12.8], "#5d6b7a", "roof");
+  outerWall("x", -6, 26.87, 41.13, NH, -1, [win(29), door(31.5, 1.4), win(37, 2), door(39.5, 1.2)]);
+  outerWall("x", -18, 26.87, 41.13, NH, 1, [win(30, 2.4, 1.2), win(38, 2.4, 1.2)]);
+  outerWall("z", 27, -17.87, -6.13, NH, 1, [win(-12, 2)]);
+  outerWall("z", 41, -17.87, -6.13, NH, -1, [win(-12, 2)]);
+  wall("z", 35, -17.87, -6.13, NH, 0.15, [door(-9, 1.4)]);
+  // lounge
+  sofa(frame(31, -16.9, "pz"), 3.0, col(14, 1), "Velvet sofa");
+  table(frame(31, -15.1, "pz"), 1.4, 0.8, 0.42, col(11, 2), "Glass table");
+  cabinet(frame(27.45, -12, "px"), 1.8, 0.6, 1.2, col(0, 0), 0, "Fireplace", { top: [col(3, 3), 0, "Mantelpiece"], mat: "stone" });
+  cabinet(frame(34.6, -15.2, "nx"), 2.0, 0.45, 2.3, col(4, 1), 1, "Record shelf", { split: 2, mat: "wood" });
+  rug("Shaggy rug", 29, -14, 33, -11, col(13, 2), 2, 2);
+  sofa(frame(33.6, -8.2, "nx"), 1.1, col(8, 1), "Wing chair");
+  plant(27.8, -17.2, 1.1, col(6, 1), "Palm", "pz");
+  panel("Lounge wallpaper", "x", -6, -1, 27.2, 27.75, 0, 1.4, col(13, 1), 2, 0.25);
+  panel("Lounge wallpaper", "x", -18, 1, 32.7, 34.8, 0, 1.4, col(13, 1), 2, 0.25);
+  // studio: easels, a long table, paint everywhere
+  table(frame(38, -15.8, "pz"), 3.2, 1.2, 0.9, col(3, 2), "Work table", 1);
+  for (const [x, z, c] of [[36.4, -9.8, col(9, 2)], [39.4, -10.6, col(1, 2)]] as const) {
+    hanging("x", z, x - 0.7, x + 0.7, 0.9, 2.3, c, 0, "Canvas", ["pz", "nz"]);
+    d("box", [x, 1.2, z - 0.15], [0.08, 2.4, 0.08], "#6e4a2e", "wood");
+  }
+  cabinet(frame(40.6, -14.4, "nx"), 2.4, 0.5, 1.8, col(2, 2), 1, "Paint shelves", { mat: "wood" });
+  for (let k = 0; k < 8; k++) d("cyl", [40.45, 1.0 + (k % 2) * 0.6, -15.4 + Math.floor(k / 2) * 0.6], [0.22, 0.25, 0.22], ["#e85d5d", "#f2c14e", "#5da9e8", "#7bc96f"][k % 4], "metal");
+  rug("Drop cloth", 35.6, -13.4, 39.4, -11.4, col(3, 3), 2, 2);
+  solid([36.4, 0.5, -16.9], [0.9, 1.0, 0.9], "#e9e4da", "stone");
+  d("sphere", [36.4, 1.35, -16.9], [0.6, 0.8, 0.5], "#f1ede4", "stone");
+}
+
+// ================================================================ the neighbours' garden and pool (x 24..43, z -6..24)
+{
+  // pool: sunk 1.6 into the ground, drained, with a ladder you can climb out on
+  const PY = -1.6;
+  floor(29, 2, 37, 14, "tile-floor", "#7fc4d6", PY);
+  wallBox([33, PY / 2, 1.9], [8.2, -PY, 0.2], "#cfe6ec", "tile-floor");
+  wallBox([33, PY / 2, 14.1], [8.2, -PY, 0.2], "#cfe6ec", "tile-floor");
+  wallBox([28.9, PY / 2, 8], [0.2, -PY, 12], "#cfe6ec", "tile-floor");
+  wallBox([37.1, PY / 2, 8], [0.2, -PY, 12], "#cfe6ec", "tile-floor");
+  panel("Pool tiles", "x", 1.9, 1, 29.2, 36.8, PY, 0, col(9, 2), 2, 0.2, 2);
+  panel("Pool tiles", "z", 37.1, -1, 2.2, 13.8, PY, 0, col(9, 2), 2, 0.2, 2);
+  rug("Pool floor", 29.3, 3, 32.8, 13.6, col(9, 1), 2, 2, PY);
+  rug("Pool floor", 33.2, 3, 36.7, 13.6, col(9, 1), 2, 2, PY);
+  for (const x of [35.6, 36.1]) d("cyl", [x, PY / 2 + 0.4, 2.15], [0.06, -PY + 0.8, 0.06], "#cfd6dc", "metal");
+  for (let k = 0; k < 4; k++) d("box", [35.85, PY + 0.35 + k * 0.4, 2.15], [0.5, 0.04, 0.04], "#cfd6dc", "metal");
+  // deck round the pool
+  rug("Pool deck", 27.5, 0.2, 38.5, 1.7, col(2, 2), 1, 3);
+  for (const x of [30, 32.4]) {
+    const l = solid([x, 0.2, 16.2], [0.8, 0.4, 2.0], css(col(8, 2), "Pool lounger"), "fabric");
+    face(l, "top", "Pool lounger", col(8, 2), 1);
+    d("box", [x, 0.55, 15.15], [0.8, 0.7, 0.12], css(col(8, 2), "Pool lounger"), "fabric");
+  }
+  d("cyl", [34.8, 1.3, 16.4], [0.06, 2.6, 0.06], "#ddd", "metal");
+  d("cone", [34.8, 2.5, 16.4], [3.0, 0.7, 3.0], "#3fa7c9", "fabric");
+  // changing hut with a striped curtain
+  floor(39, 3, 42.5, 7, "wood-floor", "#b08860");
+  wall("x", 3, 38.95, 42.55, 2.4, 0.1, [], "#e9e4da", "planks");
+  wall("x", 7, 38.95, 42.55, 2.4, 0.1, [], "#e9e4da", "planks");
+  wall("z", 42.5, 3.05, 6.95, 2.4, 0.1, [], "#e9e4da", "planks");
+  ceiling(38.9, 2.9, 42.6, 7.1, 2.4);
+  d("roof", [40.75, 2.5, 5], [4.0, 1.0, 4.4], "#3fa7c9", "roof");
+  hanging("z", 39.05, 3.1, 5.0, 0.2, 2.2, col(1, 3), 1, "Hut curtain", ["nx"]);
+  rug("Hut floor", 39.4, 3.4, 42.1, 6.6, col(2, 2), 0);
+  // tree house: a platform on posts, reached by climbing
+  for (const [x, z] of [[38.6, 18.6], [41.6, 18.6], [38.6, 21.6], [41.6, 21.6]] as const) d("box", [x, 1.3, z], [0.2, 2.6, 0.2], "#6e4a2e", "wood");
+  const plat = solid([40.1, 2.65, 20.1], [3.4, 0.1, 3.4], "#8a5a34", "planks");
+  face(plat, "top", "Tree house floor", col(2, 1), 1);
+  const tw = solid([40.1, 3.25, 21.75], [3.4, 1.1, 0.1], css(col(5, 1), "Tree house wall"), "planks");
+  face(tw, "nz", "Tree house wall", col(5, 1), 1);
+  d("roof", [40.1, 3.8, 20.1], [3.6, 1.2, 3.6], "#c0583d", "roof");
+  solid([38.3, 1.35, 19.4], [0.1, 2.7, 0.6], "#8a5a34", "wood"); // ladder: climb it
+  for (let k = 0; k < 8; k++) d("box", [38.22, 0.3 + k * 0.3, 19.4], [0.06, 0.05, 0.6], "#6e4a2e", "wood");
+  tree(26.6, 21.4, 1.6, "nz");
+  tree(36.2, 21.6, 1.4, "nz", "#f2c14e");
+  // hammock between two trees
+  tree(26.5, 9.5, 1.3, "px");
+  hanging("z", 26.5, 11.2, 13.8, 0.6, 1.0, col(4, 2), 1, "Hammock", ["px", "nx"]);
+  d("box", [26.5, 1.1, 12.5], [0.02, 0.02, 2.8], "#c9b27a", "fabric");
+  hedge(24.4, -5.6, 25.2, 8, 1.6, ["px"], "Laurel hedge", col(6, 0), 3);
+  hedge(42.2, 8.5, 43, 17, 1.6, ["nx"], "Laurel hedge", col(6, 0), 2);
+  rug("Lawn", 37.5, 9.5, 41.5, 13.5, col(5, 1), 0);
+  rug("Lawn", 28, 18, 32, 22, col(5, 1), 0);
+  for (let k = 0; k < 4; k++) d("sphere", [30 + k * 2.2, 0.35, -2.4], [0.35, 0.6, 0.35], "#d9534f", "ceramic"); // gnomes
+  const sh = solid([41.6, 0.9, -3.2], [2.2, 1.8, 2.4], css(col(4, 0), "Bike shed"), "planks");
+  face(sh, "nx", "Bike shed", col(4, 0), 1);
+  d("roof", [41.6, 1.8, -3.2], [2.4, 0.6, 2.6], "#5d6b7a", "roof");
+}
+
+// ================================================================ the street (z 24..36): pavements, road, underpass
+const ROAD: Rect = [-24, 27, 43, 33];
+const FLIGHT_N: Rect = [2, 25.2, 7, 26.6];
+const FLIGHT_S: Rect = [2, 33.4, 7, 34.8];
+const UY = -2.6; // underpass floor
+{
+  // underpass: a corridor under the road and a small hall with a kiosk
+  const tunnel: Rect = [7, 25.2, 10, 34.8];
+  const hall: Rect = [10, 27.5, 17, 32.5];
+  for (const [x0, z0, x1, z1] of [FLIGHT_N, FLIGHT_S, tunnel, hall]) floor(x0, z0, x1, z1, "tile-floor", "#d8d2c4", UY);
+  stairs(...FLIGHT_N, "px", 0, UY, "#bdb7ab", "stone");
+  stairs(...FLIGHT_S, "px", 0, UY, "#bdb7ab", "stone");
+  const T = "#e3dccd";
+  const UH = -UY - 0.12;
+  // walls round the outline (flights, tunnel and hall)
+  wall("x", 25.1, 1.9, 10.1, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("x", 34.9, 1.9, 10.1, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("x", 26.7, 1.9, 7, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("x", 33.3, 1.9, 7, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("z", 1.9, 25.1, 26.7, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("z", 1.9, 33.3, 34.9, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("z", 6.9, 26.7, 33.3, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("z", 10.1, 25.1, 27.4, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("z", 10.1, 32.6, 34.9, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("x", 27.4, 10, 17.1, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("x", 32.6, 10, 17.1, UH, 0.2, [], T, "tile-floor", 0, UY);
+  wall("z", 17.1, 27.4, 32.6, UH, 0.2, [], T, "tile-floor", 0, UY);
+  for (const [x0, z0, x1, z1] of [FLIGHT_N, FLIGHT_S]) {
+    railing("x", z0 - 0.04, x0 + 0.3, x1);
+    railing("x", z1 + 0.04, x0 + 0.3, x1);
+    railing("z", x1 + 0.04, z0, z1);
+  }
+  panel("Underpass tiles", "z", 6.9, 1, 27.6, 32.4, 0, 1.6, col(10, 2), 2, 0.2, 2);
+  panel("Underpass tiles", "z", 10.1, -1, 25.4, 27.2, 0, 1.6, col(10, 2), 2, 0.2);
+  panel("Underpass tiles", "z", 10.1, -1, 32.8, 34.6, 0, 1.6, col(10, 2), 2, 0.2);
+  panel("Gig posters", "x", 27.4, 1, 10.6, 13.4, 0.3, 1.9, col(1, 2), 1, 0.2);
+  panel("Gig posters", "x", 32.6, -1, 14.8, 16.8, 0.3, 1.9, col(13, 2), 1, 0.2);
+  for (const p of patches.slice(-6)) p.center[1] += UY;
+  atY(UY, () => {
+    cabinet(frame(16.5, 30, "nx"), 2.2, 0.9, 1.4, col(4, 2), 1, "Kiosk counter", { top: [col(4, 3), 0, "Kiosk counter top"] });
+    cabinet(frame(14, 32.1, "nz"), 1.0, 0.7, 1.9, col(0, 1), 0, "Vending machine", { mat: "lacquer" });
+    cabinet(frame(12.6, 32.1, "nz"), 1.0, 0.7, 1.9, col(10, 1), 0, "Vending machine", { mat: "lacquer" });
+    sofa(frame(13, 28.05, "pz"), 2.4, col(7, 0), "Underpass bench", false);
+    rug("Busker's mat", 10.6, 28.9, 12, 31.4, col(15, 1), 1);
+  });
+  for (const z of [26, 30, 34]) d("box", [8.5, -0.25, z], [1.2, 0.06, 0.25], "#fff6d8", "ceramic");
+  for (const x of [11.5, 15]) d("box", [x, -0.25, 30], [1.2, 0.06, 0.25], "#fff6d8", "ceramic");
+}
+{
+  // pavements and road (the road and the pavement above the underpass are its ceiling)
+  ground([-24, 24.2, 43, 27], [FLIGHT_N], "concrete", "#c9c3b6");
+  ground(ROAD, [], "asphalt", "#55585e");
+  ground([-24, 33, 43, 35.8], [FLIGHT_S], "concrete", "#c9c3b6");
+  for (let x = -22; x < 43; x += 4) d("box", [x, 0.005, 30], [2, 0.01, 0.15], "#f2f0e8", "paint"); // centre line
+  for (const x of [-10.5, 21]) for (let k = 0; k < 6; k++) addPatch("Zebra crossing", [x, E * 2, 27.5 + k + 0.5], X, Y, 1.4, 0.42, col(k % 2 ? 10 : 0, k % 2 ? 0 : 3), 1, false);
+  // parked cars along the kerbs
+  const car = (cx: number, cz: number, paint: Coarse, name: string) => {
+    const body = solid([cx, 0.6, cz], [4.2, 0.8, 1.9], css(paint, name), "lacquer");
+    const cab = solid([cx - 0.2, 1.27, cz], [2.2, 0.55, 1.7], css(paint, name), "lacquer");
+    face(body, cz < 30 ? "pz" : "nz", name, paint, 0, { split: 2 });
+    face(body, cz < 30 ? "nz" : "pz", name, paint, 0);
+    face(cab, "top", name, paint, 0);
+    for (const [dx, dz] of [[-1.4, -0.95], [1.4, -0.95], [-1.4, 0.95], [1.4, 0.95]] as const) d("cyl", [cx + dx, 0.35, cz + dz], [0.7, 0.25, 0.7], "#222", "metal", "z");
+    d("box", [cx - 0.2, 1.27, cz], [2.0, 0.4, 1.72], "#9fc3d6", "glass");
+  };
+  car(-17, 28, col(3, 1), "Yellow car");
+  car(13.5, 28, col(10, 1), "Blue car");
+  car(31, 32, col(6, 2), "Green car");
+  // delivery van
+  const van = solid([-1.5, 1.1, 32], [5, 2.2, 2.1], css(col(10, 3), "Delivery van"), "lacquer");
+  face(van, "pz", "Delivery van", col(10, 3), 0, { split: 2 });
+  face(van, "nz", "Delivery van", col(10, 3), 0, { split: 2 });
+  for (const [dx, dz] of [[-1.7, -1.05], [1.7, -1.05], [-1.7, 1.05], [1.7, 1.05]] as const) d("cyl", [-1.5 + dx, 0.38, 32 + dz], [0.76, 0.25, 0.76], "#222", "metal", "z");
+  // bus stop on the far pavement
+  {
+    solid([-9, 1.2, 35.6], [5, 2.4, 0.06], "#cfe6ef", "glass");
+    d("box", [-9, 2.45, 34.6], [5.2, 0.1, 2.2], "#3c4148", "metal");
+    for (const x of [-11.5, -6.5]) d("box", [x, 1.2, 35.55], [0.1, 2.4, 0.1], "#3c4148", "metal");
+    sofa(frame(-9.5, 35.1, "nz"), 2.6, col(13, 1), "Bus stop bench", false);
+    const ad = solid([-6.2, 1.2, 34.6], [0.15, 1.8, 1.2], css(col(1, 2), "Bus stop poster"), "lacquer");
+    face(ad, "px", "Bus stop poster", col(1, 2), 1);
+    face(ad, "nx", "Bus stop poster", col(1, 2), 1);
+    d("cyl", [-12.6, 1.4, 34.4], [0.08, 2.8, 0.08], "#3c4148", "metal");
+    d("box", [-12.6, 2.6, 34.4], [0.7, 0.5, 0.06], "#2f6fd0", "paint");
+  }
+  // things on the pavements
+  const pb = solid([-3.5, 0.65, 25.4], [0.55, 1.3, 0.55], css(col(0, 1), "Post box"), "metal");
+  face(pb, "pz", "Post box", col(0, 1), 0);
+  d("cyl", [-3.5, 1.38, 25.4], [0.58, 0.2, 0.58], css(col(0, 1), "Post box"), "metal");
+  const booth = solid([20, 1.25, 34.9], [1.1, 2.5, 1.1], css(col(0, 1), "Phone box"), "lacquer");
+  face(booth, "nz", "Phone box", col(0, 1), 1);
+  face(booth, "px", "Phone box", col(0, 1), 1);
+  for (const x of [-20, -6, 8, 22, 36]) {
+    d("cyl", [x, 1.9, 24.6], [0.1, 3.8, 0.1], "#3c4148", "metal");
+    d("sphere", [x, 3.85, 24.6], [0.45, 0.3, 0.45], "#fff1c4", "ceramic");
+  }
+  for (const x of [-15, 27]) {
+    const bin = solid([x, 0.5, 35.3], [0.6, 1.0, 0.6], css(col(5, 0), "Litter bin"), "metal");
+    face(bin, "nz", "Litter bin", col(5, 0), 0);
+  }
+  for (let k = 0; k < 4; k++) d("cone", [24.5 + k * 0.9, 0.3, 27.4], [0.35, 0.6, 0.35], "#f28c28", "ceramic");
+  rug("Drain cover", 38, 27.3, 39.2, 28.1, col(10, 0), 1);
+  const bikes = solid([33, 0.45, 25.2], [3, 0.9, 0.5], "#3c4148", "metal");
+  void bikes;
+  for (let k = 0; k < 4; k++) d("cyl", [31.8 + k * 0.8, 0.45, 25.2], [0.8, 0.05, 0.8], "#222", "metal", "x");
+}
+
+// ================================================================ the park (z 36..43): playground, woods and camp
+{
+  ground([-24, 35.8, 43, 43.2], [], "grass", "#6f9e4a");
+  // playground (x -24..6)
+  const slide = solid([-21.5, 1.0, 40.5], [1.2, 2.0, 1.2], css(col(0, 2), "Slide tower"), "paint");
+  face(slide, "px", "Slide tower", col(0, 2), 0);
+  face(slide, "top", "Slide platform", col(3, 2), 1);
+  d("box", [-21.5, 1.0, 38.6], [0.7, 0.06, 2.6], "#f2c14e", "lacquer");
+  const frameP = solid([-14, 1.1, 39.8], [3, 0.08, 2], "#5da9e8", "metal");
+  face(frameP, "top", "Climbing frame", col(10, 2), 1);
+  for (const [x, z] of [[-15.4, 38.9], [-12.6, 38.9], [-15.4, 40.7], [-12.6, 40.7]] as const) d("cyl", [x, 0.55, z], [0.1, 1.1, 0.1], "#5da9e8", "metal");
+  const see = solid([-8.5, 0.35, 40], [3.6, 0.12, 0.5], css(col(3, 1), "Seesaw"), "wood");
+  face(see, "top", "Seesaw", col(3, 1), 0);
+  d("box", [-8.5, 0.15, 40], [0.3, 0.3, 0.3], "#3c4148", "metal");
+  rug("Safety mat", -19.5, 37, -16.5, 42, col(1, 1), 0, 2);
+  const roundabout = solid([-3.5, 0.15, 39.8], [2.4, 0.3, 2.4], css(col(13, 2), "Roundabout"), "paint");
+  face(roundabout, "top", "Roundabout", col(13, 2), 2);
+  const sandpit = solid([2.5, 0.15, 40.2], [3, 0.3, 3], css(col(2, 1), "Sandpit boards"), "wood");
+  face(sandpit, "top", "Sand", col(3, 3), 2);
+  face(sandpit, "nz", "Sandpit boards", col(2, 1), 1);
+  // woods and campsite (x 6..33)
+  for (const [x, z] of [[8, 38], [11.5, 41.5], [15, 37.6], [19.5, 41.6], [25, 38.2], [29.5, 41.4], [31.5, 37.4]] as const) tree(x, z, 1.5, z < 40 ? "nz" : "pz");
+  const tent = solid([18, 0.8, 39.4], [3, 1.6, 2.4], css(col(4, 1), "Tent"), "fabric");
+  face(tent, "nz", "Tent", col(4, 1), 1);
+  face(tent, "px", "Tent", col(4, 1), 1);
+  d("roof", [18, 1.6, 39.4], [3.1, 1.0, 2.5], css(col(4, 1), "Tent"), "fabric");
+  const tent2 = solid([24, 0.7, 41], [2.4, 1.4, 2.0], css(col(8, 1), "Tent"), "fabric");
+  face(tent2, "nz", "Tent", col(8, 1), 1);
+  d("roof", [24, 1.4, 41], [2.5, 0.8, 2.1], css(col(8, 1), "Tent"), "fabric");
+  for (const [x, z, l] of [[12, 38.6, 2.6], [21.2, 37.4, 2.2]] as const) {
+    const lg = solid([x, 0.3, z], [l, 0.6, 0.6], "#7a5233", "bark");
+    face(lg, "top", "Log", col(2, 0), 1, { furniture: false });
+    face(lg, "nz", "Log", col(2, 0), 1, { furniture: false });
+  }
+  d("cyl", [21, 0.1, 39.6], [1.0, 0.2, 1.0], "#7d8a8f", "stone");
+  d("cone", [21, 0.4, 39.6], [0.6, 0.5, 0.6], "#f28c28", "ceramic");
+  rug("Leaf litter", 9, 39, 13, 41, col(3, 1), 2, 1);
+  rug("Leaf litter", 26, 39, 30, 41, col(3, 1), 2, 1);
+  hedge(-24, 42.6, 33, 43.2, 1.4, ["nz"], "Park hedge", col(6, 1), 4);
+  // corner shop (x 33..43, z 36..43)
+  floor(33.2, 36.2, 42.8, 42.8, "tile-floor", "#e4ddd0");
+  ceiling(33.1, 36.1, 42.9, 42.9, 3.0);
+  d("roof", [38, 3.1, 39.5], [10.2, 1.4, 7.2], "#8a3f33", "roof");
+  room(33.2, 36.2, 42.8, 42.8, 3.0, 0, "#f0e2c8", "siding", { n: [door(35.4, 1.6, 2.4), win(39.5, 4, 0.8, 2.4)] }, 0.2);
+  d("box", [38, 2.9, 35.7], [9.6, 0.5, 1.0], "#2f9e6a", "fabric"); // awning
+  cabinet(frame(42.4, 39.5, "nx"), 4.4, 0.6, 2.0, col(5, 2), 1, "Grocery shelves", { split: 2 });
+  cabinet(frame(38.6, 42.4, "nz"), 3.0, 0.6, 2.0, col(1, 2), 1, "Snack shelves", { split: 2 });
+  cabinet(frame(34.2, 40.5, "px"), 2.4, 0.7, 2.0, col(9, 3), 0, "Drinks fridge", { mat: "lacquer" });
+  cabinet(frame(38, 38.2, "nz"), 2.4, 0.8, 1.0, col(7, 1), 0, "Shop counter", { top: [col(2, 3), 0, "Counter top"] });
+  for (const [x, z] of [[36.2, 40.6], [36.9, 41.3]] as const) {
+    const cr = solid([x, 0.3, z], [0.7, 0.6, 0.7], css(col(3, 1), "Fruit crates"), "wood");
+    face(cr, "top", "Fruit crates", col(3, 1), 2);
+  }
+  rug("Shop mat", 34.6, 36.6, 36.2, 37.4, col(6, 1), 1);
+}
+
+// ================================================================ ground, fences and the edge of the map
+// grass, with holes for the house (its floors cover it), the pool and nothing else
+ground([-24.5, -20.5, 43.5, 24.2], [[-14, -20, 14, 0], [29, 2, 37, 14]], "grass", "#6f9e4a");
 const FENCE = "#c79b6a";
-wallBox([0, 0.75, 24.05], [48.2, 1.5, 0.1], FENCE, "planks");
+// our garden: front fence with a gate onto the pavement, the side fence with a gate to the neighbours
+for (const [a0, a1] of [[-24, -1.6], [1.6, 24]] as const) wallBox([(a0 + a1) / 2, 0.75, 24.05], [a1 - a0, 1.5, 0.1], FENCE, "planks");
 wallBox([-24.05, 0.75, 2], [0.1, 1.5, 44.2], FENCE, "planks");
-wallBox([24.05, 0.75, 2], [0.1, 1.5, 44.2], FENCE, "planks");
+for (const [a0, a1] of [[-20.1, 11], [13.4, 24.1]] as const) wallBox([24.05, 0.75, (a0 + a1) / 2], [0.1, 1.5, a1 - a0], FENCE, "planks");
 wallBox([-19, 0.75, -20.05], [10.1, 1.5, 0.1], FENCE, "planks");
 wallBox([19, 0.75, -20.05], [10.1, 1.5, 0.1], FENCE, "planks");
+// the neighbours: low wall onto the pavement with a gate, fence along the back and the side
+for (const [a0, a1] of [[24.1, 29.6], [32.4, 43]] as const) wallBox([(a0 + a1) / 2, 0.45, 24.05], [a1 - a0, 0.9, 0.2], "#c9b8a3", "stone");
+wallBox([33.5, 0.75, -20.05], [19, 1.5, 0.1], FENCE, "planks");
+wallBox([43.05, 0.75, 2], [0.1, 1.5, 44.2], FENCE, "planks");
 for (let x = -14; x <= 14; x += 4) d("box", [x, 0.03, 6.2], [1.0, 0.06, 0.7], "#c9c1b3", "stone"); // stepping stones
 
 // ================================================================ areas, backdrops, order
 
-const ZONES: { name: string; rects: [number, number, number, number][] }[] = [
+const ZONES: Zone[] = [
   { name: "Living room", rects: [[-14, -8, 2, 0]] },
   { name: "Kitchen", rects: [[2, -8, 14, 0]] },
   { name: "Hallway", rects: [[-14, -11, 14, -8]] },
@@ -653,10 +1055,23 @@ const ZONES: { name: string; rects: [number, number, number, number][] }[] = [
   { name: "Lawn & playhouse", rects: [[-24, 8, -6, 24]] },
   { name: "Pond & orchard", rects: [[-6, 8, 8, 24]] },
   { name: "Veg garden", rects: [[8, 8, 24, 24]] },
+  { name: "Neighbours' house", rects: [[24, -20, 43, -6]] },
+  { name: "Pool garden", rects: [[24, -6, 43, 24]] },
+  { name: "Street west", rects: [[-24, 24, 10, 35.8]] },
+  { name: "Street east", rects: [[10, 24, 43, 35.8]] },
+  { name: "Playground", rects: [[-24, 35.8, 6, 43]] },
+  { name: "Woods & camp", rects: [[6, 35.8, 33, 43]] },
+  { name: "Corner shop", rects: [[33, 35.8, 43, 43]] },
+  { name: "Basement", rects: [[-14, -20, -3, -8]], under: true },
+  { name: "Wine cellar", rects: [[-3, -20, 2, -8]], under: true },
+  { name: "Underpass", rects: [[2, 25, 17, 35]], under: true },
 ];
-function zoneAt(x: number, z: number) {
-  const k = ZONES.findIndex((zn) => zn.rects.some(([x0, z0, x1, z1]) => x >= x0 && x < x1 && z >= z0 && z < z1));
-  if (k < 0) throw new Error(`no area at ${x}, ${z}`);
+/** The area a point is in: below ground, the underground areas first. */
+function zoneAt(x: number, y: number, z: number) {
+  const inside = (zn: Zone) => zn.rects.some(([x0, z0, x1, z1]) => x >= x0 && x < x1 && z >= z0 && z < z1);
+  let k = y < -0.5 ? ZONES.findIndex((zn) => zn.under && inside(zn)) : -1;
+  if (k < 0) k = ZONES.findIndex((zn) => !zn.under && inside(zn));
+  if (k < 0) throw new Error(`no area at ${x}, ${y}, ${z}`);
   return k;
 }
 
@@ -684,7 +1099,7 @@ for (const p of patches) {
     p.facing = [best.normal[0], 0, best.normal[2]];
   } else {
     // open spots face the middle of their area
-    const [x0, z0, x1, z1] = ZONES[zoneAt(p.center[0], p.center[2])].rects[0];
+    const [x0, z0, x1, z1] = ZONES[zoneAt(p.center[0], p.center[1], p.center[2])].rects[0];
     const dx = (x0 + x1) / 2 - p.center[0];
     const dz = (z0 + z1) / 2 - p.center[2];
     const l = Math.hypot(dx, dz);
@@ -693,12 +1108,27 @@ for (const p of patches) {
 }
 
 // Spots are numbered area by area (handy for a contract later: an area is a range of ids).
-const zoned = patches.map((p) => ({ p, z: zoneAt(p.center[0], p.center[2]) }));
+const zoned = patches.map((p) => ({ p, z: zoneAt(p.center[0], p.center[1], p.center[2]) }));
 zoned.sort((a, b) => a.z - b.z || a.p.id - b.p.id);
 zoned.forEach((x, i) => (x.p.id = i));
 const ordered = zoned.map((x) => x.p);
 
-if (ordered.length > 250) throw new Error(`the house has ${ordered.length} spots; keep it at 250 or fewer`);
+if (ordered.length > 420) throw new Error(`the house has ${ordered.length} spots; keep it at 420 or fewer`);
+
+// ---------------------------------------------------------------- built 1.5x the size it is drawn at
+const S = 1.5;
+const sv = (v: V3): V3 => [v[0] * S, v[1] * S, v[2] * S];
+for (const p of ordered) {
+  p.center = sv(p.center);
+  p.hu *= S;
+  p.hv *= S;
+}
+for (const b of [...props, ...walls, ...decor]) {
+  b.center = sv(b.center);
+  b.size = sv(b.size);
+}
+const sr = (r: Rect): Rect => [r[0] * S, r[1] * S, r[2] * S, r[3] * S];
+const box = (r: Rect, h: number) => ({ x0: r[0] * S, z0: r[1] * S, x1: r[2] * S, z1: r[3] * S, h: h * S });
 
 export const HOUSE: Level = {
   id: "house",
@@ -707,16 +1137,23 @@ export const HOUSE: Level = {
   props,
   walls,
   decor,
-  bounds: { x0: -23.8, x1: 23.8, z0: -19.8, z1: 23.8 },
+  bounds: { x0: -23.8 * S, x1: 42.8 * S, z0: -19.8 * S, z1: 42.5 * S },
   ceilings: [
-    { x0: -14.2, x1: 14.2, z0: -20.2, z1: 0.2, h: H },
-    { x0: -23.6, x1: -15.4, z0: -18.6, z1: -5.9, h: 3.0 },
-    { x0: 17.4, x1: 23.6, z0: -17.6, z1: -11.4, h: 2.6 },
-    { x0: -22.6, x1: -19.4, z0: 8.9, z1: 12.1, h: 2.0 },
-    { x0: 15.9, x1: 22.1, z0: 15.9, z1: 22.1, h: 2.6 },
+    box([-14.2, -20.2, 14.2, 0.2], H),
+    box([-23.6, -18.6, -15.4, -5.9], 3.0),
+    box([17.4, -17.6, 23.6, -11.4], 2.6),
+    box([-22.6, 8.9, -19.4, 12.1], 2.0),
+    box([15.9, 15.9, 22.1, 22.1], 2.6),
+    box([26.9, -18.1, 41.1, -5.9], 3.2),
+    box([38.9, 2.9, 42.6, 7.1], 2.4),
+    box([33.1, 36.1, 42.9, 42.9], 3.0),
+    ...cut([-14.2, -20.2, 2.2, -7.8], [STAIRWELL]).map((r) => box(r, -0.1)),
+    box([7, 25.1, 10.1, 34.9], -0.12),
+    box([10, 27.4, 17.1, 32.6], -0.12),
   ],
-  zones: ZONES,
+  zones: ZONES.map((zn) => ({ ...zn, rects: zn.rects.map(sr) })),
   zoneOf: zoned.map((x) => x.z),
-  spawn: { x: -6, z: 3.6, yaw: 0 },
-  overview: { eye: [16, 22, 34], target: [0, 0, 0] },
+  spawn: { x: -6 * S, z: 3.6 * S, yaw: 0 },
+  overview: { eye: sv([30, 34, 60]), target: sv([9, 0, 11]) },
+  scale: S,
 };
