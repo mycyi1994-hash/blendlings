@@ -235,7 +235,7 @@ export class Room {
   /** A click on your own Blendling while it sits on a spot: the part (0 head, 1 torso, 2 arms, 3 legs). */
   onPartPick?: (part: number) => void;
 
-  constructor(private host: HTMLElement) {
+  constructor(readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
@@ -572,7 +572,20 @@ export class Room {
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    if (this.inset > 0) this.camera.setViewOffset(w, h, 0, Math.min(this.inset, h * 0.7) / 2, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Pixels covered at the bottom of the screen (the paint dock). The picture shifts up by half of that, so what the
+   *  camera looks at (your Blendling, while you paint) sits in the middle of what is left. Clicks and labels follow,
+   *  since they go through the same projection. */
+  private inset = 0;
+  setInset(px: number) {
+    const v = Math.max(0, Math.round(px));
+    if (v === this.inset) return;
+    this.inset = v;
+    this.resize();
   }
 
   // Adaptive quality: if frames stay slow, drop the resolution, then redraw shadows less often. Shadows are never

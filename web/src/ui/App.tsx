@@ -190,6 +190,24 @@ export default function App() {
     room.current?.setCatchBox(screen === "hide" && spot && status?.perched ? { ...spot, radius } : null);
   }, [screen, spot, radius, status?.perched]);
 
+  // the dock covers the bottom of the screen (half of it on a phone): lift the picture so you stay in view above it
+  useEffect(() => {
+    const r = room.current;
+    if (!r || screen !== "hide" || !status?.perched) return;
+    const dock = document.querySelector<HTMLElement>(".dock");
+    if (!dock) return;
+    const fit = () => r.setInset(r.host.getBoundingClientRect().bottom - dock.getBoundingClientRect().top);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(dock);
+    window.addEventListener("resize", fit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", fit);
+      r.setInset(0);
+    };
+  }, [screen, status?.perched]);
+
   /** Hide where you stand (E or the Hide button): any floor, rug, lawn or tabletop you stand on. */
   const hideHere = useCallback(() => {
     const r = room.current;
