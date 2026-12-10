@@ -264,29 +264,40 @@ function decorGeometry(d: Decor) {
   return geo;
 }
 
+/** Merged meshes are cut into tiles this wide, so whatever is behind the camera or outside the sun's shadow box is
+ *  skipped instead of drawn. */
+const TILE = 24;
+
 /** Adds The House to the scene. Returns the invisible boxes that block shots and the camera. */
 export function buildHouse(scene: THREE.Scene, level: Level) {
-  const buckets = new Map<string, THREE.BufferGeometry[]>();
+  const buckets = new Map<string, { mat: string; geos: THREE.BufferGeometry[] }>();
   const S = level.scale ?? 1;
+  const centre = new THREE.Vector3();
   const push = (mat: string, geo: THREE.BufferGeometry, color: string) => {
     const spec = MATS[mat] ?? MATS.paint;
     const g = finish(geo.index ? geo.toNonIndexed() : geo, new THREE.Color(color), spec.tile * S);
     g.deleteAttribute("uv1");
-    const key = MATS[mat] ? mat : "paint";
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key)!.push(g);
+    const m = MATS[mat] ? mat : "paint";
+    g.computeBoundingBox();
+    g.boundingBox!.getCenter(centre);
+    const key = `${m}|${Math.floor(centre.x / TILE)}|${Math.floor(centre.z / TILE)}`;
+    const b = buckets.get(key);
+    if (b) b.geos.push(g);
+    else buckets.set(key, { mat: m, geos: [g] });
   };
   for (const p of [...level.walls, ...level.props]) push(p.mat ?? "paint", propGeometry(p, S), p.color);
   for (const d of level.decor) push(d.mat ?? "paint", decorGeometry(d), d.color);
 
   const group = new THREE.Group();
   group.name = "house";
-  for (const [mat, geos] of buckets) {
+  const materials = new Map<string, THREE.MeshStandardMaterial>();
+  for (const [key, { mat, geos }] of buckets) {
     const spec = MATS[mat];
-    const geo = mergeGeometries(geos.map((g) => (g.getAttribute("uv") && g.getAttribute("normal") ? g : g)), false);
+    const geo = mergeGeometries(geos, false);
     if (!geo) continue;
+    geo.computeBoundingSphere();
     const glass = mat === "glass";
-    const material = new THREE.MeshStandardMaterial({
+    const material = materials.get(mat) ?? new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: texture(mat),
       roughness: spec.rough,
@@ -296,11 +307,12 @@ export function buildHouse(scene: THREE.Scene, level: Level) {
       depthWrite: !glass,
       side: glass || mat === "roof" ? THREE.DoubleSide : THREE.FrontSide,
     });
+    materials.set(mat, material);
     const mesh = new THREE.Mesh(geo, material);
     mesh.castShadow = spec.cast !== false;
     mesh.receiveShadow = !glass;
     mesh.userData.decor = true;
-    mesh.name = `house_${mat}`;
+    mesh.name = `house_${key}`;
     group.add(mesh);
   }
   scene.add(group);

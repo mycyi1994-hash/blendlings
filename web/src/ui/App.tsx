@@ -362,7 +362,6 @@ export default function App() {
   const aim = status?.aim ?? null;
   // sitting on a spot you paint (and tap another surface to hop there); no crosshair over the paint dock
   const showCross = playing && !perched && !mapOpen;
-  const aimText = !showCross || !aim ? null : screen === "hide" ? (aim.dist <= REACH ? PATCHES[aim.patch].name : `${PATCHES[aim.patch].name} · too far`) : PATCHES[aim.patch].name;
   const toggleMute = () => {
     setMuted(!muted);
     setMutedState(!muted);
@@ -476,7 +475,6 @@ export default function App() {
       {showCross && (
         <>
           <div className={`crosshair ${screen} ${aim && (screen === "seek" || aim.dist <= REACH) ? "live" : ""}`} />
-          {aimText && <div className="aim-label">{aimText}</div>}
         </>
       )}
       {playing && screen === "hide" && !perched && !status?.hopping && (

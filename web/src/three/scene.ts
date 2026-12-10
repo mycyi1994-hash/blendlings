@@ -64,6 +64,28 @@ const SOLIDS: Box[] = (IS_ATELIER ? PROPS.filter((b) => Math.min(b.size[0], b.si
   min: new THREE.Vector3(b.center[0] - b.size[0] / 2, b.center[1] - b.size[1] / 2, b.center[2] - b.size[2] / 2),
   max: new THREE.Vector3(b.center[0] + b.size[0] / 2, b.center[1] + b.size[1] / 2, b.center[2] + b.size[2] / 2),
 }));
+// A 2 m grid over the boxes, so each check looks at a handful instead of every box on the map.
+const CELL = 2;
+const GRID = new Map<number, Box[]>();
+const cellKey = (i: number, j: number) => i * 100003 + j;
+for (const b of SOLIDS)
+  for (let i = Math.floor((b.min.x - 0.5) / CELL); i <= Math.floor((b.max.x + 0.5) / CELL); i++)
+    for (let j = Math.floor((b.min.z - 0.5) / CELL); j <= Math.floor((b.max.z + 0.5) / CELL); j++) {
+      const k = cellKey(i, j);
+      const list = GRID.get(k);
+      if (list) list.push(b);
+      else GRID.set(k, [b]);
+    }
+const NONE: Box[] = [];
+const near = (x: number, z: number) => GRID.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL))) ?? NONE;
+/** Every box in the cells a segment's footprint touches (each once). */
+function nearSegment(a: THREE.Vector3, b: THREE.Vector3) {
+  const out = new Set<Box>();
+  for (let i = Math.floor(Math.min(a.x, b.x) / CELL); i <= Math.floor(Math.max(a.x, b.x) / CELL); i++)
+    for (let j = Math.floor(Math.min(a.z, b.z) / CELL); j <= Math.floor(Math.max(a.z, b.z) / CELL); j++)
+      for (const box of GRID.get(cellKey(i, j)) ?? NONE) out.add(box);
+  return out;
+}
 const B = LEVEL.bounds;
 const clampX = (x: number, m = 0.25) => THREE.MathUtils.clamp(x, B.x0 + m, B.x1 - m);
 const clampZ = (z: number, m = 0.25) => THREE.MathUtils.clamp(z, B.z0 + m, B.z1 - m);
@@ -76,13 +98,13 @@ function ceilingAt(x: number, z: number, y: number) {
 
 function groundAt(x: number, z: number, y: number) {
   let g = IS_ATELIER ? 0 : -40;
-  for (const b of SOLIDS)
+  for (const b of near(x, z))
     if (x > b.min.x - 0.05 && x < b.max.x + 0.05 && z > b.min.z - 0.05 && z < b.max.z + 0.05 && b.max.y <= y + STEP) g = Math.max(g, b.max.y);
   return g;
 }
 function blockedAt(x: number, z: number, y: number) {
   if (x < B.x0 + 0.25 || x > B.x1 - 0.25 || z < B.z0 + 0.25 || z > B.z1 - 0.25) return true;
-  return SOLIDS.some(
+  return near(x, z).some(
     (b) => x > b.min.x - RADIUS && x < b.max.x + RADIUS && z > b.min.z - RADIUS && z < b.max.z + RADIUS && b.max.y > y + STEP && b.min.y < y + BODY_H,
   );
 }
@@ -102,7 +124,7 @@ const CLIMBABLE: Box[] = IS_ATELIER
 /** The highest climbable box a point is inside. */
 function solidAt(x: number, y: number, z: number) {
   let best: Box | null = null;
-  for (const b of CLIMBABLE)
+  for (const b of IS_ATELIER ? CLIMBABLE : near(x, z))
     if (x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z && y > b.min.y && y < b.max.y && (!best || b.max.y > best.max.y)) best = b;
   return best;
 }
@@ -128,15 +150,17 @@ function wallFace(pos: THREE.Vector3, b: Box | null): Wall | null {
 }
 
 /** Pulls a camera back toward its target so it never ends up inside furniture or outside the room. */
+const CLIP_BOX = new THREE.Box3();
+const CLIP_HIT = new THREE.Vector3();
 function clipCamera(target: THREE.Vector3, want: THREE.Vector3) {
   const d = want.clone().sub(target);
   let t = 1;
   const ray = new THREE.Ray(target, d.clone().normalize());
   const len = d.length();
-  const hit = new THREE.Vector3();
-  for (const b of SOLIDS) {
+  const hit = CLIP_HIT;
+  for (const b of nearSegment(target, want)) {
     if (target.x > b.min.x && target.x < b.max.x && target.z > b.min.z && target.z < b.max.z && target.y > b.min.y && target.y < b.max.y) continue;
-    if (ray.intersectBox(new THREE.Box3(b.min, b.max), hit)) t = Math.min(t, (hit.distanceTo(target) - 0.12) / len);
+    if (ray.intersectBox(CLIP_BOX.set(b.min, b.max), hit)) t = Math.min(t, (hit.distanceTo(target) - 0.12) / len);
   }
   const out = target.clone().add(d.multiplyScalar(Math.max(0.15, t)));
   out.x = clampX(out.x, 0.12);
@@ -152,6 +176,7 @@ type Play = {
   yaw: number;
   pitch: number;
   vy: number;
+  grounded?: boolean;
   view: ViewMode;
   perch: (Pick & { pose: number }) | null;
   /** On a wall: climbing while Space is held, hanging still otherwise. */
@@ -201,10 +226,10 @@ export class Room {
   hoverEnabled = false;
 
   constructor(private host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = IS_ATELIER ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -480,15 +505,15 @@ export class Room {
     sun.target.position.set(0, 0, 2);
     this.sun = sun;
     sun.castShadow = true;
-    sun.shadow.mapSize.set(4096, 4096);
-    const e = 34;
+    sun.shadow.mapSize.set(2048, 2048);
+    const e = 24;
     sun.shadow.camera.left = sun.shadow.camera.bottom = -e;
     sun.shadow.camera.right = sun.shadow.camera.top = e;
     sun.shadow.camera.near = 5;
     sun.shadow.camera.far = 110;
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.03;
-    sun.shadow.radius = 3;
+    sun.shadow.radius = 1.5;
     s.add(sun, sun.target);
     // a little warm light indoors, where the roof keeps the sky out
     const fill = new THREE.DirectionalLight(0xffe2c0, 0.5);
@@ -532,24 +557,22 @@ export class Room {
     this.camera.updateProjectionMatrix();
   }
 
-  // Adaptive quality: if frames are slow, drop resolution, then shadows.
+  // Adaptive quality: if frames stay slow, drop the resolution, then redraw shadows less often. Shadows are never
+  // switched off mid-game, since that recompiles every shader and freezes the screen for a moment.
   private slowFrames = 0;
   private quality = 2;
+  private shadowEvery = 1;
+  private frameNo = 0;
   private adapt(raw: number) {
-    if (this.quality === 0) return;
-    this.slowFrames = raw > 0.045 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 1);
-    if (this.slowFrames < 45) return;
+    if (this.quality === 0 || raw > 0.5) return; // a tab switch or a load, not a slow frame
+    this.slowFrames = raw > 0.03 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 2);
+    if (this.slowFrames < 60) return;
     this.slowFrames = 0;
     this.quality--;
-    if (this.quality === 1) this.renderer.setPixelRatio(1);
-    if (this.quality === 0) {
-      this.renderer.shadowMap.enabled = false;
-      this.scene.traverse((o) => {
-        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-        if (m) m.needsUpdate = true;
-      });
-    }
-    this.resize();
+    if (this.quality === 1) {
+      this.renderer.setPixelRatio(1);
+      this.resize();
+    } else this.shadowEvery = 2;
   }
 
   /** The House's sun: its shadow box follows you (or what the camera looks at), so the big map keeps sharp shadows. */
@@ -618,6 +641,8 @@ export class Room {
     this.animations = this.animations.filter((a) => a(t, dt));
     for (const a of this.avatars) a.update(dt);
     this.followSun();
+    this.frameNo++;
+    this.renderer.shadowMap.autoUpdate = this.frameNo % this.shadowEvery === 0;
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -699,6 +724,7 @@ export class Room {
     this.controls.enabled = false;
     this.idleSpin = false;
     this.hoverEnabled = true;
+    this.camFollowSet = false;
     this.status(true);
   }
 
@@ -1075,16 +1101,20 @@ export class Room {
         if (g > pos.y && g - pos.y <= STEP) pos.y = g;
       }
     }
-    // gravity, jumping and landing on furniture
+    // gravity, jumping and landing on furniture; walking down stairs keeps your feet on them
     const ground = groundAt(pos.x, pos.z, pos.y);
+    if (p.vy <= 0 && p.grounded && pos.y - ground > 0 && pos.y - ground <= STEP + 0.02) pos.y = ground;
     p.vy -= 9.8 * dt;
     pos.y += p.vy * dt;
-    if (pos.y <= ground) {
+    p.grounded = pos.y <= ground;
+    if (p.grounded) {
       pos.y = ground;
       p.vy = 0;
     }
     const a = p.avatar;
-    a.root.position.copy(pos);
+    // the body glides over small steps instead of popping up and down them
+    const dy = pos.y - a.root.position.y;
+    a.root.position.set(pos.x, Math.abs(dy) < 0.3 ? a.root.position.y + dy * (1 - Math.exp(-dt * 22)) : pos.y, pos.z);
     a.root.quaternion.setFromAxisAngle(UP, p.yaw + Math.PI);
     a.setMoving(pos.y - ground < 0.02 ? speed : 0);
   }
@@ -1110,13 +1140,26 @@ export class Room {
       cam.quaternion.setFromEuler(new THREE.Euler(p.pitch, p.yaw, 0, "YXZ"));
       return;
     }
-    // over the shoulder
+    // over the shoulder: turning follows the mouse at once; following your body is smoothed; something coming
+    // between you and the camera pulls it in at once, and it eases back out afterwards
     const target = a.position.clone().add(new THREE.Vector3(0, BODY_H * 0.95, 0));
+    const f = this.camFollow;
+    if (!this.camFollowSet || f.distanceTo(target) > 2) f.copy(target);
+    else f.lerp(target, 1 - Math.exp(-dt * 20));
+    this.camFollowSet = true;
     const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
-    const want = target.clone().addScaledVector(look, -1.4).addScaledVector(right, 0.26).add(new THREE.Vector3(0, 0.22, 0));
-    cam.position.lerp(clipCamera(target, want), Math.min(1, dt * 14));
-    cam.lookAt(target.clone().addScaledVector(look, 3).addScaledVector(right, 0.26));
+    const want = f.clone().addScaledVector(look, -1.4).addScaledVector(right, 0.26).add(new THREE.Vector3(0, 0.22, 0));
+    const clipped = clipCamera(f, want);
+    const full = want.distanceTo(f);
+    const d = clipped.distanceTo(f);
+    this.camDist = d < this.camDist ? d : this.camDist + (d - this.camDist) * (1 - Math.exp(-dt * 6));
+    cam.position.copy(f).addScaledVector(clipped.sub(f).normalize(), Math.min(this.camDist, full));
+    cam.lookAt(f.clone().addScaledVector(look, 3).addScaledVector(right, 0.26));
   }
+
+  private camFollow = new THREE.Vector3();
+  private camFollowSet = false;
+  private camDist = 1.4;
 
   private perchEye() {
     const p = this.play!;
@@ -1129,7 +1172,7 @@ export class Room {
     const p = this.play;
     if (!p) return;
     const s: PlayStatus = { view: p.view, locked: this.isLocked(), perched: !!p.perch, hopping: !!p.hop, climbing: !!p.climb, aim };
-    const key = `${s.view}|${s.locked}|${s.perched}|${s.hopping}|${s.climbing}|${aim ? `${aim.patch}:${aim.cell}:${aim.dist <= REACH}` : "-"}`;
+    const key = `${s.view}|${s.locked}|${s.perched}|${s.hopping}|${s.climbing}|${aim ? aim.dist <= REACH : "-"}`;
     if (!force && key === this.lastStatus) return;
     this.lastStatus = key;
     this.onPlayStatus?.(s);
