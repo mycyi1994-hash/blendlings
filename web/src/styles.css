@@ -1130,6 +1130,7 @@ kbd.key {
 }
 .scan-chips i {
   font-style: normal;
+  white-space: nowrap;
   font-size: 13px;
   border-radius: 99px;
   padding: 2px 8px;
@@ -1510,6 +1511,29 @@ kbd.key {
   .seekbar .btn {
     padding: 10px 12px;
     font-size: 15px;
+  }
+  /* after a scan the area chips get a row of their own above the balls and Fire (up to four after a second
+     scan), and the stick moves up out of their way */
+  .seekbar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .seekbar .btn.scan.done {
+    flex: 1 0 100%;
+    padding: 6px 8px;
+  }
+  .seekbar .btn.scan.done > .icon {
+    display: none;
+  }
+  .scan-chips {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .scan-chips i {
+    font-size: 12px;
+  }
+  .app:has(.btn.scan.done) .stick {
+    bottom: 150px;
   }
   .balls {
     padding: 8px 10px;
@@ -1942,5 +1966,15 @@ kbd.key {
     bottom: calc(100% + 10px);
     width: auto;
     max-width: none;
+  }
+}
+
+/* the smallest phones: Fire drops its price tag so scan, balls and Fire share one row */
+@media (max-width: 380px) {
+  .seekbar {
+    gap: 6px;
+  }
+  .seekbar .btn.fire .cost {
+    display: none;
   }
 }

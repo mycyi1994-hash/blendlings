@@ -42,7 +42,8 @@ the chain sees*: "This is all anyone else gets."
 **1:10 – 2:10 · Seek (wallet B)**
 
 "Now I'm a seeker, with five paint balls." Open the map (M), tap two areas, Scan. "The contract counts who is hiding
-there without seeing anyone, and only I can read the answer: one in the living room, none in the kitchen." Walk over,
+there without seeing anyone, and only I can read the answer: one in the living room, none in the kitchen." (Both
+empty? Press **Scan two more areas**, 10 more seeds.) Walk over,
 climb something for a better angle, and aim at the floor. "The white square is what a ball covers: anyone in it is
 found, however well they painted. The red one is how far a sloppy painter is found." Spread five balls so the squares
 cover the room. "My throws are encrypted too. Nobody learns where I aimed." Fire.

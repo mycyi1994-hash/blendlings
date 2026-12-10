@@ -72,6 +72,7 @@ export default function App() {
   const [mapOpen, setMapOpen] = useState(false);
   const [scanPick, setScanPick] = useState<number[]>([]);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
+  const [rescan, setRescan] = useState(false);
   const [shots, setShots] = useState<Throw[]>([]);
   const [result, setResult] = useState<{ kinds: Kind[]; r: SeekResult } | null>(null);
   const [me, setMe] = useState<{ x: number; y: number; z: number; yaw: number } | null>(null);
@@ -259,6 +260,7 @@ export default function App() {
     setShots([]);
     setScanPick([]);
     setScanResult(null);
+    setRescan(false);
     setDeadline(Date.now() + SEEK_SECONDS * 1000 * TIME_SCALE);
     setScreen("seek");
     setDrawer(false);
@@ -297,8 +299,9 @@ export default function App() {
     if (!scanPick.length) return;
     try {
       const counts = await actions.scan(scanPick);
-      setScanResult({ zones: scanPick, counts });
+      setScanResult((prev) => (prev ? { zones: [...prev.zones, ...scanPick], counts: [...prev.counts, ...counts] } : { zones: scanPick, counts }));
       setScanPick([]);
+      setRescan(false);
       if (counts.some((c) => c > 0)) sfx.rustle();
       else sfx.miss();
     } catch {
@@ -594,7 +597,7 @@ export default function App() {
               <span className="scan-chips">
                 {scanResult.zones.map((z, k) => (
                   <i key={z} className={scanResult.counts[k] ? "warm" : "cold"}>
-                    {ZONE_NAMES[z].split(" ")[0]} {scanResult.counts[k]}
+                    {chipName(ZONE_NAMES[z])} {scanResult.counts[k]}
                   </i>
                 ))}
               </span>
@@ -637,8 +640,10 @@ export default function App() {
           me={me}
           busy={!!busy}
           seeds={view.seeds}
+          rescan={rescan}
+          onRescan={() => setRescan(true)}
           onZone={(z) => {
-            if (scanResult) return;
+            if (scanResult && (!rescan || scanResult.zones.includes(z))) return;
             setScanPick(scanPick.includes(z) ? scanPick.filter((x) => x !== z) : [...scanPick, z].slice(-SCAN_ZONES));
             sfx.mark();
           }}
@@ -935,6 +940,10 @@ function Drawer({ view, cipher, setCipher, onClose }: { view: View; cipher: bool
 
 // ------------------------------------------------------------------ seek: map and scan
 
+/** One short word per area for the scan chips: "Street west" and "Street east" must not both read "Street". */
+const CHIP_NAMES: Record<string, string> = { "Street west": "St. W", "Street east": "St. E", "Corner shop": "Shop", "Wine cellar": "Cellar", "Kids' room": "Kids", "Neighbours' house": "Next door" };
+const chipName = (name: string) => CHIP_NAMES[name] ?? name.split(" ")[0];
+
 function ScanSheet(p: {
   picked: number[];
   result: ScanResult | null;
@@ -942,31 +951,40 @@ function ScanSheet(p: {
   me: { x: number; z: number; yaw: number } | null;
   busy: boolean;
   seeds: number;
+  rescan: boolean;
+  onRescan: () => void;
   onZone: (z: number) => void;
   onScan: () => void;
   onClose: () => void;
 }) {
+  const picking = !p.result || p.rescan;
+  const short = p.seeds < SCAN_COST + SEEK_COST;
   return (
     <div className="modal soft" onClick={p.onClose}>
       <div className="sheet map-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <h3>
-            <Icon name="radar" /> {p.result ? "Scan result" : "Scan two areas"}
+            <Icon name="radar" /> {picking ? (p.result ? "Scan two more areas" : "Scan two areas") : "Scan result"}
           </h3>
           <button className="round small" onClick={p.onClose} aria-label="Close map">
             <Icon name="close" size={18} />
           </button>
         </div>
-        <RoomMap picked={p.picked} result={p.result} notes={p.notes} me={p.me} onZone={p.result ? undefined : p.onZone} />
-        {!p.result && (
-          <>
-            <button className="btn big scan-go" disabled={p.busy || !p.picked.length || p.seeds < SCAN_COST + SEEK_COST} onClick={p.onScan}>
-              <Icon name="radar" /> {p.picked.length ? `Scan ${p.picked.map((z) => ZONE_NAMES[z]).join(" + ")}` : "Tap two areas"}
-              <span className="cost">
-                <Icon name="seed" size={15} /> {SCAN_COST}
-              </span>
-            </button>
-          </>
+        <RoomMap picked={p.picked} result={p.result} notes={p.notes} me={p.me} onZone={picking ? p.onZone : undefined} />
+        {picking ? (
+          <button className="btn big scan-go" disabled={p.busy || !p.picked.length || short} onClick={p.onScan}>
+            <Icon name="radar" /> {p.picked.length ? `Scan ${p.picked.map((z) => ZONE_NAMES[z]).join(" + ")}` : p.result ? "Tap two more areas" : "Tap two areas"}
+            <span className="cost">
+              <Icon name="seed" size={15} /> {SCAN_COST}
+            </span>
+          </button>
+        ) : (
+          <button className="btn big ghost scan-go" disabled={p.busy || short} onClick={p.onRescan} title={short ? "Not enough seeds left to scan and still fire" : undefined}>
+            <Icon name="radar" /> Scan two more areas
+            <span className="cost">
+              <Icon name="seed" size={15} /> {SCAN_COST}
+            </span>
+          </button>
         )}
       </div>
     </div>

@@ -89,7 +89,7 @@ climb it (let go to hang, S to drop), **V** to switch between first and third pe
 **Seek (120 s): scan → throw → fire.**
 1. **Scan** two of the 14 areas on the top-down map (M, 10 seeds). The contract counts, under encryption, how many
    Blendlings hide in each, and only you can decrypt the numbers. Nobody learns which areas you scanned. Scanned
-   floors glow warm or cold.
+   floors glow warm or cold. Both empty? **Scan two more** for another 10 seeds, as often as your seeds allow.
 2. **Throw** up to five paint balls by clicking anything: a floor, a rug, a wall, the top of a table. A ball lands
    where it hits (on the same 0.5 m grid). Climb furniture for a better angle (E hops onto the top you aim at).
 3. **Fire** (25 seeds) to send all five, encrypted. A hider is caught when a ball lands inside its catch box, a square
@@ -117,8 +117,8 @@ The timer pauses while the chain is working, so waiting for a block never costs 
   you are, part by part. Two-tone places (the floor by a wall, a sofa seat in front of its back rest) take more work
   than the middle of a lawn but are where seekers look last. Busy areas get scanned and shot at; quiet corners pay less
   but last longer. The longer you stay, the bigger your bounty.
-- **Seekers:** spend seeds on information or on shots. Scan two areas, then commit five shots where the numbers say,
-  or skip the scan and gamble. Every miss pays your rivals.
+- **Seekers:** spend seeds on information or on shots. Scan two areas (and two more if both come back empty), then
+  commit five shots where the numbers say, or skip the scan and gamble. Every scan and every miss pays your rivals.
 
 ## What stays secret
 
