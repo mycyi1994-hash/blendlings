@@ -1048,7 +1048,7 @@ function Help({ onClose }: { onClose: () => void }) {
           <div>
             <img src={img("pose-crouch.png")} alt="" />
             <b>Seek</b>
-            <p>Scan two areas, throw up to five paint balls anywhere, fire. Better paint means they must land closer.</p>
+            <p>Scan two areas, throw up to five paint balls anywhere, fire. A ball finds anyone in the white square round it; sloppy painters as far as the red one.</p>
           </div>
         </div>
         <p className="muted small">

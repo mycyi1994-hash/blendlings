@@ -4,7 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { GRID, GRID_MAP, IS_ATELIER, LEVEL, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, hidePosAt, paintHsl, tileRect, worldX, worldZ, type Look, type Patch, type V3 } from "../game/room.ts";
+import { BASE_RADIUS, GRID, GRID_MAP, IS_ATELIER, LEVEL, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, WORST, ZONE_OF, catchRadius, hidePosAt, paintHsl, shotPosAt, tileRect, worldX, worldZ, type Look, type Patch, type V3 } from "../game/room.ts";
 import { Avatar, BODY_H, NEUTRAL_LOOK, loadAvatarModel } from "./avatar.ts";
 import { buildHouse } from "./house.ts";
 import { loadSurfaceMaps, paintTexture, surfaceMaterial } from "./paint.ts";
@@ -205,7 +205,7 @@ export class Room {
   readonly controls: OrbitControls;
   private patchMeshes: THREE.Mesh[] = [];
   /** Your hiding spot's catch box, drawn only on your own screen while you paint. */
-  private catchBox: THREE.LineLoop | null = null;
+  private catchBox: THREE.Object3D | null = null;
   /** The House: invisible boxes that stop shots (walls, furniture). */
   private blockers: THREE.Object3D | null = null;
   /** Built-in stand-ins (shell and furniture) replaced once the Blender models load. */
@@ -216,6 +216,12 @@ export class Room {
   private clock = new THREE.Clock();
   private animations: ((t: number, dt: number) => boolean)[] = [];
   private hoverMarker: THREE.Mesh;
+  /** Seeking: two squares round where a ball would land. Whoever hides inside the small one is found however well
+   *  they painted; the big one finds only sloppy painters (a hider's catch box grows with bad paint). */
+  private reach = [reachSquare(BASE_RADIUS, 0xffffff, 0.85, 0.12), reachSquare(catchRadius(WORST), 0xff5d73, 0.55, 0)];
+  private throwId = 0;
+  private throws: number[] = [];
+  private dropped = new Set<number>();
   private markers = new THREE.Group();
   private actors = new THREE.Group();
   private avatars = new Set<Avatar>();
@@ -264,6 +270,10 @@ export class Room {
     this.hoverMarker.renderOrder = 10;
     this.hoverMarker.visible = false;
     this.scene.add(this.hoverMarker);
+    for (const q of this.reach) {
+      q.visible = false;
+      this.scene.add(q);
+    }
 
     const el = this.renderer.domElement;
     let down: { x: number; y: number; moved: boolean; id: number } | null = null;
@@ -765,6 +775,7 @@ export class Room {
     this.avatars.delete(this.play.avatar);
     this.play = null;
     this.hoverMarker.visible = false;
+    for (const q of this.reach) q.visible = false;
     this.setCatchBox(null);
     if (this.isLocked()) document.exitPointerLock();
     // hand the camera back to the orbit view where we stand
@@ -1049,16 +1060,15 @@ export class Room {
     this.catchBox?.removeFromParent();
     this.catchBox = null;
     if (!box) return;
-    const x0 = worldX(GRID_MAP, box.gx - box.radius) - GRID / 2;
-    const x1 = worldX(GRID_MAP, box.gx + box.radius) + GRID / 2;
-    const z0 = worldZ(GRID_MAP, box.gz - box.radius) - GRID / 2;
-    const z1 = worldZ(GRID_MAP, box.gz + box.radius) + GRID / 2;
-    this.catchBox = dashedRect(x0, x1, z0, z1, box.y + 0.04, 0xff5d73);
+    this.catchBox = reachSquare(box.radius, 0xff5d73, 0.8, 0.07);
+    this.catchBox.position.set(worldX(GRID_MAP, box.gx), box.y + 0.04, worldZ(GRID_MAP, box.gz));
     this.scene.add(this.catchBox);
   }
 
   /** A paint ball from your Blendling to a point; it stays as a pending splat until the shots are settled. */
   throwAt(at: V3, normal: V3, label: number) {
+    const id = ++this.throwId;
+    this.throws.push(id);
     const p = this.play;
     const target = v3(at).addScaledVector(v3(normal), 0.03);
     const from = p ? (p.view === "first" ? this.camera.position.clone().add(new THREE.Vector3(0, -0.12, 0)) : this.chest().add(new THREE.Vector3(0, 0.15, 0))) : this.camera.position.clone();
@@ -1071,25 +1081,31 @@ export class Room {
       const k = Math.min(1, (performance.now() - start) / dur);
       ball.position.lerpVectors(from, target, k);
       ball.position.y += Math.sin(k * Math.PI) * Math.min(0.5, from.distanceTo(target) * 0.08);
-      if (k < 1) return true;
+      if (k < 1 && !this.dropped.has(id)) return true;
       ball.removeFromParent();
+      if (this.dropped.has(id)) return false; // undone in flight
       const blob = new THREE.Mesh(splatGeometry(), new THREE.MeshStandardMaterial({ color: 0xfff1cf, roughness: 0.4, transparent: true, opacity: 0.92, depthWrite: false }));
       this.orientMarker(blob, at, normal, 0.02, SPLAT);
-      blob.userData.pending = true;
-      this.markers.add(blob);
       const tag = labelSprite(String(label), "#1d2b24", "rgba(255,241,207,0.95)");
       tag.position.copy(v3(at).addScaledVector(v3(normal), 0.2));
       tag.scale.setScalar(0.22);
-      tag.userData.pending = true;
-      this.markers.add(tag);
+      // the sure-catch square stays with each pending ball, so you can see which floor your balls already cover
+      const sq = reachSquare(BASE_RADIUS, 0xfff1cf, 0.75, 0.1);
+      placeReach([sq], at);
+      for (const o of [blob, tag, sq]) {
+        o.userData.pending = id;
+        this.markers.add(o);
+      }
       return false;
     });
   }
 
   /** Removes the last pending splat (undo). */
   dropLastThrow() {
-    const pending = this.markers.children.filter((m) => m.userData.pending);
-    pending.slice(-2).forEach((m) => m.removeFromParent());
+    const id = this.throws.pop();
+    if (id === undefined) return;
+    this.dropped.add(id);
+    this.markers.children.filter((m) => m.userData.pending === id).forEach((m) => m.removeFromParent());
   }
 
   private tickPlay(dt: number) {
@@ -1119,8 +1135,10 @@ export class Room {
         this.orientMarker(this.hoverMarker, aim.point, aim.normal, 0.02, 0.5);
         m.color.setHex(0xff5d73);
         m.opacity = 0.9;
+        placeReach(this.reach, aim.point);
       }
       this.hoverMarker.visible = !!aim && !p.hop;
+      for (const q of this.reach) q.visible = this.hoverMarker.visible;
       this.status(false, aim, null);
       return;
     }
@@ -1406,6 +1424,8 @@ export class Room {
 
   clearMarkers() {
     this.markers.clear();
+    for (const id of this.throws) this.dropped.add(id); // a ball still in flight lands nowhere
+    this.throws = [];
   }
 
   /** Tints the hideable surfaces of zones (zone -> colour), e.g. scan selection and scan results. */
@@ -1544,6 +1564,31 @@ export class Room {
     this.markers.visible = !on;
     this.notes.visible = !on;
   }
+}
+
+/** The square of a catch box with this radius (in grid steps), flat and centred on its own origin, seen through
+ *  everything: a band round the edge and a faint fill. See placeReach. */
+function reachSquare(radius: number, color: number, opacity: number, fill = 0.08) {
+  const h = (radius + 0.5) * GRID;
+  const band = 0.07;
+  const outer = new THREE.Shape([new THREE.Vector2(-h, -h), new THREE.Vector2(h, -h), new THREE.Vector2(h, h), new THREE.Vector2(-h, h)]);
+  outer.holes.push(new THREE.Path([new THREE.Vector2(-h + band, -h + band), new THREE.Vector2(-h + band, h - band), new THREE.Vector2(h - band, h - band), new THREE.Vector2(h - band, -h + band)]));
+  const flat = (geo: THREE.BufferGeometry, o: number) => {
+    geo.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: o, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+    m.renderOrder = 8;
+    return m;
+  };
+  const g = new THREE.Group();
+  g.add(flat(new THREE.ShapeGeometry(outer), opacity));
+  if (fill > 0) g.add(flat(new THREE.PlaneGeometry(2 * h - 2 * band, 2 * h - 2 * band), fill));
+  return g;
+}
+
+/** Centres reach squares on the grid step a ball landing at this point counts as. */
+function placeReach(squares: THREE.Object3D[], at: V3) {
+  const s = shotPosAt(at[0], at[1], at[2]);
+  for (const q of squares) q.position.set(worldX(GRID_MAP, s.gx), at[1] + 0.05, worldZ(GRID_MAP, s.gz));
 }
 
 /** A dashed outline on the floor, seen through everything (catch boxes, rustle squares). */
