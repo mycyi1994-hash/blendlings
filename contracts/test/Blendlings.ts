@@ -45,7 +45,7 @@ describe("Blendlings", function () {
     const t = [0, 1, 2, 3].map((k) => targetOf(patch, k));
     return { paints: t.map((x) => x.color), patterns: t.map((x) => x.pattern), pose };
   };
-  const twoTone = () => [...Array(64).keys()].filter((p) => surface(p).color !== backdrop(p).color);
+  const twoTone = () => [...Array(128).keys()].filter((p) => surface(p).color !== backdrop(p).color);
 
   before(async function () {
     [, hider, seeker, carol] = await ethers.getSigners();
@@ -90,15 +90,22 @@ describe("Blendlings", function () {
     return Number(await fhevm.userDecryptEuint(FhevmType.euint8, sk.rustles, addr, signer));
   }
 
+  /** Slip away once the minimum hiding time has passed. */
+  async function slip(signer: HardhatEthersSigner) {
+    await time.increase(120);
+    await (await game.connect(signer).slipAway()).wait();
+  }
+
   async function myRadius(signer: HardhatEthersSigner, slot = 0) {
     const s = await game.getSlot(slot);
     return Number(await fhevm.userDecryptEuint(FhevmType.euint8, s.radius, addr, signer));
   }
 
-  describe("room", function () {
-    it("has 64 spots, each with a surface and a backdrop, and many two-tone spots", async function () {
-      expect(spots.length).to.eq(4 * 64);
-      for (let p = 0; p < 64; p++) expect([surface(p).pattern, backdrop(p).pattern].every((x) => x < 3)).to.eq(true);
+  describe("the house", function () {
+    it("has 128 spots, each with a surface and a backdrop, and many two-tone spots", async function () {
+      expect(spots.length).to.eq(4 * 128);
+      expect(await game.PATCHES()).to.eq(128);
+      for (let p = 0; p < 128; p++) expect([surface(p).pattern, backdrop(p).pattern].every((x) => x < 3)).to.eq(true);
       expect(twoTone().length).to.be.greaterThan(15);
     });
   });
@@ -110,10 +117,12 @@ describe("Blendlings", function () {
     });
 
     it("judges the legs against the surface and the upper body against the backdrop", async function () {
-      const p = twoTone()[0];
+      const p = twoTone()
+        .map((q) => ({ q, r: radiusOf(q, flat(surface(q).color, surface(q).pattern)) }))
+        .sort((a, b) => b.r - a.r)[0].q;
       await hide(hider, p, 5, perfect(p));
       expect(await myRadius(hider)).to.eq(1);
-      await (await game.connect(hider).slipAway()).wait();
+      await slip(hider);
       // painted all over like the surface: the upper body stands out against the backdrop
       const s = surface(p);
       const allSurface = flat(s.color, s.pattern);
@@ -127,7 +136,7 @@ describe("Blendlings", function () {
       look.paints[3] = (look.paints[3] & ~7) | Math.min(7, (look.paints[3] & 7) + 1); // legs one shade off
       await hide(hider, 30, 5, look);
       expect(await myRadius(hider)).to.eq(1);
-      await (await game.connect(hider).slipAway()).wait();
+      await slip(hider);
       look.paints[0] = ((((look.paints[0] >> 3) + 3) % 32) << 3) | (look.paints[0] & 7); // head three hues off
       await hide(hider, 30, 5, look);
       expect(await myRadius(hider)).to.eq(2);
@@ -136,7 +145,7 @@ describe("Blendlings", function () {
     it("computes the radius under encryption exactly like the client rules", async function () {
       let seed = 7;
       const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n);
-      const patches = [0, 5, 17, 30, 31, 38, 46, 52, 63];
+      const patches = [0, 5, 17, 30, 63, 64, 77, 96, 111, 127];
       for (const patch of patches) {
         const base = perfect(patch);
         // near misses and outright mistakes on random parts
@@ -147,7 +156,7 @@ describe("Blendlings", function () {
         };
         await hide(hider, patch, rnd(16), look);
         expect(await myRadius(hider), `patch ${patch} look ${JSON.stringify(look)}`).to.eq(radiusOf(patch, look));
-        await (await game.connect(hider).slipAway()).wait();
+        await slip(hider);
       }
     });
 
@@ -165,7 +174,7 @@ describe("Blendlings", function () {
     it("wraps out-of-range spots and never matches an unknown pattern", async function () {
       const look = perfect(3);
       look.patterns = [3, 3, 3, 3];
-      await hide(hider, 64 + 3, 16 + 2, look);
+      await hide(hider, 128 + 3, 16 + 2, look);
       const s = await game.getSlot(0);
       expect(await fhevm.userDecryptEuint(FhevmType.euint8, s.look[0], addr, hider)).to.eq(3n);
       expect(await fhevm.userDecryptEuint(FhevmType.euint8, s.look[1], addr, hider)).to.eq(2n);
@@ -213,14 +222,12 @@ describe("Blendlings", function () {
       await expect(resolve(s.id)).to.emit(game, "Caught");
     });
 
-    it("a hider under furniture is caught by any shot on that patch", async function () {
-      // patch 14 is floor partly under the couch: BLOCKED[14] = 4080
-      const covered = [...Array(16).keys()].find((c) => (4080 >> c) & 1)!;
-      await hide(hider, 14, covered, perfect(14));
+    it("finds hiders on the last spots of the house too (the 7-bit lookup)", async function () {
+      await hide(hider, 127, 6, perfect(127));
       expect(await myRadius(hider)).to.eq(1);
-      const far = [...Array(16).keys()].find((c) => Math.max(Math.abs((c >> 2) - (covered >> 2)), Math.abs((c & 3) - (covered & 3))) >= 2)!;
-      const s = await seek(seeker, [{ patch: 14, cell: far }]);
-      await expect(resolve(s.id)).to.emit(game, "Caught");
+      await hide(carol, 100, 9, perfect(100));
+      const s = await seek(seeker, [{ patch: 127, cell: 6 }, { patch: 100, cell: 10 }]);
+      await expect(resolve(s.id)).to.emit(game, "SeekResolved").withArgs(s.id, 0b11);
     });
 
     it("a shot on another patch neither catches nor rustles", async function () {
@@ -296,14 +303,14 @@ describe("Blendlings", function () {
 
   describe("scanning", function () {
     let zoneOf: (patch: number) => number;
+    let ranges: [number, number][];
     before(async function () {
-      const masks: bigint[] = [];
-      // ZONE_MASK is private: read the zones from the room module the contract constants are generated from
+      // ZONE_RANGE is private: read the areas from the level module the contract constants are generated from
       const path = await import("path");
       const esm = new Function("p", "return import(p)") as (p: string) => Promise<any>;
       const room = await esm("file://" + path.resolve(__dirname, "../../web/src/game/room.ts"));
-      for (const m of room.ZONE_MASKS) masks.push(m);
-      zoneOf = (patch) => masks.findIndex((m) => ((m >> BigInt(patch)) & 1n) === 1n);
+      ranges = room.ZONE_RANGES;
+      zoneOf = (patch) => ranges.findIndex(([a, b]) => patch >= a && patch < b);
     });
 
     async function scan(signer: HardhatEthersSigner, a: number, b: number) {
@@ -318,17 +325,23 @@ describe("Blendlings", function () {
     it("privately counts the hiders in two zones", async function () {
       const [, , , , d] = await ethers.getSigners();
       await (await game.connect(d).join()).wait();
-      await hide(hider, 31, 0, flat(0, 0)); // couch seat
-      await hide(carol, 32, 0, flat(0, 0)); // couch seat
-      await hide(d, 52, 0, flat(0, 0)); // armchair seat
-      const z1 = zoneOf(31);
-      const z2 = zoneOf(52);
-      expect(zoneOf(32)).to.eq(z1);
+      // two in the first area of the first and the last spot, one in the basement
+      const [a0, a1] = ranges[0];
+      const basement = ranges[12][0];
+      await hide(hider, a0, 0, flat(0, 0));
+      await hide(carol, a1 - 1, 0, flat(0, 0));
+      await hide(d, basement, 0, flat(0, 0));
+      const z1 = zoneOf(a0);
+      const z2 = zoneOf(basement);
+      expect(zoneOf(a1 - 1)).to.eq(z1);
+      expect(zoneOf(a1)).to.not.eq(z1);
       const r = await scan(seeker, z1, z2);
       expect([r.a, r.b]).to.deep.eq([2, 1]);
-      const empty = [0, 1, 2, 3, 4, 5].find((z) => z !== z1 && z !== z2)!;
-      const r2 = await scan(seeker, empty, 9);
+      // an empty area, and area numbers that do not exist, count nobody
+      const r2 = await scan(seeker, 5, 14);
       expect([r2.a, r2.b]).to.deep.eq([0, 0]);
+      const r3 = await scan(seeker, 15, 200);
+      expect([r3.a, r3.b]).to.deep.eq([0, 0]);
       await expect(fhevm.userDecryptEuint(FhevmType.euint8, r.sc.countA, addr, carol)).to.be.rejected;
       await expect(fhevm.publicDecrypt([r.sc.countA])).to.be.rejected;
     });
@@ -337,7 +350,7 @@ describe("Blendlings", function () {
       await hide(hider, 31, 0, flat(0, 0));
       await hide(seeker, 32, 0, flat(0, 0));
       const r = await scan(seeker, zoneOf(31), zoneOf(32));
-      expect([r.a, r.b]).to.deep.eq([1, 1].map((_, i) => (i === 0 ? 1 : zoneOf(32) === zoneOf(31) ? 1 : 0)));
+      expect([r.a, r.b]).to.deep.eq([1, zoneOf(32) === zoneOf(31) ? 1 : 0]);
       expect((await game.getPlayer(seeker.address)).seeds).to.eq(300n - 40n - 10n);
       expect((await game.getSlot(0)).bounty).to.eq(50n);
       const hcu = fhevm.computeTransactionHCU(r.receipt);
@@ -358,9 +371,20 @@ describe("Blendlings", function () {
       await expect(game.connect(hider).slipAway()).to.be.revertedWithCustomError(game, "SeeksPending");
       await resolve(s.id);
       const slot = await game.getSlot(0);
+      await time.increase(120);
       await expect(game.connect(hider).slipAway()).to.emit(game, "SlippedAway").withArgs(hider.address, 0, 65n);
       expect((await game.getPlayer(hider.address)).escapes).to.eq(1);
       await expect(fhevm.publicDecrypt([slot.look[0]])).to.be.rejected;
+    });
+
+    it("only counts as an escape after the minimum hiding time", async function () {
+      await hide(hider, 8, 8, flat(0, 0));
+      expect(await game.MIN_HIDE()).to.eq(120n);
+      await expect(game.connect(hider).slipAway()).to.be.revertedWithCustomError(game, "TooSoon");
+      await time.increase(100);
+      await expect(game.connect(hider).slipAway()).to.be.revertedWithCustomError(game, "TooSoon");
+      await time.increase(20);
+      await expect(game.connect(hider).slipAway()).to.emit(game, "SlippedAway");
     });
 
     it("lets anyone cancel a stale seek", async function () {

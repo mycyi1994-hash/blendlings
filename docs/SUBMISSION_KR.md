@@ -6,19 +6,21 @@
 
 ## 게임 한 줄 요약
 
-눈코입 없는 매끈하고 통통한 마네킹(Blendling)이 되어 1인칭/3인칭(V키)으로 3D 방을 걸어다니다가, 아무 면에나 달라붙어서
+눈코입 없는 매끈하고 통통한 마네킹(Blendling)이 되어 1인칭/3인칭(V키)으로 집과 마당을 걸어다니다가(벽 타기 가능), 아무 면에나 달라붙어서
 머리·몸통·팔·다리를 부위별로 칠하고 포즈를 잡아 숨는 숨바꼭질. 다리는 밟고 있는 면, 나머지는 등 뒤 배경과 맞춰야 함.
 숨기 120초, 찾기 120초에 물감공 5발. 숨은 위치, 부위별 색, 포즈, 던진 위치는 전부 암호화되고,
 위장을 얼마나 잘했는지(가장 못 칠한 부위 기준)도 컨트랙트가 암호화된 채로 계산함. 포즈는 보이기만 하고 판정에 안 들어감.
 
 ## 이미 된 것
 
-- 컨트랙트 `contracts/contracts/Blendlings.sol`: 테스트 25개 통과(FHEVM mock). Sepolia 연산 한도(HCU) 안인 것도 측정함
-  - 숨기(4부위) 1,670만 / 한도 2,000만 (깊이 200만 / 한도 500만)
-  - 6명에게 5발 판정 1,120만
-- 3D 웹게임 `web/`: Three.js 방(숨을 면 64개), 1인칭/3인칭 이동(WASD·마우스·점프·V), 면에 달라붙기, 부위별 칠하기와 포즈, 물감공 던지기, 120초 타이머, 잡힌 캐릭터 공개(포즈 그대로 튀어나와 손 흔듦), 모바일 조이스틱
+- 컨트랙트 v2 `contracts/contracts/Blendlings.sol`: 테스트 26개 + 웹 Sepolia 로직 테스트 3개 통과(FHEVM mock). Sepolia 연산 한도(HCU) 안인 것도 측정함
+  - 숨기(4부위) 1,600만 / 한도 2,000만 (깊이 200만 / 한도 500만)
+  - 6명에게 5발 판정 1,120만, 구역 스캔 330만
+  - v2에서 바뀐 것: Sepolia 맵이 방 하나(64자리) → 집·지하실·마당(14구역, 128자리). 숨고 2분이 지나야 빠져나갈 수 있음(수수료만 받고 바로 나가는 것 방지)
+  - 왜 128자리인가: 암호화된 번호로 공개 표를 찾을 때 자리 N개면 선택 연산 N−1번(각 55k HCU)이 들어서, 한 트랜잭션에 128자리가 한계. 연습 모드의 전체 맵(372자리)은 Sepolia 한도를 넘음
+- 3D 웹게임 `web/`: Sepolia는 집·지하실·마당(숨을 면 128개, 14구역), 연습은 이웃집·수영장·길·지하도·공원까지(372개, 22구역). 1인칭/3인칭 이동(WASD·마우스·점프·벽 타기·V), 면에 달라붙기, 부위별 칠하기와 포즈, 물감공 던지기, 120초 타이머, 잡힌 캐릭터 공개(포즈 그대로 튀어나와 손 흔듦), 모바일 조이스틱
 - 위장 표현: 캐릭터는 눈코입 없는 매끈한 무광. 자리를 잡으면 몸이 그 면의 빛을 그대로 받아서(다리는 밟은 면, 나머지는 배경) 제대로 칠하면 진짜 사라져 보임. 보이는 효과일 뿐 판정과는 무관
-- 연습 모드: 지갑 없이 봇과 플레이. 엔진 테스트 13개 통과(방 데이터와 컨트랙트 상수 일치 검사 포함)
+- 연습 모드: 지갑 없이 봇과 플레이. 웹 테스트 25개 통과(엔진 12개, 맵 13개: 맵과 컨트랙트 상수 일치, 모든 구역에 걸어 들어갈 수 있는지, 모든 자리에 손이 닿는지)
 - Sepolia 모드: 지갑 연결, 암호화 입력, 내 정보 복호화, 결과 증명 검증 코드. 웹의 Sepolia 로직(live.ts)을 FHEVM mock에 연결해서 한 판 전체(숨기→부스럭→잡기→공개 복원→빠져나가기)를 자동 테스트로 통과시킴. 실제 relayer·지갑 연결 부분만 미검증
 - README(영문, 심사 기준 대응표), 데모 대본, 스크린샷
 - 재미 개선: 술래 스캔(구역 2곳의 숨은 수를 암호화된 채 세고 본인만 확인), 슬라이더로 눈대중 칠하기(256색, 벽색이 슬라이더 칸에 딱 맞지 않음), 3단계 단순 UI
@@ -27,8 +29,8 @@
 ## 네가 해야 할 것
 
 1. ~~별도 공개 저장소로 옮기기~~ 완료: https://github.com/mycyi1994-hash/blendlings (Vercel은 이 저장소, Root Directory `web`)
-2. ~~Sepolia 배포~~ 완료: `0x49807417FcebfB90E59933f0C44e4F1eDf96444c` (블록 12307359). 소스 검증은 아래 "Etherscan 소스 검증" 참고.
-   (다시 배포할 때:) 가장 쉬운 방법: 게임의 `deploy.html` 페이지에서 MetaMask로 버튼 한 번(`LOCAL_KR.md` 참고). 아래는 Hardhat으로 하는 방법. 테스트하려면 지갑 계정 2개 필요.
+2. **Sepolia 다시 배포(v2).** 예전 주소 `0x4980…444c`는 방 하나짜리 v1이라 새 웹과 안 맞아. 게임의 `deploy.html` 페이지에서 지갑으로 버튼 한 번 누르면 돼(`LOCAL_KR.md` 참고). 나온 주소와 블록 번호를 알려주면 README에 넣을게. 소스 검증은 아래 "Etherscan 소스 검증" 참고.
+   아래는 Hardhat으로 하는 방법. 테스트하려면 지갑 계정 2개 필요.
    ```bash
    cd contracts
    npx hardhat vars set MNEMONIC
@@ -39,7 +41,7 @@
    npx hardhat test --network sepolia test/BlendlingsSepolia.ts
    ```
 3. **프런트 설정.** `web/.env`에 `VITE_CONTRACT_ADDRESS`, `VITE_DEPLOY_BLOCK`을 넣고 `npm run build`.
-4. **실제 지갑으로 한 판.** 브라우저 두 개(지갑 두 개)로 숨기, 찾기, 잡기, 빠져나가기를 해봐. 이건 내가 못 해봤어. 에러가 나면 메시지를 그대로 줘.
+4. **실제 지갑으로 한 판.** 브라우저 두 개(지갑 두 개)로 숨기, 찾기, 잡기, 빠져나가기를 해봐. 빠져나가기는 숨고 2분 뒤부터 돼. 이건 내가 못 해봤어. 에러가 나면 메시지를 그대로 줘.
 5. **Vercel 배포.** Root Directory를 `web`으로 지정하면 `vercel.json` 설정이 자동 적용됨. 환경변수 2개만 넣으면 됨.
 6. **방 채워두기.** 심사자가 들어왔을 때 숨은 사람이 있어야 바로 찾기를 할 수 있어. 지갑 몇 개로 미리 숨겨둬.
 7. **3분 영상.** 직접 출연하고 직접 목소리로 해야 해(AI 음성 금지). 대본은 `docs/DEMO_SCRIPT.md`.
@@ -50,7 +52,7 @@
 ## X 게시물 초안
 
 > Blendlings 🎨 hide-and-seek where you paint yourself to vanish, and even the chain can't see you.
-> Walk a 3D room as a chubby mannequin, stick to any surface, paint head, torso, arms and legs to blend in. Seekers get 5 paint balls.
+> Walk a 3D house as a chubby mannequin, climb anything, stick to any surface, paint head, torso, arms and legs to blend in. Seekers get 5 paint balls.
 > Spots, paint, poses and shots are all encrypted; @zama FHEVM scores your camouflage without ever seeing it. Only a catch is revealed, with a proof.
 > Play: [URL] · Code: [REPO] · Video: [VIDEO] #ZamaDeveloperProgram
 
@@ -64,7 +66,7 @@
 
 ## Etherscan 소스 검증 (2분, 선택이지만 추천)
 
-1. https://sepolia.etherscan.io/address/0x49807417FcebfB90E59933f0C44e4F1eDf96444c#code → **Verify and Publish**
+1. https://sepolia.etherscan.io/address/<새 v2 주소>#code → **Verify and Publish**
 2. Compiler Type: **Solidity (Standard-Json-Input)**, Compiler Version: **v0.8.27+commit.40a35a09**, License: **BSD-3-Clause-Clear**
-3. 파일 올리기: 저장소의 `contracts/verify-standard-input.json` (배포된 바이트코드를 만든 컴파일 입력 그대로)
+3. 파일 올리기: 저장소의 `contracts/verify-standard-input.json` (deploy.html이 배포하는 v2 바이트코드를 만든 컴파일 입력 그대로)
 4. Constructor arguments는 비워두고 Verify. 성공하면 Contract 탭에 초록 체크가 생겨요.

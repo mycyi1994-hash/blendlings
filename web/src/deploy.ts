@@ -53,7 +53,7 @@ async function connect(w: Wallet) {
 async function check(address: string) {
   const c = new Contract(address, abi, provider!);
   const [patches, spots] = await Promise.all([c.PATCHES(), c.SPOTS()]);
-  if (Number(patches) !== 64 || (spots as string).length !== 2 + 64 * 8) throw new Error("That address is not a Blendlings contract.");
+  if (Number(patches) !== 128 || (spots as string).length !== 2 + 128 * 8) throw new Error("That address is not a Blendlings contract.");
 }
 
 function done(address: string, block: number) {

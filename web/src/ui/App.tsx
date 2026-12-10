@@ -438,8 +438,8 @@ export default function App() {
         <Title
           mode={mode}
           setMode={(m) => {
-            // Each mode plays its own map (Sepolia: The Atelier the contract knows; Practice: The House), so switching
-            // reloads the page with or without ?live, keeping a shared contract link.
+            // Each mode plays its own map (Sepolia: the house and garden the contract knows; Practice: the whole
+            // neighbourhood), so switching reloads the page with or without ?live, keeping a shared contract link.
             if (m === mode) return;
             const q = new URLSearchParams(location.search);
             if (m === "sepolia") q.set("live", "");
@@ -650,6 +650,14 @@ function Title(props: {
 }) {
   const { view, busy } = props;
   const m = view.mine;
+  // on Sepolia a hider must stay hidden a couple of minutes before slipping away counts
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    if (!m?.escapeAt) return;
+    const t = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(t);
+  }, [m?.escapeAt]);
+  const wait = m?.escapeAt ? Math.max(0, Math.ceil(m.escapeAt + 3 - now)) : 0;
   const g = m ? grade(m.radius) : null;
   const hiding = view.slots.filter(Boolean).length;
   return (
@@ -703,8 +711,8 @@ function Title(props: {
                   <button className="btn ghost" onClick={props.onShowMine}>
                     <Icon name="eye" size={18} /> Show me
                   </button>
-                  <button className="btn" disabled={busy || view.pendingSeeks > 0} onClick={props.onSlip}>
-                    <Icon name="exit" size={18} /> Slip away +{m.bounty}
+                  <button className="btn" disabled={busy || view.pendingSeeks > 0 || wait > 0} onClick={props.onSlip}>
+                    <Icon name="exit" size={18} /> {wait > 0 ? `Slip away in ${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, "0")}` : `Slip away +${m.bounty}`}
                   </button>
                 </div>
                 {view.pendingSeeks > 0 && (
@@ -733,7 +741,6 @@ function Title(props: {
             </button>
           </div>
         )}
-
       </section>
 
       <button className="room-widget" onClick={props.onRoom} aria-label="Room activity">

@@ -531,7 +531,9 @@ export class Room {
 
   private addPatches() {
     const s = this.scene;
-    for (const p of PATCHES) {
+    // the level's spots, then surfaces that are only scenery here (the rest of The House, on Sepolia)
+    for (const p of [...PATCHES, ...(LEVEL.scenery ?? [])]) {
+      const spot = PATCHES[p.id] === p;
       const geo = new THREE.PlaneGeometry(p.hu * 2, p.hv * 2);
       const repeat = Math.max(1, Math.round(Math.max(p.hu, p.hv)));
       const mesh = new THREE.Mesh(geo, surfaceMaterial(paintTexture(p.color, p.pattern, repeat), p.pattern, repeat));
@@ -542,8 +544,10 @@ export class Room {
       mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, vv, n));
       mesh.position.copy(v3(p.center));
       mesh.receiveShadow = true;
-      mesh.userData.patch = p.id;
-      this.patchMeshes.push(mesh);
+      if (spot) {
+        mesh.userData.patch = p.id;
+        this.patchMeshes.push(mesh);
+      } else mesh.userData.decor = true;
       s.add(mesh);
     }
   }

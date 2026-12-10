@@ -1,7 +1,7 @@
 // Sepolia backend: the deployed Blendlings contract through the player's wallet.
 // Pure logic, no browser globals: the browser wiring lives in browser.ts, and contracts/test/LiveGame.ts drives this
 // same class against the FHEVM mock to check every call the website makes.
-import { Contract, type EventLog, type Provider, type Signer } from "ethers";
+import { Contract, Interface, type EventLog, type Provider, type Signer } from "ethers";
 import abi from "./abi.json" with { type: "json" };
 import type { CaughtInfo, FeedItem, Hider, SeekResult, Shot } from "../game/engine.ts";
 import { SHOTS } from "../game/engine.ts";
@@ -15,6 +15,8 @@ export type FheAdapter = {
 };
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+/** Seconds a hider must stay hidden before slipping away counts (the contract's MIN_HIDE). */
+export const MIN_HIDE = 120;
 
 export type Reveal = CaughtInfo;
 
@@ -25,7 +27,8 @@ export type LiveState = {
   catches: number;
   escapes: number;
   best: number;
-  mine: (Hider & { radius: number; bounty: number }) | null;
+  /** escapeAt: unix seconds from when slipping away counts as an escape (the contract's MIN_HIDE). */
+  mine: (Hider & { radius: number; bounty: number; escapeAt: number }) | null;
   slots: ({ owner: string; label: string; bounty: number; mine: boolean } | null)[];
   pendingSeeks: number;
   feed: FeedItem[];
@@ -70,7 +73,7 @@ export class LiveGame {
       const hs = [...s.look, s.radius] as string[];
       const v = lower(await this.fhe.userDecrypt(this.contract, this.account, hs));
       const n = hs.map((h) => Number(v[h.toLowerCase()]));
-      mine = { ...decodeLook(n), radius: n[8], bounty: Number(s.bounty) };
+      mine = { ...decodeLook(n), radius: n[8], bounty: Number(s.bounty), escapeAt: Number(s.hiddenAt) + MIN_HIDE };
     }
     const { feed, reveals, leaders } = await this.history();
     return {
@@ -231,4 +234,39 @@ function lower<T>(r: Record<string, T>): Record<string, T> {
   const out: Record<string, T> = {};
   for (const [k, v] of Object.entries(r)) out[k.toLowerCase()] = v;
   return out;
+}
+
+const FRIENDLY: Record<string, string> = {
+  AlreadyJoined: "You have already joined.",
+  NotJoined: "Join the game first.",
+  NotEnoughSeeds: "Not enough seeds for that.",
+  RefillNotReady: "Your daily seeds are not ready yet.",
+  AlreadyHiding: "You already have a Blendling hiding.",
+  RoomFull: "The house is full right now. Try again in a little while.",
+  NotHiding: "You have no Blendling hiding.",
+  NothingToSeek: "Nobody else is hiding right now.",
+  SeeksPending: "A seek on your Blendling is still being checked. Try again in a minute.",
+  UnknownSeek: "That seek does not exist.",
+  AlreadyResolved: "That seek is already settled.",
+  SeekNotStale: "That seek is still being checked.",
+  BadShots: "Those shots are not valid.",
+  BadLook: "That paint job is not valid.",
+  TooSoon: "Stay hidden a little longer before slipping away.",
+};
+const errors = new Interface(abi);
+
+/** Turns a contract revert into a sentence a player can act on, or null when it is something else. */
+export function friendlyError(e: any): string | null {
+  for (let x = e, i = 0; x && i < 5; x = x.error ?? x.info?.error ?? x.cause, i++) {
+    if (x.revert?.name && FRIENDLY[x.revert.name]) return FRIENDLY[x.revert.name];
+    const data = typeof x.data === "string" ? x.data : typeof x.data?.data === "string" ? x.data.data : null;
+    if (data && data.length >= 10) {
+      try {
+        const name = errors.parseError(data)?.name;
+        if (name && FRIENDLY[name]) return FRIENDLY[name];
+      } catch {}
+    }
+  }
+  if (e?.code === "ACTION_REJECTED" || /user (rejected|denied)/i.test(String(e?.message))) return "You cancelled the transaction in your wallet.";
+  return null;
 }

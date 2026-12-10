@@ -1,8 +1,12 @@
-// The House: level sanity (spots, areas, backdrops), every area and spot reachable on foot from the spawn, and bot
-// balance. Run with the house selected (the module reads BLENDLINGS_LEVEL when it loads).
+// The House, in either version: level sanity (spots, areas, backdrops), every area and spot reachable from the spawn,
+// and bot balance. `house` is the practice map (the whole neighbourhood); `home` is the Sepolia map (the house, its
+// basement and garden), which must also match the constants compiled into the contract.
+// Run: node --experimental-strip-types src/game/house.test.ts [house|home]
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
-process.env.BLENDLINGS_LEVEL = "house";
+const WHICH = process.argv[2] === "home" ? "home" : "house";
+process.env.BLENDLINGS_LEVEL = WHICH;
 const R = await import("./room.ts");
 const E = await import("./engine.ts");
 const { LEVEL, PATCHES, BLOCKED, ZONE_OF, ZONE_NAMES, camoError, catchRadius, perfectLook } = R;
@@ -14,11 +18,12 @@ const it = (name: string, fn: () => void) => {
   console.log(`  ok  ${name}`);
 };
 
-it("the house is the level, with 22 areas (3 underground) and at most 420 spots", () => {
-  assert.equal(LEVEL.id, "house");
-  assert.equal(ZONE_NAMES.length, 22);
-  assert.equal(LEVEL.zones.filter((z) => z.under).length, 3);
-  assert.ok(PATCHES.length >= 300 && PATCHES.length <= 420, `${PATCHES.length} spots`);
+const AREAS = WHICH === "home" ? { all: 14, under: 2, min: 128, max: 128 } : { all: 22, under: 3, min: 300, max: 420 };
+it(`the ${WHICH} level has ${AREAS.all} areas (${AREAS.under} underground) and ${AREAS.max} spots at most`, () => {
+  assert.equal(LEVEL.id, WHICH);
+  assert.equal(ZONE_NAMES.length, AREAS.all);
+  assert.equal(LEVEL.zones.filter((z) => z.under).length, AREAS.under);
+  assert.ok(PATCHES.length >= AREAS.min && PATCHES.length <= AREAS.max, `${PATCHES.length} spots`);
   PATCHES.forEach((p, i) => assert.equal(p.id, i));
   for (let i = 1; i < PATCHES.length; i++) assert.ok(ZONE_OF[i] >= ZONE_OF[i - 1], "spots are numbered area by area");
   for (let z = 0; z < ZONE_NAMES.length; z++) assert.ok(ZONE_OF.filter((x) => x === z).length >= 8, `${ZONE_NAMES[z]} has enough spots`);
@@ -31,8 +36,26 @@ it("colours, patterns and sizes are valid; furniture hardly covers any cell", ()
     assert.ok(p.hu > 0.15 && p.hv > 0.15, `${p.name} is big enough`);
   }
   const covered = BLOCKED.reduce((n, m) => n + (m ? 1 : 0), 0);
-  assert.ok(covered <= 4, `${covered} spots have covered cells`);
+  // the contract has no lookup of covered cells, so the Sepolia map has none
+  assert.ok(covered <= (WHICH === "home" ? 0 : 4), `${covered} spots have covered cells`);
 });
+
+if (WHICH === "home")
+  it("the Sepolia map matches the constants compiled into the contract", () => {
+    const sol = readFileSync(new URL("../../../contracts/contracts/Blendlings.sol", import.meta.url), "utf8");
+    const num = (name: string) => Number(sol.match(new RegExp(`uint8 public constant ${name} = (\\d+);`))![1]);
+    assert.equal(num("PATCHES"), PATCHES.length);
+    assert.equal(num("ZONES"), ZONE_NAMES.length);
+    const hex = (n: number) => n.toString(16).padStart(2, "0");
+    const spots = sol.match(/SPOTS =\s*hex"([0-9a-f]+)"/)![1];
+    assert.equal(spots, PATCHES.map((p) => hex(p.color) + hex(p.back) + hex(p.pattern) + hex(p.backPattern)).join(""));
+    const ranges = sol.match(/ZONE_RANGE = \[([^\]]+)\]/)![1].split(",").map((x) => Number(x.trim()));
+    assert.deepEqual(ranges.slice(0, ZONE_NAMES.length), R.ZONE_RANGES.map(([a, b]) => a | (b << 8)));
+    assert.ok(ranges.slice(ZONE_NAMES.length).every((x) => x === 0));
+    // areas are back-to-back ranges covering every spot
+    R.ZONE_RANGES.forEach(([a, b], z) => assert.equal(a, z ? R.ZONE_RANGES[z - 1][1] : 0));
+    assert.equal(R.ZONE_RANGES.at(-1)![1], PATCHES.length);
+  });
 
 it("a perfect paint job is perfect camouflage everywhere", () => {
   for (const p of PATCHES) assert.equal(catchRadius(camoError(p, perfectLook(p))), 1);
@@ -218,7 +241,8 @@ it("balance: bots catch and escape; good paint keeps you hidden longer", () => {
   const good = survive(false);
   const bad = survive(true);
   console.log(`      you stay hidden ${good.toFixed(0)} beats with perfect paint, ${bad.toFixed(0)} with sloppy paint`);
-  assert.ok(good > bad * 2);
+  // at cell 5 a perfect paint job is caught from 9 of 16 cells, a sloppy one from all 16
+  assert.ok(good > bad * 1.5);
 });
 
-console.log(`\n${passed} passing (the house)`);
+console.log(`\n${passed} passing (the ${WHICH})`);

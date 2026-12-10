@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as E from "../game/engine.ts";
 import { PATCHES, camoError, catchRadius } from "../game/room.ts";
-import { LiveGame, type Leader, type LiveState, type Step } from "../chain/live.ts";
+import { LiveGame, friendlyError, type Leader, type LiveState, type Step } from "../chain/live.ts";
 import { connectLiveGame } from "../chain/browser.ts";
 
 export type Mode = "practice" | "sepolia";
@@ -16,7 +16,8 @@ export type View = {
   catches: number;
   escapes: number;
   best: number;
-  mine: (E.Hider & { radius: number; bounty: number }) | null;
+  /** escapeAt (Sepolia): unix seconds from when you may slip away. */
+  mine: (E.Hider & { radius: number; bounty: number; escapeAt?: number }) | null;
   slots: ({ label: string; bounty: number; mine: boolean } | null)[];
   feed: E.FeedItem[];
   reveals: E.CaughtInfo[];
@@ -95,7 +96,7 @@ export function useGame(mode: Mode) {
     try {
       return await fn((l) => setBusy({ label: l }));
     } catch (e: any) {
-      const msg = e?.shortMessage ?? e?.reason ?? e?.message ?? String(e);
+      const msg = friendlyError(e) ?? e?.shortMessage ?? e?.reason ?? e?.message ?? String(e);
       setError(msg.length > 240 ? msg.slice(0, 240) + "…" : msg);
       throw e;
     } finally {

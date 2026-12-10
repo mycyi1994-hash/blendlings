@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rewrites the room constants in contracts/contracts/Blendlings.sol from web/src/game/room.ts.
+"""Rewrites the level constants in contracts/contracts/Blendlings.sol from web/src/game/room.ts (the onchain level).
 Run from web/: python3 scripts/sync-contract.py"""
 import re
 import subprocess
@@ -11,11 +11,13 @@ out = subprocess.run(
 sol_path = Path("../contracts/contracts/Blendlings.sol")
 sol = sol_path.read_text()
 
+patches = re.search(r"PATCHES = (\d+)", out).group(1)
+sol = re.sub(r"(uint8 public constant PATCHES = )\d+;", rf"\g<1>{patches};", sol)
+zones = re.search(r"ZONES = (\d+)", out).group(1)
+sol = re.sub(r"(uint8 public constant ZONES = )\d+;", rf"\g<1>{zones};", sol)
 spots = re.search(r'SPOTS = hex"([0-9a-f]+)"', out).group(1)
 sol = re.sub(r'(SPOTS =\s*hex")[0-9a-f]+(")', rf"\g<1>{spots}\g<2>", sol)
-blocked = re.search(r"BLOCKED = \[(.*?)\]", out).group(1)
-sol = re.sub(r"(uint16\[64\] private BLOCKED = \[\s*)[^\]]*?(\s*\];)", rf"\g<1>{blocked}\g<2>", sol, flags=re.S)
-zones = re.search(r"ZONE_MASK = \[(.*?)\]", out).group(1)
-sol = re.sub(r"(uint64\[6\] private ZONE_MASK = \[)[^\]]*(\];)", rf"\g<1>{zones}\g<2>", sol)
+ranges = re.search(r"ZONE_RANGE = \[(.*?)\]", out).group(1)
+sol = re.sub(r"(uint16\[16\] private ZONE_RANGE = \[)[^\]]*(\];)", rf"\g<1>{ranges}\g<2>", sol, flags=re.S)
 sol_path.write_text(sol)
 print("synced", sol_path)

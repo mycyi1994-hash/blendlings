@@ -1080,7 +1080,7 @@ function zoneAt(x: number, y: number, z: number) {
 for (const p of patches) {
   if (!p.flat) continue;
   let best: Patch | null = null;
-  let bestD = 1.2;
+  let bestD = 2.6;
   for (const q of patches) {
     if (q.flat) continue;
     const off = [0, 1, 2].map((k) => p.center[k] - q.center[k]);
@@ -1088,7 +1088,7 @@ for (const p of patches) {
     const lateral = Math.abs(off[0] * q.u[0] + off[2] * q.u[2]);
     const top = q.center[1] + q.hv;
     const bottom = q.center[1] - q.hv;
-    if (dist < -0.05 || dist > bestD || lateral > q.hu + 0.2 || top < p.center[1] + 0.25 || bottom > p.center[1] + 0.6) continue;
+    if (dist < -0.05 || dist > bestD || lateral > q.hu + 0.4 || top < p.center[1] + 0.25 || bottom > p.center[1] + 0.6) continue;
     best = q;
     bestD = dist;
   }

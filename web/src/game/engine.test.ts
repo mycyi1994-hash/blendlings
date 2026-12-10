@@ -1,8 +1,13 @@
 // Run with: npm test   (plain Node, no test framework)
+// The game rules on The Atelier, the first level: a room whose spots and furniture these tests know by name.
+// The onchain level (The House on Sepolia) and its contract constants are checked in house.test.ts.
 import assert from "node:assert/strict";
-import { HIDE_STAKE, ME, SCAN_COST, SEEK_COST, START_SEEDS, hide, mulberry32, newWorld, scan, seek, slipAway, tick, type World } from "./engine.ts";
-import { readFileSync } from "node:fs";
-import { BLOCKED, FURNITURE_FROM, PATCHES, ZONE_MASKS, ZONE_OF, camoError, catchRadius, cellAt, cellPoint, isCaught, perfectLook, type Look } from "./room.ts";
+import type { World } from "./engine.ts";
+import type { Look } from "./room.ts";
+
+process.env.BLENDLINGS_LEVEL = "atelier";
+const { HIDE_STAKE, ME, SCAN_COST, SEEK_COST, START_SEEDS, hide, mulberry32, newWorld, scan, seek, slipAway, tick } = await import("./engine.ts");
+const { BLOCKED, FURNITURE_FROM, PATCHES, ZONE_OF, camoError, catchRadius, cellAt, cellPoint, isCaught, perfectLook } = await import("./room.ts");
 
 const plain = (paint = 0, pattern = 0): Look => ({ paints: [paint, paint, paint, paint], patterns: [pattern, pattern, pattern, pattern], pose: 0 });
 
@@ -25,17 +30,6 @@ it("the room has 64 patches with valid colours and patterns", () => {
     assert.ok(p.color >= 0 && p.color < 256);
     assert.ok([0, 1, 2].includes(p.pattern));
   }
-});
-
-it("room data matches the constants compiled into the contract", () => {
-  const sol = readFileSync(new URL("../../../contracts/contracts/Blendlings.sol", import.meta.url), "utf8");
-  const spots = sol.match(/SPOTS =\s*hex"([0-9a-f]+)"/)![1];
-  const hex = (n: number) => n.toString(16).padStart(2, "0");
-  assert.equal(spots, PATCHES.map((p) => hex(p.color) + hex(p.back) + hex(p.pattern) + hex(p.backPattern)).join(""));
-  const blocked = sol.match(/BLOCKED = \[([^\]]+)\]/)![1].split(",").map((x) => Number(x.trim()));
-  assert.deepEqual(blocked, BLOCKED);
-  const zones = sol.match(/ZONE_MASK = \[([^\]]+)\]/)![1].split(",").map((x) => BigInt(x.trim()));
-  assert.deepEqual(zones, ZONE_MASKS);
 });
 
 it("a hider under furniture is caught anywhere on that patch", () => {
@@ -160,4 +154,4 @@ it("balance: in bot play, hiders get found sometimes but not always", () => {
   assert.ok(catches > 20 && escapes > 20);
 });
 
-console.log(`\n${passed} passing`);
+console.log(`\n${passed} passing (the atelier)`);

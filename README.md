@@ -2,9 +2,10 @@
 
 **A 3D paint-yourself hide-and-seek where your hiding spot is encrypted onchain.**
 
-You walk into a 3D artist's studio as a Blendling, a chubby, smooth, faceless little mannequin, in first or third person. You
-have 120 seconds to stick yourself to any surface, strike a pose and paint your head, torso, arms and legs to vanish:
-legs like what you stand on, the rest like what's behind you. Seekers walk the same room with five paint balls. The
+You walk into a house and its garden as a Blendling, a chubby, smooth, faceless little mannequin, in first or third
+person. You have 120 seconds to stick yourself to any surface, strike a pose and paint your head, torso, arms and legs
+to vanish: legs like what you stand on, the rest like what's behind you. Seekers walk the same house with five paint
+balls. The
 contract checks every encrypted shot against every encrypted hider. How well you painted yourself is computed under
 encryption and decides how close a shot must land. Only a catch is ever revealed, with a KMS decryption proof.
 
@@ -15,7 +16,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 | | |
 |---|---|
 | Live demo | `TODO: Vercel URL` |
-| Contract (Sepolia) | [`0x49807417FcebfB90E59933f0C44e4F1eDf96444c`](https://sepolia.etherscan.io/address/0x49807417FcebfB90E59933f0C44e4F1eDf96444c) (deployed at block 12307359) |
+| Contract (Sepolia) | `TODO: v2 address` (the House, 128 spots). v1 for the old one-room map: [`0x4980…444c`](https://sepolia.etherscan.io/address/0x49807417FcebfB90E59933f0C44e4F1eDf96444c) |
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 
@@ -43,11 +44,13 @@ Nobody, including the deployer, ever sees where an uncaught Blendling is. Hiders
 
 ## How to play
 
-**Walk.** Both roles enter the room through the door as a Blendling. WASD and the mouse (or the joystick on a phone),
-Space to jump onto low furniture, **V** to switch between first and third person.
+**Walk.** Both roles start outside the front door as a Blendling. WASD and the mouse (or the joystick on a phone),
+Space to jump, hold Space against a wall to climb it (let go to hang, S to drop), **V** to switch between first and
+third person.
 
 **Hide (120 s): find a spot → paint & pose → hide.**
-1. Aim at any of 64 surfaces (1,024 spots): floor, wainscot, bookshelf, couch, armchair, canvas, crates, pouf and more.
+1. Aim at any of 128 surfaces (2,048 spots) in 14 areas: the living room rug, the sofa, kitchen counters, the bed,
+   the bathtub, the garage, the patio, the pond, the tree house, the basement, the wine cellar and more.
    Click and your Blendling hops there and sticks to it, standing on flat surfaces and clinging to vertical ones.
 2. Click a part of your own body (or the little body diagram) and paint it **by eye** with a colour bar (32 hues) and a light bar (8 levels), plus a pattern (plain,
    stripes, dots). **Legs** must match the surface; **head, torso and arms** must match the **backdrop** behind you:
@@ -59,7 +62,7 @@ Space to jump onto low furniture, **V** to switch between first and third person
 4. Stake 40 seeds and hide. The **worst-painted part** sets how exposed you are.
 
 **Seek (120 s): scan → throw → fire.**
-1. **Scan** two of six areas on the top-down map (M, 10 seeds). The contract counts, under encryption, how many Blendlings hide in each, and
+1. **Scan** two of the 14 areas on the top-down map (M, 10 seeds). The contract counts, under encryption, how many Blendlings hide in each, and
    only you can decrypt the numbers. Nobody learns which areas you scanned. Scanned surfaces glow warm or cold.
 2. **Throw** up to five paint balls by walking around and clicking surfaces. Climb furniture for a better angle
    (E hops onto the surface you aim at).
@@ -72,8 +75,8 @@ Space to jump onto low furniture, **V** to switch between first and third person
 Catches take the whole bounty and pop the hider out in its paint and pose. A shot that lands on the right surface but
 misses gives you a private **rustle**. Your rustles and misses stay marked in the room, on your screen only.
 
-**Earn.** Every scan and seek pays its fee to everyone hiding. Slip away whenever you like with your bounty, and your
-spot is never revealed.
+**Earn.** Every scan and seek pays its fee to everyone hiding. After two minutes in hiding you can slip away with
+your bounty, and your spot is never revealed.
 
 The timer pauses while the chain is working, so waiting for a block never costs you time.
 
@@ -105,11 +108,11 @@ The timer pauses while the chain is working, so waiting for a block never costs 
 
 | Criterion | Evidence |
 |---|---|
-| Gameplay and UX | A full-screen game: title screen over the live 3D room, first or third person, hop onto any surface, a paint dock where you click your own body to pick a part and mix its colour by eye against the surface and the backdrop, poses, paint balls with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones. Practice plays The House: a house with a basement, its garden, the neighbours' bungalow and pool, a street with an underpass, and a park with a corner shop (about 100 × 95 m, 22 areas including 3 underground, 372 hiding spots). Climb any wall: hold Space to go up, let go to hang, S to drop. A 20-second waiting room loads the map before the round |
+| Gameplay and UX | A full-screen game: title screen over the live 3D room, first or third person, hop onto any surface, a paint dock where you click your own body to pick a part and mix its colour by eye against the surface and the backdrop, poses, paint balls with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones. Sepolia plays the house, its basement and its garden (14 areas, 128 surfaces); practice adds the neighbours' bungalow and pool, a street with an underpass and a park with a corner shop (about 100 × 95 m, 22 areas, 372 surfaces). Climb any wall: hold Space to go up, let go to hang, S to drop. A 20-second waiting room loads the map before the round |
 | Confidentiality design | The table above. "Show what the chain sees" (room panel) turns the room into what an observer gets. Make the state public and the game is over |
-| Fairness | Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. Spots under furniture are caught by any shot on that surface, so nobody can become unreachable |
-| Functionality | `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
-| Code quality | 25 contract tests on the FHEVM mock including per-part camouflage parity, HCU budgets and the scanner; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 13 engine tests including room-contract parity; 6 tests for The House (every area walkable from the spawn, stairs and underground included; every spot within reach of somewhere you can stand or climb to; paint quality matters to the bots); typed frontend |
+| Fairness | Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public room data, so nobody can claim a better paint job than they have. The Sepolia map has no spot hidden inside furniture, and a test checks that every spot can be reached on foot or by climbing, so nobody can become unreachable |
+| Functionality | The deploy page (`/deploy.html`) deploys the contract from your wallet and hands the game its address. `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
+| Code quality | 26 contract tests on the FHEVM mock including per-part camouflage parity, HCU budgets, the scanner, the 7-bit spot lookup and the minimum hiding time; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock; 12 engine tests; 13 level tests for the Sepolia map and the practice map (map–contract parity, every area walkable from the spawn, stairs and underground included, every spot within reach of somewhere you can stand or climb to, paint quality matters to the bots); typed frontend |
 
 ## Architecture
 
@@ -121,9 +124,10 @@ blendlings/
 └── web/                  Vite + React + Three.js + ethers + @zama-fhe/relayer-sdk
     ├── scripts/gen-room.ts   generates the contract's room constants from room.ts
     └── src/
-        ├── game/room.ts      picks the level: The Atelier on Sepolia, The House in practice
-        ├── game/atelier.ts   The Atelier: 64 surfaces with backdrops, colours, patterns, covered cells (matches the contract)
+        ├── game/room.ts      picks the level: the Sepolia house (?live) or the full practice map
         ├── game/house.ts     The House: house, garden, street, park and underground, 22 areas, 372 surfaces
+        ├── game/home.ts      the Sepolia map: 128 of those surfaces in the house, basement and garden (matches the contract)
+        ├── game/atelier.ts   The Atelier, the first one-room map (?atelier, practice only)
         ├── game/engine.ts    practice mode: same rules as the contract, with bots
         ├── three/scene.ts    rendering, first/third-person controller, hopping, picking, splats
         ├── three/house.ts    builds The House from its level data (merged meshes, procedural textures)
@@ -137,13 +141,12 @@ blendlings/
 **hide([patch, cell, head, torso, arms, legs, patterns, pose])**, eight encrypted bytes under one proof
 
 1. Wrap the spot (`and`); patterns are two bits per part, and an unknown pattern simply never matches.
-2. Look up the spot with an encrypted index: one 6-level binary tree of `FHE.select` over 64 public 32-bit words that
+2. Look up the spot with an encrypted index: one 7-level binary tree of `FHE.select` over 128 public 32-bit words that
    pack the surface colour, backdrop colour, surface pattern and backdrop pattern, so both targets cost one lookup.
 3. For each part: error = circular hue distance (of 32) + brightness distance (of 8), capped at 8, + 2 for a wrong
    pattern. Legs are compared with the surface, the other three with the backdrop. The worst part wins (`FHE.max`).
    Radius = 1 + min(worst / 2, 2).
-4. Catch region = row band ∩ column band around the cell (two 16-entry encrypted lookups), or the whole surface if the
-   cell is inside furniture.
+4. Catch region = row band ∩ column band around the cell (two 16-entry encrypted lookups).
 5. Store all of it encrypted. The hider can decrypt their own values. The pose is stored but never used in the maths.
 
 **seek(5 × (patch, cell))**: for each hider and shot, `hit = eq(patch) AND bit(region, cell)`; caught bits are OR-ed
@@ -152,15 +155,23 @@ into one `euint8` made publicly decryptable, rustle bits into one `euint8` share
 **resolveSeek(id, cleartexts, proof)**: anyone settles with the KMS proof. Bounties move and the caught hiders' spots,
 paint and pose become publicly decryptable for the reveal.
 
-**scan(2 encrypted zones)**: each zone number selects a public zone bitmask under encryption; for each hider
-`inZone = bit(mask, patch)` adds to a per-zone count. The counts are shared with the seeker only.
+**scan(2 encrypted zones)**: spots are numbered area by area, so each zone number selects a public `[first, end)`
+range under encryption; for each hider `inZone = patch ≥ first AND patch < end` adds to a per-zone count. The counts
+are shared with the seeker only.
 
-**Measured on the FHEVM mock:** `hide` 16.7 M HCU (depth 2.0 M) with four parts, `seek` with 6 hiders × 5 shots
-11.2 M HCU (depth 0.6 M), `scan` 2.3 M HCU. All under the 20 M per-transaction and 5 M depth limits.
+**Measured on the FHEVM mock:** `hide` 16.0 M HCU (depth 2.0 M) with four parts, `seek` with 6 hiders × 5 shots
+11.2 M HCU (depth 0.6 M), `scan` 3.3 M HCU. All under the 20 M per-transaction and 5 M depth limits.
+
+**Why 128 spots on Sepolia.** An encrypted lookup over N public entries costs N − 1 selects at 55 k HCU each, so one
+transaction can look up about 128 spots plus the paint maths. The full practice map (372 spots) would need about
+20.4 M HCU for the lookup alone, over the 20 M limit, so Sepolia plays the house, its basement and its garden, and the
+rest of the neighbourhood is drawn around it as scenery.
 
 ## Art pipeline (Blender)
 
-Every 3D asset is generated by a script, so it always matches the room data compiled into the contract.
+The House is built procedurally in `web/src/three/house.ts` from its level data (merged per material and 24 m tile for
+culling). The Blender scripts below made The Atelier, the first one-room map, and the Blendling itself. Every asset is
+generated by a script, so it always matches the level data.
 
 ```bash
 cd web && node --experimental-strip-types scripts/export-room-json.ts > ../art/room.json
@@ -209,6 +220,8 @@ Rules the scripts follow:
   of "spot the painted mannequin".
 - **Seeks block slip-away until settled.** Otherwise a hider could leave between a catching seek and its settlement.
   Anyone can settle; a seek unsettled for 15 minutes can be cancelled by anyone.
+- **Two minutes minimum in hiding.** Slipping away earlier reverts, so nobody can hop in to collect a fee share and
+  leave before a seeker has a chance.
 - **Sybil seekers** learn as much as several players. Fees make that costly, not impossible.
 - **Not audited.** Points only, no real value.
 
@@ -219,9 +232,9 @@ cd contracts && npm ci && npm test          # SOLCJS=1 npm test if binaries.soli
 cd web && npm install && npm test && npm run dev
 ```
 
-Practice mode works offline and plays The House. Sepolia mode (`?live`) plays The Atelier, the 10 m room the
-deployed contract was compiled for; The House moves onchain with the next contract deployment. For Sepolia, deploy (`contracts/README.md`), then set `VITE_CONTRACT_ADDRESS` and
-`VITE_DEPLOY_BLOCK` in `web/.env`.
+Practice mode works offline and plays the full map. Sepolia mode (`?live`) plays the house, its basement and its
+garden, the 128 spots the contract is compiled for. For Sepolia, deploy from `/deploy.html` with your wallet (or see
+`contracts/README.md`), then set `VITE_CONTRACT_ADDRESS` and `VITE_DEPLOY_BLOCK` in `web/.env`.
 
 `?seed=N` makes the practice room reproducible. `?xray` is a practice-only spectator view that shows where the bots
 hide, which is useful for recording demos. `?relaxed` gives five times the time, for slow machines.

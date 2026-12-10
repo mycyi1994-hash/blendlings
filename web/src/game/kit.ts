@@ -51,7 +51,7 @@ export type Decor = { shape: "box" | "cyl" | "sphere" | "cone" | "roof"; center:
 export type Zone = { name: string; /** [x0, z0, x1, z1] areas, for the map */ rects: [number, number, number, number][]; /** below ground */ under?: boolean };
 
 export type Level = {
-  id: "atelier" | "house";
+  id: "atelier" | "house" | "home";
   title: string;
   patches: Patch[];
   props: Prop[];
@@ -65,6 +65,8 @@ export type Level = {
   ceilings: { x0: number; x1: number; z0: number; z1: number; h: number }[];
   /** World units per design unit (The House is built 1.5x the size it was drawn at). Textures follow it. */
   scale?: number;
+  /** Surfaces drawn in the world that are not spots on this level (The House on Sepolia draws all of The House). */
+  scenery?: Patch[];
   zones: Zone[];
   zoneOf: number[];
   spawn: { x: number; z: number; yaw: number };
