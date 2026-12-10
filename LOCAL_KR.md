@@ -24,13 +24,12 @@
 1. Node.js 20 이상 설치: https://nodejs.org (LTS)
 2. 저장소 받기
    ```bash
-   git clone https://github.com/mycyi1994-hash/TWITTER.git
-   cd TWITTER
-   git checkout claude/sharp-dirac-5x56cr
+   git clone https://github.com/mycyi1994-hash/blendlings.git
+   cd blendlings
    ```
 3. 실행
-   - macOS / Linux: `./blendlings/start.sh`
-   - Windows: `blendlings\start.bat` 더블클릭
+   - macOS / Linux: `./start.sh`
+   - Windows: `start.bat` 더블클릭
 4. 브라우저가 http://localhost:5173 으로 자동으로 열려요. 코드를 고치면 바로 반영돼요.
 
 ## 열어보면
