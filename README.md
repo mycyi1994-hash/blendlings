@@ -15,7 +15,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 | | |
 |---|---|
 | Live demo | `TODO: Vercel URL` |
-| Contract (Sepolia) | `TODO: address` |
+| Contract (Sepolia) | [`0x49807417FcebfB90E59933f0C44e4F1eDf96444c`](https://sepolia.etherscan.io/address/0x49807417FcebfB90E59933f0C44e4F1eDf96444c) (deployed at block 12307359) |
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 

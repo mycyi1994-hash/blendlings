@@ -27,7 +27,8 @@
 ## 네가 해야 할 것
 
 1. ~~별도 공개 저장소로 옮기기~~ 완료: https://github.com/mycyi1994-hash/blendlings (Vercel은 이 저장소, Root Directory `web`)
-2. **Sepolia 배포.** 가장 쉬운 방법: 게임의 `deploy.html` 페이지에서 MetaMask로 버튼 한 번(`LOCAL_KR.md` 참고). 아래는 Hardhat으로 하는 방법. 테스트하려면 지갑 계정 2개 필요.
+2. ~~Sepolia 배포~~ 완료: `0x49807417FcebfB90E59933f0C44e4F1eDf96444c` (블록 12307359). 소스 검증은 아래 "Etherscan 소스 검증" 참고.
+   (다시 배포할 때:) 가장 쉬운 방법: 게임의 `deploy.html` 페이지에서 MetaMask로 버튼 한 번(`LOCAL_KR.md` 참고). 아래는 Hardhat으로 하는 방법. 테스트하려면 지갑 계정 2개 필요.
    ```bash
    cd contracts
    npx hardhat vars set MNEMONIC
@@ -60,3 +61,10 @@
 - **찾기 한 번에 약 30초~1분.** 트랜잭션 2번과 복호화 대기 때문이야. 결과 화면 연출로 기다림을 덮도록 해놨어.
 - **타이머는 클라이언트 쪽 규칙.** 컨트랙트는 규칙, 비용, 5발 제한은 강제하지만 시간은 강제하지 않아.
 - **면책 문구 확인.** 참가자 공통 문장을 넣었어. 폼에서 지정한 문구와 같은지 확인해.
+
+## Etherscan 소스 검증 (2분, 선택이지만 추천)
+
+1. https://sepolia.etherscan.io/address/0x49807417FcebfB90E59933f0C44e4F1eDf96444c#code → **Verify and Publish**
+2. Compiler Type: **Solidity (Standard-Json-Input)**, Compiler Version: **v0.8.27+commit.40a35a09**, License: **BSD-3-Clause-Clear**
+3. 파일 올리기: 저장소의 `contracts/verify-standard-input.json` (배포된 바이트코드를 만든 컴파일 입력 그대로)
+4. Constructor arguments는 비워두고 Verify. 성공하면 Contract 탭에 초록 체크가 생겨요.
