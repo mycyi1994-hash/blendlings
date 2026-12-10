@@ -1079,6 +1079,276 @@ const UY = -2.6; // underpass floor
   rug("Shop mat", 34.6, 36.6, 36.2, 37.4, col(6, 1), 1);
 }
 
+// ================================================================ small things lying about
+// Looks only: nothing here blocks you, catches a ball or changes where you can hide. You hide by standing on the floor
+// (or rug, or top) underneath; these just make the rooms feel lived in and give a seeker more to look past.
+{
+  const PAL = ["#e85d5d", "#f2c14e", "#5da9e8", "#7bc96f", "#b07cc6", "#f08a4b", "#3f7f8c", "#d9d2c3"];
+  const pick = (i: number) => PAL[((Math.round(i) % PAL.length) + PAL.length) % PAL.length];
+  /** Offsets turned about y the same way three.js turns a mesh, so parts placed with `at` line up with dt(..., turn). */
+  const place = (x: number, z: number, turn: number) => (dx: number, y: number, dz: number): V3 => [
+    x + dx * Math.cos(turn) + dz * Math.sin(turn),
+    y,
+    z - dx * Math.sin(turn) + dz * Math.cos(turn),
+  ];
+  const books = (x: number, y: number, z: number, n: number, seed = 0) => {
+    let h = y;
+    for (let k = 0; k < n; k++) {
+      const t = 0.05 + (k % 2) * 0.025;
+      dt("box", [x, h + t / 2, z], [0.34 - (k % 3) * 0.04, t, 0.25], [0, ((k * 7 + seed) % 5 - 2) * 0.12, 0], pick(k * 3 + seed), "paint");
+      h += t;
+    }
+  };
+  const mug = (x: number, y: number, z: number, c: string) => {
+    d("cyl", [x, y + 0.06, z], [0.1, 0.12, 0.1], c, "ceramic");
+    d("box", [x + 0.065, y + 0.06, z], [0.03, 0.07, 0.02], c, "ceramic");
+  };
+  const vase = (x: number, y: number, z: number, c: string, flowers: string[] = []) => {
+    d("cyl", [x, y + 0.14, z], [0.16, 0.28, 0.16], c, "ceramic");
+    flowers.forEach((f, k) => {
+      const a = (k / flowers.length) * Math.PI * 2;
+      d("cyl", [x + Math.cos(a) * 0.04, y + 0.38, z + Math.sin(a) * 0.04], [0.015, 0.22, 0.015], "#4f8a3c", "foliage");
+      d("sphere", [x + Math.cos(a) * 0.07, y + 0.5 + (k % 2) * 0.05, z + Math.sin(a) * 0.07], [0.1, 0.08, 0.1], f, "fabric");
+    });
+  };
+  const potted = (x: number, z: number, s = 1, y = 0, leaves = "#5c9a44", pot = "#b5653a") => {
+    d("cyl", [x, y + 0.15 * s, z], [0.3 * s, 0.3 * s, 0.3 * s], pot, "ceramic");
+    d("sphere", [x, y + 0.42 * s, z], [0.46 * s, 0.4 * s, 0.46 * s], leaves, "foliage");
+  };
+  const crate = (x: number, y: number, z: number, s = 0.55, turn = 0, fill?: string) => {
+    dt("box", [x, y + s * 0.35, z], [s, s * 0.7, s * 0.75], [0, turn, 0], "#b68a55", "wood");
+    const at = place(x, z, turn);
+    for (const t of [-1, 1]) dt("box", at(0, y + s * 0.35, t * s * 0.38), [s + 0.02, s * 0.12, 0.02], [0, turn, 0], "#8b6438", "wood");
+    if (fill) for (let k = 0; k < 4; k++) d("sphere", at((k % 2 - 0.5) * s * 0.45, y + s * 0.72, (Math.floor(k / 2) - 0.5) * s * 0.35), [s * 0.32, s * 0.28, s * 0.32], fill, "ceramic");
+  };
+  const ball = (x: number, y: number, z: number, r: number, c: string) => d("sphere", [x, y + r, z], [r * 2, r * 2, r * 2], c, "lacquer");
+  const gnome = (x: number, z: number, hat: string, coat: string) => {
+    d("cyl", [x, 0.18, z], [0.3, 0.36, 0.3], coat, "ceramic");
+    d("sphere", [x, 0.44, z], [0.22, 0.22, 0.22], "#f1c7a5", "ceramic");
+    d("sphere", [x, 0.37, z + 0.07], [0.2, 0.18, 0.12], "#f4f4f2", "ceramic");
+    d("cone", [x, 0.66, z], [0.24, 0.32, 0.24], hat, "ceramic");
+  };
+  const tin = (x: number, y: number, z: number, c: string) => {
+    d("cyl", [x, y + 0.13, z], [0.24, 0.26, 0.24], "#b8bfc4", "metal");
+    d("cyl", [x, y + 0.13, z], [0.245, 0.14, 0.245], c, "paint");
+  };
+  const tyre = (x: number, y: number, z: number) => {
+    d("cyl", [x, y + 0.11, z], [0.66, 0.22, 0.66], "#26282b", "metal");
+    d("cyl", [x, y + 0.115, z], [0.34, 0.225, 0.34], "#8d949a", "metal");
+  };
+  const lantern = (x: number, y: number, z: number) => {
+    d("box", [x, y + 0.18, z], [0.2, 0.3, 0.2], "#2b2b2b", "metal");
+    d("sphere", [x, y + 0.18, z], [0.15, 0.22, 0.15], "#ffe2a0", "glass");
+    d("cone", [x, y + 0.38, z], [0.26, 0.12, 0.26], "#2b2b2b", "metal");
+  };
+  const cushion = (x: number, y: number, z: number, c: string, s = 0.5) => d("sphere", [x, y + 0.07, z], [s, 0.16, s], c, "fabric");
+  const bottle = (x: number, y: number, z: number, c: string) => {
+    d("cyl", [x, y + 0.12, z], [0.08, 0.24, 0.08], c, "glass");
+    d("cyl", [x, y + 0.29, z], [0.03, 0.1, 0.03], c, "glass");
+  };
+  const shoes = (x: number, z: number, c: string, turn = 0) => {
+    const at = place(x, z, turn);
+    for (const s of [-1, 1]) dt("box", at(s * 0.08, 0.04, 0), [0.11, 0.08, 0.28], [0, turn, 0], c, "fabric");
+  };
+  const duck = (x: number, y: number, z: number, s: number, c: string, turn = 0) => {
+    const at = place(x, z, turn);
+    d("sphere", [x, y + 0.1 * s, z], [0.3 * s, 0.2 * s, 0.22 * s], c, "lacquer");
+    d("sphere", at(0.11 * s, y + 0.24 * s, 0), [0.14 * s, 0.14 * s, 0.14 * s], c, "lacquer");
+    dt("box", at(0.2 * s, y + 0.23 * s, 0), [0.08 * s, 0.03 * s, 0.06 * s], [0, turn, 0], "#f08a2b", "lacquer");
+  };
+  const teddy = (x: number, y: number, z: number, c = "#b9875a") => {
+    d("sphere", [x, y + 0.16, z], [0.3, 0.32, 0.26], c, "fabric");
+    d("sphere", [x, y + 0.42, z], [0.24, 0.22, 0.22], c, "fabric");
+    for (const s of [-1, 1]) {
+      d("sphere", [x + s * 0.09, y + 0.53, z], [0.08, 0.08, 0.05], c, "fabric");
+      d("sphere", [x + s * 0.12, y + 0.05, z + 0.08], [0.1, 0.1, 0.14], c, "fabric");
+    }
+    d("sphere", [x, y + 0.39, z + 0.1], [0.09, 0.07, 0.06], "#e8cfa8", "fabric");
+  };
+  const blocks = (x: number, y: number, z: number, n: number, seed = 0) => {
+    for (let k = 0; k < n; k++) dt("box", [x + ((k * 5 + seed) % 3 - 1) * 0.03, y + 0.07 + k * 0.14, z], [0.14, 0.14, 0.14], [0, (k + seed) * 0.4, 0], pick(k + seed), "paint");
+  };
+  const wateringCan = (x: number, y: number, z: number, c: string, turn = 0) => {
+    const at = place(x, z, turn);
+    d("cyl", [x, y + 0.14, z], [0.24, 0.28, 0.24], c, "metal");
+    dt("cyl", at(0.2, y + 0.22, 0), [0.04, 0.3, 0.04], [0, turn, -0.9], c, "metal");
+    dt("box", at(-0.02, y + 0.32, 0), [0.22, 0.03, 0.03], [0, turn, 0], c, "metal");
+  };
+  const wheelbarrow = (x: number, z: number, turn: number) => {
+    const at = place(x, z, turn);
+    dt("box", at(0, 0.42, 0), [0.6, 0.28, 0.9], [0.12, turn, 0], "#3f7f8c", "metal");
+    d("cyl", at(0, 0.18, 0.55), [0.36, 0.08, 0.36], "#26282b", "metal", turn === 0 ? "x" : "z");
+    for (const s of [-1, 1]) dt("cyl", at(s * 0.22, 0.38, -0.65), [0.04, 0.5, 0.04], [Math.PI / 2 - 0.3, turn, 0], "#6e4a2e", "wood");
+  };
+  const leaning = (x: number, z: number, len: number, lean: V3, c: string, head?: [string, V3]) => {
+    dt("cyl", [x, len / 2 * Math.cos(Math.hypot(lean[0], lean[2])), z], [0.05, len, 0.05], lean, c, "wood");
+    if (head) dt("box", [x, 0.1, z], head[1], lean, head[0], "metal");
+  };
+  const cone = (x: number, z: number) => {
+    d("box", [x, 0.02, z], [0.4, 0.04, 0.4], "#e2571f", "paint");
+    d("cone", [x, 0.32, z], [0.3, 0.6, 0.3], "#f07a2a", "paint");
+    d("cyl", [x, 0.32, z], [0.2, 0.08, 0.2], "#f4f4f2", "paint");
+  };
+
+  // living room
+  books(-11.35, 0.42, -4.35, 3, 1);
+  mug(-11.0, 0.42, -3.55, "#5da9e8");
+  vase(-11.25, 0.42, -4.75, "#e9e4da", ["#e8486b", "#f2c14e", "#f4f4f2"]);
+  vase(-5.9, 1.25, -7.6, "#3f7f8c", ["#f4f4f2", "#b07cc6"]);
+  books(-5.0, 1.25, -7.6, 4, 4);
+  d("cyl", [-13.5, 0.82, -5.0], [0.22, 0.44, 0.22], "#2b2b2b", "metal"); // speaker
+  for (const [x, z, k] of [[-1.7, -4.9, 0], [-1.05, -5.4, 2], [-2.2, -4.2, 4]] as const) cushion(x, 0.006, z, pick(k), 0.55);
+  books(-0.6, 0.006, -6.1, 5, 2);
+  d("cyl", [-6.4, 0.06, -1.0], [1.1, 0.12, 1.1], "#7a5a8c", "fabric"); // dog bed
+  d("cyl", [-6.4, 0.08, -1.0], [0.8, 0.12, 0.8], "#d8c9b0", "fabric");
+  ball(-5.8, 0.006, -1.7, 0.1, "#e85d5d");
+  d("cyl", [-3.6, 0.2, -1.0], [0.5, 0.4, 0.5], "#c9b28a", "fabric"); // toy basket
+  ball(-3.6, 0.36, -1.0, 0.1, "#f2c14e");
+  blocks(-3.5, 0.4, -0.95, 1, 3);
+  dt("sphere", [-3.75, 0.36, -7.62], [0.5, 0.62, 0.14], [0.22, 0, 0], "#a8642d", "lacquer"); // guitar leaning on the wall
+  dt("box", [-3.75, 1.02, -7.78], [0.07, 0.8, 0.04], [0.22, 0, 0], "#3a2618", "wood");
+  // kitchen
+  d("cyl", [3.6, 1.06, -7.55], [0.2, 0.22, 0.2], "#cfd6dc", "metal"); // kettle
+  d("box", [6.4, 1.04, -7.6], [0.34, 0.18, 0.2], "#e85d5d", "lacquer"); // toaster
+  for (let k = 0; k < 4; k++) d("cyl", [9.3 + k * 0.22, 1.05, -7.7], [0.14, 0.2 - (k % 2) * 0.05, 0.14], ["#f4f4f2", "#e3b46b", "#7fb7c9", "#f4f4f2"][k], "glass");
+  d("box", [11.8, 1.08, -7.7], [0.16, 0.26, 0.12], "#3a2618", "wood"); // knife block
+  d("cyl", [8.6, 1.0, -4.3], [0.55, 0.1, 0.55], "#f4f4f2", "ceramic"); // fruit bowl on the island
+  for (let k = 0; k < 5; k++) d("sphere", [8.5 + (k % 3) * 0.12, 1.08 + Math.floor(k / 3) * 0.08, -4.35 + (k % 2) * 0.12], [0.14, 0.14, 0.14], ["#e85d5d", "#f2c14e", "#7bc96f"][k % 3], "ceramic");
+  books(7.2, 0.95, -4.1, 2, 6);
+  for (const x of [4.4, 5.6]) for (const z of [-2.15, -1.45]) d("cyl", [x, 0.77, z], [0.32, 0.02, 0.32], "#f4f4f2", "ceramic"); // plates
+  vase(5.0, 0.76, -1.8, "#f2c14e", ["#e8486b", "#f08a4b", "#e8486b"]);
+  d("cyl", [13.55, 0.35, -4.2], [0.45, 0.7, 0.45], "#8d949a", "metal"); // bin
+  d("cyl", [13.55, 0.71, -4.2], [0.47, 0.04, 0.47], "#5f676e", "metal");
+  for (const [x, c] of [[2.6, "#e85d5d"], [2.95, "#5da9e8"]] as const) d("cyl", [x, 0.04, -0.45], [0.26, 0.08, 0.26], c, "ceramic"); // pet bowls
+  // hallway
+  d("cyl", [-3.0, 0.88, -10.65], [0.24, 0.06, 0.24], "#3f7f8c", "ceramic"); // key bowl
+  books(-2.6, 0.85, -10.7, 2, 3);
+  d("cyl", [8.8, 0.3, -10.55], [0.32, 0.6, 0.32], "#5f676e", "metal"); // umbrella stand
+  dt("cyl", [8.75, 0.62, -10.5], [0.05, 1.0, 0.05], [0.12, 0, 0.1], "#2f6db5", "fabric");
+  dt("cyl", [8.86, 0.6, -10.6], [0.05, 0.95, 0.05], [-0.1, 0, -0.12], "#e85d5d", "fabric");
+  shoes(11.3, -10.05, "#3a2618", 0.2);
+  shoes(12.2, -9.95, "#e85d5d", -0.3);
+  shoes(13.1, -10.1, "#5da9e8", 0.1);
+  potted(12.8, -10.75, 0.7, 0.6, "#7bc96f", "#f4f4f2");
+  dt("box", [0.9, 0.26, -10.65], [0.45, 0.52, 0.25], [0, 0.3, 0], "#3f7f8c", "fabric"); // school bag
+  // bedroom
+  d("box", [-7.45, 0.6, -19.5], [0.16, 0.12, 0.08], "#e85d5d", "lacquer"); // alarm clock
+  books(-10.55, 0.55, -19.5, 2, 5);
+  for (const s of [-1, 1]) dt("box", [-8.4 + s * 0.11, 0.04, -16.95], [0.12, 0.08, 0.26], [0, s * 0.2, 0], "#f2b5c4", "fabric"); // slippers
+  d("box", [-13.55, 0.92, -12.45], [0.3, 0.14, 0.22], "#7a4a6c", "wood"); // jewellery box
+  bottle(-13.55, 0.85, -13.1, "#f2c1d0");
+  bottle(-13.5, 0.85, -13.3, "#bfe3ea");
+  books(-12.5, 0.006, -19.55, 6, 1);
+  teddy(-9.6, 0.6, -18.9);
+  // bathroom
+  duck(-2.0, 0.6, -18.92, 0.8, "#f2c14e", 0.4);
+  d("cyl", [1.75, 0.92, -16.15], [0.1, 0.14, 0.1], "#7fb7c9", "glass"); // tooth mugs
+  for (const s of [-1, 1]) dt("cyl", [1.75 + s * 0.02, 1.02, -16.15], [0.015, 0.16, 0.015], [0, 0, s * 0.2], s < 0 ? "#e85d5d" : "#5da9e8", "lacquer");
+  d("box", [1.75, 0.88, -16.85], [0.12, 0.05, 0.08], "#f2c1d0", "ceramic"); // soap
+  for (let k = 0; k < 3; k++) d("box", [1.5, 0.95 + k * 0.08, -14.2], [0.5, 0.08, 0.36], ["#f4f4f2", "#7fb7c9", "#f2c14e"][k], "fabric"); // folded towels
+  d("cyl", [-0.6, 0.15, -11.55], [0.28, 0.3, 0.28], "#cfd6dc", "metal"); // little bin
+  d("box", [0.3, 0.03, -17.3], [0.35, 0.05, 0.35], "#f4f4f2", "ceramic"); // scales
+  // kids' room
+  blocks(7.4, 0.012, -15.4, 4, 0);
+  blocks(7.9, 0.012, -15.0, 2, 5);
+  blocks(8.6, 0.012, -15.9, 3, 2);
+  teddy(9.6, 0.62, -12.45, "#d49a6a");
+  teddy(2.75, 1.45, -19.4, "#8fb3d9");
+  ball(4.0, 0, -12.6, 0.28, "#e85d5d");
+  for (const [x, z] of [[4.6, -16.0], [5.4, -15.2]] as const) {
+    d("box", [x, 0.1, z], [0.4, 0.12, 0.22], "#5da9e8", "lacquer"); // toy cars
+    for (const s of [-1, 1]) d("cyl", [x + s * 0.13, 0.05, z], [0.1, 0.24, 0.1], "#26282b", "metal", "z");
+  }
+  for (let k = 0; k < 4; k++) d("cyl", [13.3 + (k % 2) * 0.05, 0.84, -12.3 + k * 0.04], [0.02, 0.16, 0.02], pick(k), "lacquer"); // crayons
+  d("box", [13.55, 0.76, -12.85], [0.42, 0.01, 0.3], "#f4f4f2", "paint");
+  d("box", [7.0, 0.95, -19.65], [0.2, 0.3, 0.16], "#8d949a", "metal"); // robot
+  d("box", [7.0, 1.17, -19.65], [0.16, 0.14, 0.14], "#8d949a", "metal");
+  d("sphere", [7.0, 1.26, -19.6], [0.04, 0.04, 0.04], "#e85d5d", "lacquer");
+  books(8.6, 0.8, -19.65, 3, 7);
+  // garage
+  d("box", [-21.0, 1.0, -18.0], [0.6, 0.2, 0.3], "#d9534f", "metal"); // toolbox
+  d("box", [-21.0, 1.13, -18.0], [0.3, 0.04, 0.05], "#2b2b2b", "metal");
+  d("box", [-22.4, 0.98, -17.9], [0.2, 0.16, 0.3], "#5f676e", "metal"); // vice
+  for (let k = 0; k < 3; k++) tyre(-16.4, k * 0.22, -7.0);
+  tyre(-17.2, 0, -7.0);
+  d("box", [-16.6, 0.3, -10.2], [0.55, 0.35, 0.75], "#2f9e6a", "metal"); // lawn mower
+  dt("cyl", [-16.6, 0.65, -9.7], [0.04, 0.8, 0.04], [-0.7, 0, 0], "#2b2b2b", "metal");
+  for (const s of [-1, 1]) for (const t of [-1, 1]) d("cyl", [-16.6 + s * 0.3, 0.1, -10.2 + t * 0.28], [0.2, 0.06, 0.2], "#26282b", "metal", "x");
+  for (const [x, c] of [[-22.9, "#7bc96f"], [-22.6, "#b07cc6"]] as const) tin(x, 0, -9.0, c);
+  dt("box", [-23.3, 1.3, -11.5], [0.06, 2.6, 0.5], [0, 0, 0.18], "#b8bfc4", "metal"); // ladder on the wall
+  // shed and yard
+  wateringCan(18.2, 0.01, -12.2, "#2f9e6a", 0.5);
+  leaning(17.75, -16.6, 1.6, [0.0, 0, -0.2], "#8b6438", ["#5f676e", [0.3, 0.06, 0.04]]); // rake
+  leaning(17.75, -16.0, 1.3, [0.0, 0, -0.15], "#8b6438", ["#8d949a", [0.2, 0.25, 0.03]]); // spade
+  for (let k = 0; k < 3; k++) d("cyl", [22.7 + (k % 2) * 0.1, 0.5 + k * 0.08, -12.4], [0.3, 0.08, 0.3], "#b5653a", "ceramic"); // pots on the sacks
+  wheelbarrow(16.6, -8.0, 0.3);
+  d("cyl", [21.0, 0.2, -9.0], [0.7, 0.4, 0.7], "#7a5233", "bark"); // chopping block
+  dt("box", [21.05, 0.52, -9.0], [0.04, 0.36, 0.04], [0, 0, 0.3], "#8b6438", "wood");
+  dt("box", [20.98, 0.42, -9.0], [0.1, 0.12, 0.03], [0, 0, 0.3], "#8d949a", "metal");
+  // patio
+  for (const [x, z] of [[-9.4, 2.55], [-8.6, 3.05]] as const) d("cyl", [x, 0.92, z], [0.1, 0.14, 0.1], "#cfe6ef", "glass");
+  d("cyl", [-9.0, 0.95, 2.6], [0.16, 0.2, 0.16], "#f2c14e", "glass"); // jug of juice
+  for (const [x, z] of [[-1.8, 4.7], [-1.2, 4.6], [-12.6, 0.55]] as const) lantern(x, 0.1, z);
+  potted(-13.4, 4.7, 1.1, 0.1, "#4f8a3c");
+  potted(2.6, 0.7, 0.9, 0, "#7bc96f", "#c9b8a3");
+  potted(3.3, 0.7, 0.7, 0, "#e8486b", "#c9b8a3");
+  d("cyl", [8.0, 0.18, 6.7], [0.7, 0.36, 0.5], "#c9b28a", "fabric"); // washing basket
+  d("cyl", [13.5, 0.35, 3.0], [0.6, 0.12, 0.6], "#2f9e6a", "metal", "x"); // hose reel
+  d("box", [13.5, 0.2, 3.0], [0.2, 0.4, 0.5], "#5f676e", "metal");
+  // lawn
+  ball(-14.2, 0, 15.6, 0.22, "#f4f4f2");
+  for (const [z, hat, coat] of [[14.2, "#e85d5d", "#2f6db5"], [17.5, "#e85d5d", "#2f9e6a"], [20.8, "#2f6db5", "#e85d5d"]] as const) gnome(-22.6, z, hat, coat);
+  wheelbarrow(-8.2, 21.6, -0.5);
+  d("cyl", [-19.5, 0.1, 15.0], [2.2, 0.2, 2.2], "#5da9e8", "lacquer"); // paddling pool
+  d("cyl", [-19.5, 0.11, 15.0], [1.9, 0.2, 1.9], "#bfe3ea", "glass");
+  duck(-19.3, 0.2, 14.7, 0.9, "#f2c14e", 1.2);
+  d("cyl", [-10.4, 0.42, 21.2], [0.26, 0.24, 0.26], "#5da9e8", "ceramic"); // bucket in the sandbox
+  d("cone", [-11.1, 0.42, 20.4], [0.5, 0.28, 0.5], "#e3c98f", "paint"); // sandcastle
+  d("box", [-11.1, 0.6, 20.4], [0.12, 0.14, 0.12], "#e3c98f", "paint");
+  // pond
+  for (const [x, z, s] of [[0.8, 14.8, 1], [-1.3, 16.4, 0.8], [-0.2, 17.2, 0.6]] as const) duck(x, 0.24, z, s, s < 0.7 ? "#f2c14e" : "#f4f4f2", x);
+  for (const [x, z] of [[1.9, 16.6], [-2.2, 14.4], [2.3, 14.2], [-0.8, 13.9]] as const) d("cyl", [x, 0.25, z], [0.55, 0.01, 0.55], "#4f8a3c", "foliage"); // lily pads
+  gnome(-2.8, 12.6, "#e85d5d", "#3f7f8c");
+  dt("cyl", [-2.6, 0.6, 13.0], [0.02, 1.0, 0.02], [0.7, 0, 0], "#6e4a2e", "wood"); // his fishing rod
+  // vegetable garden
+  crate(9.0, 0, 17.4, 0.6, 0.2, "#e85d5d");
+  crate(9.8, 0, 17.6, 0.6, -0.1, "#f08a4b");
+  crate(9.4, 0.42, 17.5, 0.6, 0.05);
+  wateringCan(12.9, 0, 12.75, "#5da9e8", -0.4);
+  leaning(16.2, 14.5, 1.3, [0.15, 0, 0], "#8b6438", ["#8d949a", [0.2, 0.25, 0.03]]); // fork in the bed edge
+  for (let k = 0; k < 3; k++) dt("box", [22.8, 0.2 + k * 0.38, 13 + (k % 2) * 0.1], [0.8, 0.36, 0.55], [0, k * 0.15, 0], "#c9b28a", "fabric"); // sacks
+  // basement
+  {
+    tin(-7.6, BY, -18.9, "#e85d5d");
+    tin(-7.3, BY, -18.95, "#5da9e8");
+    tin(-7.45, BY + 0.26, -18.9, "#f2c14e");
+    d("cyl", [-12.6, BY + 0.18, -11.7], [0.4, 0.36, 0.4], "#f2c14e", "lacquer"); // mop bucket
+    dt("cyl", [-12.55, BY + 0.75, -11.68], [0.04, 1.2, 0.04], [0.1, 0, -0.15], "#8b6438", "wood");
+    d("cyl", [-9.3, BY + 0.22, -12.0], [0.55, 0.44, 0.45], "#c9b28a", "fabric"); // laundry basket
+    for (let k = 0; k < 3; k++) bottle(-1.25 + k * 0.2, BY + 0.8, -15.3 + (k % 2) * 0.15, "#2f4a2a");
+    for (const z of [-15.75, -15.0]) d("cyl", [-0.6, BY + 0.86, z], [0.08, 0.12, 0.08], "#e9e4da", "glass");
+    crate(-2.3, BY, -13.6, 0.6, 0.15, "#2f4a2a");
+    crate(-2.4, BY + 0.42, -13.65, 0.6, -0.1);
+    crate(-7.0, BY, -9.7, 0.7, 0.3);
+    crate(-6.2, BY, -9.6, 0.6, -0.2);
+  }
+  // the neighbours
+  vase(31.2, 0.42, -15.1, "#bfe3ea", ["#e8486b", "#f4f4f2", "#e8486b", "#b07cc6"]);
+  books(30.4, 0.42, -15.0, 3, 2);
+  for (let k = 0; k < 5; k++) tin(37.0 + k * 0.42, 0.9, -15.9 + (k % 2) * 0.25, pick(k + 2));
+  for (const [x, z] of [[38.8, -15.5], [39.2, -15.6]] as const) d("cyl", [x, 1.02, z], [0.12, 0.24, 0.12], "#cfd6dc", "glass"); // brush jars
+  ball(34.5, -1.6, 10.2, 0.32, "#f2c14e"); // beach ball left in the drained pool
+  d("cyl", [31.0, -1.55, 6.0], [1.0, 0.18, 1.0], "#e85d5d", "lacquer"); // rubber ring
+  d("cyl", [31.0, -1.54, 6.0], [0.5, 0.19, 0.5], "#7fc4d6", "tile-floor");
+  for (const x of [29.2, 33.2]) d("box", [x, 0.42, 16.2], [0.6, 0.04, 1.2], "#f2c14e", "fabric"); // towels on the loungers
+  // street and park
+  for (const [x, z] of [[6.5, 27.2], [7.4, 27.2], [8.3, 27.2]] as const) cone(x, z);
+  for (const [x, z] of [[-16.2, 37.4], [26.6, 37.0]] as const) d("cyl", [x, 0.05, z], [0.9, 0.1, 0.9], "#c9b28a", "fabric"); // picnic blankets
+  crate(37.6, 0, 41.8, 0.6, 0.1, "#7bc96f");
+  crate(38.4, 0, 41.85, 0.6, -0.15, "#e85d5d");
+  ball(-6.0, 0, 38.4, 0.22, "#5da9e8");
+}
+
 // ================================================================ ground, fences and the edge of the map
 // grass, with holes for the house (its floors cover it), the pool and nothing else
 ground([-24.5, -20.5, 43.5, 24.2], [[-14, -20, 14, 0], [29, 2, 37, 14]], "grass", "#6f9e4a");
