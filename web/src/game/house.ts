@@ -210,17 +210,35 @@ function cut(r: Rect, holes: Rect[]): Rect[] {
   const [x0, z0, x1, z1] = r;
   const hs = holes.map(([a, b, c, d]) => [Math.max(a, x0), Math.max(b, z0), Math.min(c, x1), Math.min(d, z1)] as Rect).filter(([a, b, c, d]) => c > a && d > b);
   if (!hs.length) return [r];
+  // Cut into bands along z, or along x, whichever leaves less floor in thin strips (thin pieces are dropped as places
+  // to hide, so a full-width strip above a stairwell would cost a whole street).
+  const flip = ([a, b, c, d]: Rect): Rect => [b, a, d, c];
+  const byZ = bands(r, hs);
+  const byX = bands(flip(r), hs.map(flip)).map(flip);
+  const thin = (rs: Rect[]) => rs.reduce((m, [a, b, c, d]) => m + (Math.min(c - a, d - b) < 0.5 ? (c - a) * (d - b) : 0), 0);
+  const [tz, tx] = [thin(byZ), thin(byX)];
+  return tz < tx - 1e-9 || (Math.abs(tz - tx) <= 1e-9 && byZ.length <= byX.length) ? byZ : byX;
+}
+/** Bands along z between the holes' edges, with pieces of the same width in neighbouring bands joined. */
+function bands(r: Rect, hs: Rect[]): Rect[] {
+  const [x0, z0, x1, z1] = r;
   const zs = [...new Set([z0, z1, ...hs.flatMap(([, b, , d]) => [b, d])])].sort((a, b) => a - b);
   const out: Rect[] = [];
   for (let i = 0; i + 1 < zs.length; i++) {
     const [b0, b1] = [zs[i], zs[i + 1]];
     const cuts = hs.filter(([, b, , d]) => b < b1 && d > b0).map(([a, , c]) => [a, c]).sort((p, q) => p[0] - q[0]);
+    const row: Rect[] = [];
     let at = x0;
     for (const [a, c] of cuts) {
-      if (a > at) out.push([at, b0, a, b1]);
+      if (a > at) row.push([at, b0, a, b1]);
       at = Math.max(at, c);
     }
-    if (at < x1) out.push([at, b0, x1, b1]);
+    if (at < x1) row.push([at, b0, x1, b1]);
+    for (const q of row) {
+      const up = out.find((o) => o[0] === q[0] && o[2] === q[2] && o[3] === q[1]);
+      if (up) up[3] = q[3];
+      else out.push(q);
+    }
   }
   return out;
 }
@@ -840,8 +858,9 @@ const BH = 2.9; // up to the underside of the house floor
   wallBox([37.1, PY / 2, 8], [0.2, -PY, 12], "#cfe6ec", "tile-floor");
   panel("Pool tiles", "x", 1.9, 1, 29.2, 36.8, PY, 0, col(9, 2), 2, 0.2, 2);
   panel("Pool tiles", "z", 37.1, -1, 2.2, 13.8, PY, 0, col(9, 2), 2, 0.2, 2);
-  rug("Pool floor", 29.3, 3, 32.8, 13.6, col(9, 1), 2, 2, PY);
-  rug("Pool floor", 33.2, 3, 36.7, 13.6, col(9, 1), 2, 2, PY);
+  // the pool's tiles sit below ground level but are no underground area, so these mats are where you hide: wall to wall
+  rug("Pool floor", 29, 2, 33, 14, col(9, 1), 2, 2, PY);
+  rug("Pool floor", 33, 2, 37, 14, col(9, 1), 2, 2, PY);
   for (const x of [35.6, 36.1]) d("cyl", [x, PY / 2 + 0.4, 2.15], [0.06, -PY + 0.8, 0.06], "#cfd6dc", "metal");
   for (let k = 0; k < 4; k++) d("box", [35.85, PY + 0.35 + k * 0.4, 2.15], [0.5, 0.04, 0.04], "#cfd6dc", "metal");
   // deck round the pool

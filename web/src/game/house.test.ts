@@ -228,7 +228,7 @@ it("wherever you can walk, there is a floor region under you to hide on (stairs 
   // stairs and ramps are the only places with nothing to hide on
   const share = bare.length / reach.length;
   console.log(`      ${reach.length} walkable grid points, ${bare.length} (${(share * 100).toFixed(1)}%) with no region (stairs, ramps)`);
-  assert.ok(share < 0.03, `too much of the map has nothing to hide on: ${bare.slice(0, 5).map((p) => p.map((v) => v.toFixed(2)).join(","))}`);
+  assert.ok(share < 0.01, `too much of the map has nothing to hide on: ${bare.slice(0, 5).map((p) => p.map((v) => v.toFixed(2)).join(","))}`);
 });
 
 it("every region can be stood on, walking or climbing", () => {
