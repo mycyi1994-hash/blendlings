@@ -5,7 +5,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { CELLS, IS_ATELIER, LEVEL, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, ZONE_OF, cellAt, cellPoint, paintHsl, type Look, type Patch, type V3 } from "../game/room.ts";
-import { Avatar, BODY_H, loadAvatarModel } from "./avatar.ts";
+import { Avatar, BODY_H, NEUTRAL_LOOK, loadAvatarModel } from "./avatar.ts";
 import { buildHouse } from "./house.ts";
 import { loadSurfaceMaps, paintTexture, surfaceMaterial } from "./paint.ts";
 
@@ -15,20 +15,24 @@ export type Pick = { patch: number; cell: number };
 export type PlayPick = Pick & { dist: number; flat: boolean };
 export type Role = "hide" | "seek";
 export type ViewMode = "first" | "third";
-export type PlayStatus = { view: ViewMode; locked: boolean; perched: boolean; hopping: boolean; aim: PlayPick | null };
+export type PlayStatus = { view: ViewMode; locked: boolean; perched: boolean; hopping: boolean; climbing: boolean; aim: PlayPick | null };
 
 const v3 = (a: V3) => new THREE.Vector3(a[0], a[1], a[2]);
+const forward = (yaw: number) => new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** How far a Blendling can hop to stick to a surface (metres from its chest). */
 export const REACH = 3.2;
-const EYE = BODY_H * 0.86;
-const RADIUS = 0.18;
+const EYE = BODY_H * 0.88;
+const RADIUS = 0.13;
 const STEP = 0.12;
 const SPAWN = new THREE.Vector3(LEVEL.spawn.x, 0, LEVEL.spawn.z);
 /** Walking and running speed (m/s). */
 const WALK = 3.5;
 const RUN = 6;
+/** Climbing a wall: up (Space held) and sideways (A/D), m/s. Let go of Space and you hang where you are. */
+const CLIMB = 2.6;
+const CLIMB_SIDE = 1.6;
 
 // ---------------------------------------------------------------- where a Blendling sits on a spot
 
@@ -81,6 +85,42 @@ function blockedAt(x: number, z: number, y: number) {
     (b) => x > b.min.x - RADIUS && x < b.max.x + RADIUS && z > b.min.z - RADIUS && z < b.max.z + RADIUS && b.max.y > y + STEP && b.min.y < y + BODY_H,
   );
 }
+// ---------------------------------------------------------------- climbing
+/** What you can climb: furniture and walls, plus the Atelier's own walls. */
+const CLIMBABLE: Box[] = IS_ATELIER
+  ? [
+      ...SOLIDS,
+      ...[
+        [B.x0 - 1, B.x0, B.z0, B.z1],
+        [B.x1, B.x1 + 1, B.z0, B.z1],
+        [B.x0, B.x1, B.z0 - 1, B.z0],
+        [B.x0, B.x1, B.z1, B.z1 + 1],
+      ].map(([x0, x1, z0, z1]) => ({ min: new THREE.Vector3(x0, 0, z0), max: new THREE.Vector3(x1, LEVEL.ceilings[0].h, z1) })),
+    ]
+  : SOLIDS;
+/** The highest climbable box a point is inside. */
+function solidAt(x: number, y: number, z: number) {
+  let best: Box | null = null;
+  for (const b of CLIMBABLE)
+    if (x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z && y > b.min.y && y < b.max.y && (!best || b.max.y > best.max.y)) best = b;
+  return best;
+}
+type Wall = { n: THREE.Vector3; face: number };
+/** A wall right in front of you (feet at pos, facing dir): its outward normal and where its face is. */
+function wallAhead(pos: THREE.Vector3, dir: THREE.Vector3): Wall | null {
+  const q = pos.clone().addScaledVector(dir, RADIUS + 0.22);
+  for (const h of [0.2, 0.5, 0.85]) {
+    const b = solidAt(q.x, pos.y + h * BODY_H, q.z);
+    if (!b || b.max.y <= pos.y + STEP) continue;
+    const dx = pos.x < b.min.x ? b.min.x - pos.x : pos.x > b.max.x ? pos.x - b.max.x : 0;
+    const dz = pos.z < b.min.z ? b.min.z - pos.z : pos.z > b.max.z ? pos.z - b.max.z : 0;
+    if (dx === 0 && dz === 0) continue;
+    if (dx >= dz) return pos.x < b.min.x ? { n: new THREE.Vector3(-1, 0, 0), face: b.min.x } : { n: new THREE.Vector3(1, 0, 0), face: b.max.x };
+    return pos.z < b.min.z ? { n: new THREE.Vector3(0, 0, -1), face: b.min.z } : { n: new THREE.Vector3(0, 0, 1), face: b.max.z };
+  }
+  return null;
+}
+
 /** Pulls a camera back toward its target so it never ends up inside furniture or outside the room. */
 function clipCamera(target: THREE.Vector3, want: THREE.Vector3) {
   const d = want.clone().sub(target);
@@ -108,6 +148,8 @@ type Play = {
   vy: number;
   view: ViewMode;
   perch: (Pick & { pose: number }) | null;
+  /** On a wall: climbing while Space is held, hanging still otherwise. */
+  climb: Wall | null;
   hop: { from: THREE.Vector3; to: THREE.Vector3; fromQ: THREE.Quaternion; toQ: THREE.Quaternion; k: number; dur: number; arc: number; done: () => void } | null;
   orbit: { yaw: number; pitch: number; dist: number };
   /** Sitting on a spot switched the view to third person; stepping off goes back to first. */
@@ -172,7 +214,6 @@ export class Room {
     this.controls.maxPolarAngle = Math.PI * 0.95;
     this.controls.addEventListener("start", () => (this.idleSpin = false));
 
-    this.build();
     this.scene.add(this.markers, this.actors, this.notes);
 
     this.hoverMarker = new THREE.Mesh(
@@ -226,7 +267,7 @@ export class Room {
       if (was && !was.moved) this.handlePick(e);
     });
     el.addEventListener("wheel", (e) => {
-      if (this.play?.perch && this.play.view === "third") this.play.orbit.dist = THREE.MathUtils.clamp(this.play.orbit.dist * (1 + e.deltaY * 0.001), 0.8, 3.2);
+      if (this.play?.perch && this.play.view === "third") this.play.orbit.dist = THREE.MathUtils.clamp(this.play.orbit.dist * (1 + e.deltaY * 0.001), 0.6, 3.2);
     });
     document.addEventListener("pointerlockchange", () => {
       lockAt = performance.now();
@@ -504,8 +545,49 @@ export class Room {
     this.resize();
   }
 
+  /** True once prepare() has built the level and warmed it up; nothing is drawn before that. */
+  ready = false;
+
+  /** Builds the level, loads the models and compiles every shader and texture up front (the waiting room shows
+   *  the progress), so the first frame in the map does not stall. */
+  async prepare(base: string, progress: (k: number, step: string) => void) {
+    const breathe = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    const t0 = performance.now();
+    progress(0.05, IS_ATELIER ? "Building the atelier" : "Building the house");
+    await breathe();
+    this.build();
+    const t1 = performance.now();
+    progress(0.5, "Fetching your Blendling");
+    await breathe();
+    const ok = await this.loadAssets(base);
+    const t2 = performance.now();
+    progress(0.75, "Warming up the lights");
+    await breathe();
+    // one Blendling in the scene so its shader compiles too
+    const a = this.makeAvatar(NEUTRAL_LOOK);
+    a.root.position.copy(SPAWN);
+    this.scene.add(a.root);
+    const textures = new Set<THREE.Texture>();
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      for (const mat of Array.isArray(m) ? m : m ? [m] : [])
+        for (const v of Object.values(mat)) if ((v as THREE.Texture)?.isTexture) textures.add(v as THREE.Texture);
+    });
+    for (const t of textures) this.renderer.initTexture(t);
+    await this.renderer.compileAsync(this.scene, this.camera).catch(() => this.renderer.compile(this.scene, this.camera));
+    this.renderer.render(this.scene, this.camera);
+    a.dispose();
+    this.avatars.delete(a);
+    const t3 = performance.now();
+    console.info(`Blendlings: level ${Math.round(t1 - t0)} ms, models ${Math.round(t2 - t1)} ms, warm-up ${Math.round(t3 - t2)} ms (${textures.size} textures)`);
+    this.ready = true;
+    progress(1, "Ready");
+    return ok;
+  }
+
   private tick() {
     const raw = this.clock.getDelta();
+    if (!this.ready) return;
     this.adapt(raw);
     const dt = Math.min(raw, 0.05);
     const t = this.clock.elapsedTime;
@@ -586,8 +668,9 @@ export class Room {
       vy: 0,
       view,
       perch: null,
+      climb: null,
       hop: null,
-      orbit: { yaw: 0, pitch: 0.3, dist: 2.3 },
+      orbit: { yaw: 0, pitch: 0.3, dist: 1.7 },
       backToFirst: false,
     };
     this.controls.enabled = false;
@@ -686,11 +769,90 @@ export class Room {
     p.pitch = THREE.MathUtils.clamp(p.pitch - dy * 0.0022, -1.4, 1.4);
   }
 
+  /** Space: step off a spot, grab the wall in front of you, or jump. Holding it climbs (see climbTick). */
   jump() {
     const p = this.play;
     if (!p || p.hop) return;
     if (p.perch) return this.leavePerch();
+    if (p.climb) return;
+    const w = wallAhead(p.pos, forward(p.yaw));
+    if (w) return this.grab(w);
     if (p.pos.y - groundAt(p.pos.x, p.pos.z, p.pos.y) < 0.01 && Math.abs(p.vy) < 0.01) p.vy = 3.5;
+  }
+
+  private grab(w: Wall) {
+    const p = this.play!;
+    p.climb = w;
+    p.vy = 0;
+    const off = RADIUS + 0.02;
+    if (w.n.x) p.pos.x = w.face + w.n.x * off;
+    else p.pos.z = w.face + w.n.z * off;
+    p.avatar.setClimbing("hang");
+    this.status(true);
+  }
+
+  private letGo() {
+    const p = this.play!;
+    if (!p.climb) return;
+    p.pos.addScaledVector(p.climb.n, 0.04);
+    p.climb = null;
+    p.vy = 0;
+    p.avatar.setClimbing(null);
+    this.status(true);
+  }
+
+  /** On a wall: Space (or W, or the stick up) climbs, A/D move along it, S lets go; reaching the top climbs over. */
+  private climbTick(dt: number) {
+    const p = this.play!;
+    const w = p.climb!;
+    const has = (...ks: string[]) => ks.some((k) => this.keys.has(k));
+    if (has("s", "arrowdown") || this.stick.y < -0.5) return this.letGo();
+    const pos = p.pos;
+    const along = new THREE.Vector3(-w.n.z, 0, w.n.x);
+    const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
+    let side = this.stick.x;
+    if (has("d", "arrowright")) side += 1;
+    if (has("a", "arrowleft")) side -= 1;
+    const climbing = has(" ", "w", "arrowup") || this.stick.y > 0.5;
+    const wallAt = (x: number, y: number, z: number) => solidAt(x - w.n.x * (RADIUS + 0.06), y, z - w.n.z * (RADIUS + 0.06));
+    // sideways, as long as the wall goes on and nothing is in the way
+    if (side) {
+      const step = along.clone().multiplyScalar(Math.sign(along.dot(right) || 1) * THREE.MathUtils.clamp(side, -1, 1) * CLIMB_SIDE * dt);
+      const nx = pos.x + step.x;
+      const nz = pos.z + step.z;
+      if (!blockedAt(nx, nz, pos.y) && (wallAt(nx, pos.y + 0.3 * BODY_H, nz) || wallAt(nx, pos.y + 0.8 * BODY_H, nz))) {
+        pos.x = nx;
+        pos.z = nz;
+      }
+    }
+    if (climbing) {
+      const top = ceilingAt(pos.x, pos.z) - BODY_H - 0.03;
+      const y = Math.min(pos.y + CLIMB * dt, top);
+      const low = wallAt(pos.x, y + 0.15 * BODY_H, pos.z);
+      const upper = wallAt(pos.x, y + 0.6 * BODY_H, pos.z) || wallAt(pos.x, y + 0.95 * BODY_H, pos.z);
+      if (upper) pos.y = y;
+      else if (low) {
+        // over the top: stand on it if it is deep enough, otherwise climb over and drop down the far side
+        const depth = w.n.x ? low.max.x - low.min.x : low.max.z - low.min.z;
+        const d = depth >= 2 * RADIUS ? Math.min(RADIUS + 0.12, depth / 2) : depth + RADIUS + 0.06;
+        const to = pos.clone();
+        if (w.n.x) to.x = w.face - w.n.x * d;
+        else to.z = w.face - w.n.z * d;
+        to.y = low.max.y;
+        if (!blockedAt(to.x, to.z, to.y) && ceilingAt(to.x, to.z) - to.y > BODY_H + 0.05) {
+          const q = new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(-w.n.x, -w.n.z));
+          this.startHop(to, q, () => {
+            p.pos.copy(to);
+            p.vy = 0;
+          });
+          return;
+        }
+      } else return this.letGo();
+    }
+    p.avatar.setClimbing(climbing || side ? "move" : "hang");
+    const a = p.avatar.root;
+    a.position.copy(pos).addScaledVector(w.n, -(RADIUS - 0.08));
+    a.quaternion.setFromAxisAngle(UP, Math.atan2(-w.n.x, -w.n.z));
   }
 
   /** E: hop onto the flat surface under the crosshair (seekers use it to climb furniture for a better view). */
@@ -724,6 +886,10 @@ export class Room {
 
   private startHop(toPos: THREE.Vector3, toQ: THREE.Quaternion, done: () => void) {
     const p = this.play!;
+    if (p.climb) {
+      p.climb = null;
+      p.avatar.setClimbing(null);
+    }
     const from = p.avatar.root.position.clone();
     const d = from.distanceTo(toPos);
     p.hop = { from, to: toPos, fromQ: p.avatar.root.quaternion.clone(), toQ, k: 0, dur: 0.3 + d * 0.11, arc: Math.max(0.35, toPos.y - from.y + 0.45), done };
@@ -742,7 +908,7 @@ export class Room {
       p.perch = { ...s, pose };
       p.avatar.setPose(pose);
       p.avatar.setCamouflage(patch);
-      p.orbit = { yaw: t.yaw, pitch: 0.3, dist: 2.3 };
+      p.orbit = { yaw: t.yaw, pitch: 0.3, dist: 1.7 };
       // painting needs to see yourself against the surface
       if (p.view === "first") {
         p.view = "third";
@@ -839,7 +1005,8 @@ export class Room {
         h.done();
         this.status(true);
       }
-    } else if (!p.perch) this.walk(dt);
+    } else if (p.climb) this.climbTick(dt);
+    else if (!p.perch) this.walk(dt);
     a.root.visible = p.view === "third";
     this.placeCamera(dt);
     const aim = this.isLocked() || p.view === "first" || !p.perch ? this.aim() : null;
@@ -868,6 +1035,11 @@ export class Room {
     const speed = (has("shift") ? RUN : WALK) * Math.min(1, mv.length());
     if (mv.lengthSq() > 1e-4) mv.normalize().multiplyScalar(speed * dt);
     const pos = p.pos;
+    // holding Space against a wall grabs it (also in mid-jump)
+    if (has(" ")) {
+      const w = wallAhead(pos, fwd);
+      if (w) return this.grab(w);
+    }
     if (!blockedAt(pos.x + mv.x, pos.z, pos.y)) pos.x += mv.x;
     if (!blockedAt(pos.x, pos.z + mv.z, pos.y)) pos.z += mv.z;
     // gravity, jumping and landing on furniture
@@ -900,7 +1072,7 @@ export class Room {
       return;
     }
     if (p.view === "first") {
-      const eye = p.perch && !p.hop ? this.perchEye() : a.position.clone().add(new THREE.Vector3(0, EYE, 0));
+      const eye = p.perch && !p.hop ? this.perchEye() : (p.climb ? p.pos : a.position).clone().add(new THREE.Vector3(0, EYE, 0));
       cam.position.copy(eye);
       cam.quaternion.setFromEuler(new THREE.Euler(p.pitch, p.yaw, 0, "YXZ"));
       return;
@@ -908,9 +1080,9 @@ export class Room {
     // over the shoulder
     const target = a.position.clone().add(new THREE.Vector3(0, BODY_H * 0.95, 0));
     const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
-    const want = target.clone().addScaledVector(look, -1.8).addScaledVector(right, 0.35).add(new THREE.Vector3(0, 0.3, 0));
+    const want = target.clone().addScaledVector(look, -1.4).addScaledVector(right, 0.26).add(new THREE.Vector3(0, 0.22, 0));
     cam.position.lerp(clipCamera(target, want), Math.min(1, dt * 14));
-    cam.lookAt(target.clone().addScaledVector(look, 3).addScaledVector(right, 0.35));
+    cam.lookAt(target.clone().addScaledVector(look, 3).addScaledVector(right, 0.26));
   }
 
   private perchEye() {
@@ -923,8 +1095,8 @@ export class Room {
   private status(force: boolean, aim: PlayPick | null = null) {
     const p = this.play;
     if (!p) return;
-    const s: PlayStatus = { view: p.view, locked: this.isLocked(), perched: !!p.perch, hopping: !!p.hop, aim };
-    const key = `${s.view}|${s.locked}|${s.perched}|${s.hopping}|${aim ? `${aim.patch}:${aim.cell}:${aim.dist <= REACH}` : "-"}`;
+    const s: PlayStatus = { view: p.view, locked: this.isLocked(), perched: !!p.perch, hopping: !!p.hop, climbing: !!p.climb, aim };
+    const key = `${s.view}|${s.locked}|${s.perched}|${s.hopping}|${s.climbing}|${aim ? `${aim.patch}:${aim.cell}:${aim.dist <= REACH}` : "-"}`;
     if (!force && key === this.lastStatus) return;
     this.lastStatus = key;
     this.onPlayStatus?.(s);

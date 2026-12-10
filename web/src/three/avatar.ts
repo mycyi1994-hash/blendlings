@@ -1,4 +1,4 @@
-// The Blendling: a chubby mannequin made in Blender (art/mannequin.py) with four paintable parts
+// The Blendling: a slim, small-headed mannequin made in Blender (art/mannequin.py) with four paintable parts
 // (head, torso, arms, legs), a walk cycle and six cosmetic poses. A primitive stand-in is used until the model loads.
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -6,8 +6,10 @@ import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js
 import { PARTS, PART_ON_BACK, POSES, type Look, type Patch, type V3 } from "../game/room.ts";
 import { normalFor, paintTexture } from "./paint.ts";
 
-/** Height of a Blendling in the room, metres. */
-export const BODY_H = 0.9;
+/** Height of a Blendling in the world, metres. */
+export const BODY_H = 0.63;
+/** Height of the Blender model (art/mannequin.py). */
+const MODEL_H = 0.871;
 /** Pattern tiles per model metre on the body. */
 const SKIN_REPEAT = 2;
 
@@ -60,6 +62,7 @@ export class Avatar {
   private walkPhase = 0;
   private walkSpeed = 0;
   private flash: { part: number; until: number } | null = null;
+  private climbState: "hang" | "move" | null = null;
   look: Look;
 
   constructor(look: Look) {
@@ -75,7 +78,7 @@ export class Avatar {
       }
     });
     this.root.add(body);
-    this.root.scale.setScalar(BODY_H);
+    this.root.scale.setScalar(BODY_H / MODEL_H);
     this.setLook(look);
     this.play(poseClip(look.pose), 0);
   }
@@ -187,6 +190,21 @@ export class Avatar {
     const walk = this.actions.get("Walk");
     // the walk cycle covers about half a body height per second
     if (walk && now) walk.timeScale = THREE.MathUtils.clamp(speed / (BODY_H * 0.9), 0.8, 3.2);
+  }
+
+  /** On a wall: spread out and still while hanging, the walk cycle while climbing. null: back to normal. */
+  setClimbing(state: "hang" | "move" | null) {
+    if (state === this.climbState) return;
+    this.climbState = state;
+    if (state === "move") {
+      this.play("Walk", 0.15);
+      const walk = this.actions.get("Walk");
+      if (walk) walk.timeScale = 2.2;
+    } else if (state === "hang") this.play("Pose_Star", 0.2);
+    else {
+      this.walkSpeed = 0;
+      this.play(poseClip(this.look.pose));
+    }
   }
 
   wave() {

@@ -5,7 +5,7 @@
 # The optional third argument (a review folder, gitignored) also gets a cast shot and deformation check sheets.
 #
 # Built in Blender's Z-up space facing -Y, so after the default +Y-up glTF export it faces +Z in three.js,
-# with +Y up and the origin on the floor between the feet. Height is exactly 1.0 m.
+# with +Y up and the origin on the floor between the feet. Height is 0.872 m (the game scales it).
 #
 # Mesh: one skinned mesh made of closed shells (head, torso, neck, capsule limb segments, mitten hands, feet),
 #   subdivided once and smooth shaded, with no face, so a well-painted body has nothing that gives it away.
@@ -56,19 +56,19 @@ def lin(hexstr):
 
 # ------------------------------------------------------------------------------------------------ body plan
 # Blender metres, Z up, facing -Y; the character's left (.L) is +X.
-HEAD_C, HEAD_R = Vector((0, 0, 0.835)), (0.18, 0.168, 0.165)  # radii x, y, z; top of head at z = 1.0
-ARM_OUT = R(30)  # rest angle of the arms away from the body (a chubby body keeps them out)
+HEAD_C, HEAD_R = Vector((0, 0, 0.768)), (0.102, 0.098, 0.104)  # radii x, y, z; top of head at z = 0.872
+ARM_OUT = R(18)  # rest angle of the arms away from the body
 ARM_DIR = Vector((math.sin(ARM_OUT), 0, -math.cos(ARM_OUT)))
-SH = Vector((0.118, 0.0, 0.552))  # left shoulder pivot
+SH = Vector((0.094, 0.0, 0.552))  # left shoulder pivot
 UA_LEN, FA_LEN, HAND_LEN = 0.112, 0.1, 0.082
 EL = SH + ARM_DIR * UA_LEN
 WR = EL + ARM_DIR * FA_LEN
-HIP = Vector((0.083, 0.0, 0.31))
-KNEE = Vector((0.083, 0.0, 0.19))
-ANK = Vector((0.085, 0.0, 0.078))
-TOE = Vector((0.085, -0.095, 0.032))
-R_SH, R_EL, R_FA, R_WR = 0.056, 0.051, 0.047, 0.042  # shoulder ball, elbow ball, forearm start, wrist
-R_HIP, R_KN, R_SN, R_AN = 0.076, 0.067, 0.061, 0.055  # hip ball, knee ball, shin start, ankle
+HIP = Vector((0.066, 0.0, 0.31))
+KNEE = Vector((0.066, 0.0, 0.19))
+ANK = Vector((0.068, 0.0, 0.07))
+TOE = Vector((0.068, -0.08, 0.028))
+R_SH, R_EL, R_FA, R_WR = 0.042, 0.038, 0.035, 0.031  # shoulder ball, elbow ball, forearm start, wrist
+R_HIP, R_KN, R_SN, R_AN = 0.057, 0.05, 0.046, 0.041  # hip ball, knee ball, shin start, ankle
 
 BONES = [  # name, head, tail, parent, connected  (parents listed before children)
     ("root", (0, 0, 0), (0, 0, 0.12), None, False),
@@ -76,7 +76,7 @@ BONES = [  # name, head, tail, parent, connected  (parents listed before childre
     ("spine", (0, 0, 0.42), (0, 0, 0.49), "hips", True),
     ("chest", (0, 0, 0.49), (0, 0, 0.62), "spine", True),
     ("neck", (0, 0, 0.62), (0, 0, 0.69), "chest", True),
-    ("head", (0, 0, 0.69), (0, 0, 1.0), "neck", True),
+    ("head", (0, 0, 0.69), (0, 0, 0.872), "neck", True),
 ]
 for side, sx in (("L", 1), ("R", -1)):
     m = lambda v: Vector((v.x * sx, v.y, v.z))
@@ -197,7 +197,7 @@ def ellipsoid_rings(n, rs, rw, rd):
 
 def build_body(B):
     up, front = Vector((0, 0, 1)), Vector((0, -1, 0))
-    # head: a big ball, a little fuller below the equator (cheeks)
+    # head: a small ball, a little fuller below the equator (cheeks)
     hx, hy, hz = HEAD_R
     rings = []
     for i in range(13):
@@ -207,23 +207,23 @@ def build_body(B):
     B.lathe(HEAD_C, up, front, rings, 18, "Head", "head", v_start=HEAD_C.z - hz)
     # torso: a pear, widest low at the belly, rounded at the crotch and closing under the head
     prof = [  # z, front, back, half width
-        (0.262, 0, 0, 0), (0.27, 0.05, 0.048, 0.07), (0.284, 0.087, 0.084, 0.112), (0.306, 0.113, 0.106, 0.14),
-        (0.338, 0.128, 0.116, 0.152), (0.375, 0.133, 0.117, 0.153), (0.42, 0.13, 0.113, 0.147),
-        (0.468, 0.121, 0.107, 0.137), (0.515, 0.11, 0.1, 0.125), (0.556, 0.098, 0.092, 0.111),
-        (0.594, 0.085, 0.082, 0.094), (0.628, 0.068, 0.066, 0.072), (0.652, 0.042, 0.04, 0.043), (0.664, 0, 0, 0),
+        (0.262, 0.0, 0.0, 0.0), (0.27, 0.04, 0.038, 0.053), (0.284, 0.07, 0.067, 0.085), (0.306, 0.09, 0.085, 0.106),
+        (0.338, 0.102, 0.093, 0.116), (0.375, 0.106, 0.094, 0.116), (0.42, 0.104, 0.09, 0.112),
+        (0.468, 0.097, 0.086, 0.104), (0.515, 0.088, 0.08, 0.095), (0.556, 0.078, 0.074, 0.084),
+        (0.594, 0.068, 0.066, 0.071), (0.628, 0.054, 0.053, 0.055), (0.652, 0.034, 0.032, 0.033), (0.664, 0.0, 0.0, 0.0),
     ]
     B.lathe(Vector((0, 0, 0)), up, front, [(z, f, b, w, w) for z, f, b, w in prof], 16, "Torso", torso_weights, v_start=0.262)
     # neck (mostly hidden under the head)
-    B.capsule(Vector((0, 0, 0.6)), Vector((0, 0, 0.72)), 0.066, 0.066, 12, "Torso", neck_weights, n0=2, n1=2, nb=4, v_start=0.6)
+    B.capsule(Vector((0, 0, 0.6)), Vector((0, 0, 0.71)), 0.048, 0.048, 12, "Torso", neck_weights, n0=2, n1=2, nb=4, v_start=0.6)
     for sx, side in ((1, "L"), (-1, "R")):
         m = lambda v: Vector((v.x * sx, v.y, v.z))
         # mitten hand: a flat rounded paddle with a thumb nub on the front; built tip -> wrist so V runs upward
         tip = WR + ARM_DIR * HAND_LEN
-        hand = [(t, 0.05 * s, 0.05 * s, 0.035 * s, 0.035 * s) for t, s in
+        hand = [(t, 0.04 * s, 0.04 * s, 0.028 * s, 0.028 * s) for t, s in
                 ((0, 0), (0.01, 0.56), (0.025, 0.83), (0.045, 0.98), (0.065, 1.0), (0.083, 0.88), (0.098, 0.6), (0.106, 0))]
         B.lathe(m(tip), m(-ARM_DIR), front, hand, 10, "Arms", f"hand.{side}", v_start=tip.z)
         th = m(WR + ARM_DIR * 0.032) + Vector((0, -0.04, 0))
-        B.lathe(th, (m(ARM_DIR) * 0.7 + front).normalized(), up, ellipsoid_rings(4, 0.02, 0.018, 0.025), 8, "Arms", f"hand.{side}", v_start=th.z)
+        B.lathe(th, (m(ARM_DIR) * 0.7 + front).normalized(), up, ellipsoid_rings(4, 0.016, 0.014, 0.02), 8, "Arms", f"hand.{side}", v_start=th.z)
         # arm, built wrist -> shoulder; the upper arm owns the visible elbow ball, the forearm tucks into it
         v = B.capsule(m(WR), m(EL), R_WR, R_FA, 10, "Arms", f"forearm.{side}", n0=3, n1=2, bulge=0.002, v_start=WR.z)
         B.capsule(m(EL), m(SH), R_EL, R_SH, 10, "Arms", f"upper_arm.{side}", n0=3, n1=3, bulge=0.004, v_start=v)
@@ -231,10 +231,10 @@ def build_body(B):
         v = B.capsule(m(ANK), m(KNEE), R_AN, R_SN, 12, "Legs", f"shin.{side}", n0=2, n1=2, bulge=0.003, v_start=ANK.z)
         B.capsule(m(KNEE), m(HIP), R_KN, R_HIP, 12, "Legs", f"thigh.{side}", n0=3, n1=3, bulge=0.006, v_start=v)
         # foot: a rounded stubby shoe with a flat sole at z = 0; axis heel -> toe, UV seam under the sole
-        heel = m(Vector((ANK.x, 0.056, 0.036)))
+        heel = m(Vector((ANK.x, 0.048, 0.031)))
         foot = [(t, top, bot, w, w) for t, w, top, bot in
-                ((0, 0, 0, 0), (0.012, 0.034, 0.032, 0.032), (0.036, 0.051, 0.047, 0.042), (0.072, 0.058, 0.049, 0.042),
-                 (0.11, 0.061, 0.043, 0.042), (0.139, 0.057, 0.034, 0.038), (0.158, 0.042, 0.023, 0.027), (0.166, 0, 0, 0))]
+                ((0.0, 0.0, 0.0, 0.0), (0.01, 0.027, 0.027, 0.027), (0.031, 0.041, 0.04, 0.036), (0.062, 0.046, 0.042, 0.036),
+                 (0.095, 0.049, 0.037, 0.036), (0.12, 0.046, 0.029, 0.032), (0.136, 0.034, 0.02, 0.023), (0.143, 0.0, 0.0, 0.0))]
         B.lathe(heel, Vector((0, -1, 0)), up, foot, 12, "Legs", f"foot.{side}", floor=0.0, v_start=0.0)
 
 

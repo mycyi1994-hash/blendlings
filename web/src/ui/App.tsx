@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HIDE_SECONDS, HIDE_STAKE, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type CaughtInfo, type SeekResult, type Shot } from "../game/engine.ts";
-import { HUES, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, isBlocked, paintOf, type Look } from "../game/room.ts";
+import { HUES, LEVEL, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, isBlocked, paintOf, type Look } from "../game/room.ts";
 import { CONTRACT, hasContract } from "../chain/browser.ts";
 import { askWallets, rememberWallet, watchWallets, type Wallet } from "../chain/wallets.ts";
 import { REACH, Room, type PlayPick, type PlayStatus } from "../three/scene.ts";
@@ -10,6 +10,7 @@ import { isMuted, setMuted, sfx } from "./sfx.ts";
 import { Icon } from "./icons.tsx";
 import { BodyDiagram, PaintDock } from "./PaintDock.tsx";
 import { RoomMap } from "./RoomMap.tsx";
+import { WaitingRoom } from "./WaitingRoom.tsx";
 
 type Note = { patch: number; cell: number; kind: "miss" | "rustle"; at: number };
 type Screen = "lobby" | "hide" | "seek" | "results";
@@ -75,6 +76,10 @@ export default function App() {
   const busySince = useRef<number | null>(null);
   const [muted, setMutedState] = useState(isMuted());
   const [assets, setAssets] = useState(false);
+  // the waiting room: the map loads behind it (?nowait skips the countdown once the map is ready, for tests)
+  const [load, setLoad] = useState({ k: 0, step: "Opening the door" });
+  const [entered, setEntered] = useState(false);
+  const noWait = typeof location !== "undefined" && new URLSearchParams(location.search).has("nowait");
 
   // The seeker's private memory of earlier shots: kept in this browser only.
   const notesKey = `blendlings:notes:${mode}:${CONTRACT}:${view.account ?? "practice"}`;
@@ -108,7 +113,7 @@ export default function App() {
       r.highlightPart(k);
       sfx.click();
     };
-    r.loadAssets(new URL(import.meta.env.BASE_URL, window.location.href).href).then(() => setAssets(true));
+    r.prepare(new URL(import.meta.env.BASE_URL, window.location.href).href, (k, step) => setLoad({ k, step })).then(() => setAssets(true));
     (window as any).__room = r;
     return () => r.dispose();
   }, []);
@@ -366,6 +371,7 @@ export default function App() {
   return (
     <div className={`app scr-${screen}`}>
       <div className="stage" ref={stage} />
+      {!entered && !(noWait && load.k >= 1) && <WaitingRoom load={load} title={LEVEL.title} practice={mode === "practice"} onEnter={() => setEntered(true)} />}
       {screen === "lobby" && <div className="vignette" />}
 
       {/* ---------------- top bar */}
@@ -478,7 +484,26 @@ export default function App() {
           {touch ? "Tap a surface to stick to it" : status?.locked ? "Click a surface to stick to it" : "Click the room to look around"}
         </div>
       )}
-      {playing && !touch && showKeys && !perched && (
+      {playing && !touch && status?.climbing && (
+        <div className="keys">
+          <span>
+            <Key k="Space" /> climb · let go to hang
+          </span>
+          <span>
+            <Key k="A" />
+            <Key k="D" /> sideways
+          </span>
+          <span>
+            <Key k="S" /> drop
+          </span>
+          {screen === "hide" && (
+            <span>
+              <Key k="E" /> hide on this wall
+            </span>
+          )}
+        </div>
+      )}
+      {playing && !touch && showKeys && !perched && !status?.climbing && (
         <div className="keys">
           <span>
             <Key k="W" />
@@ -487,7 +512,7 @@ export default function App() {
             <Key k="D" /> walk
           </span>
           <span>
-            <Key k="Space" /> jump
+            <Key k="Space" /> jump · hold at a wall to climb
           </span>
           <span>
             <Key k="V" /> view
