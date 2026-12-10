@@ -1,7 +1,7 @@
 // One view model for both backends: the offline practice room and the Sepolia contract.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as E from "../game/engine.ts";
-import { PATCHES, camoError, catchRadius } from "../game/room.ts";
+import { GRID_MAP, PATCHES, camoError, catchRadius } from "../game/room.ts";
 import { LiveGame, friendlyError, type Leader, type LiveState, type Step } from "../chain/live.ts";
 import { connectLiveGame } from "../chain/browser.ts";
 
@@ -222,6 +222,7 @@ export function useGame(mode: Mode) {
   if (mode === "practice" && typeof window !== "undefined") {
     (window as any).__world = world.current;
     (window as any).__patches = PATCHES;
+    (window as any).__grid = GRID_MAP;
   }
 
   return { view, actions, busy, error, setError, alert, setAlert, xray };

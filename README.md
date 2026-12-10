@@ -15,16 +15,16 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 
 | | |
 |---|---|
-| Live demo | `TODO: Vercel URL` |
+| Live demo | https://web-brown-pi-3qwqk5kg78.vercel.app/ (Practice right away; Sepolia with `?live` once the v3 contract is deployed) |
 | Contract (Sepolia) | `TODO: v3 address` (the House: 128 floor regions, positions on a 0.5 m grid) |
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 
 ![The title screen over the house: hide or seek](docs/screenshots/intro.jpg)
 
-![Painted like the sofa, the Blendling melts into it](docs/screenshots/hide-paint.jpg)
+![Painted like the floorboards, the Blendling melts into the floor](docs/screenshots/hide-paint.jpg)
 
-*Painted like the sofa (legs like the seat, the rest like the back), the Blendling melts into it.*
+*Painted like the floorboards, stripes and all, the Blendling melts into the floor where it stands. The red square is its catch box: perfect paint shrinks it to 1.5 m.*
 
 ## Judge a full round on Sepolia (about 10 minutes)
 
@@ -286,10 +286,10 @@ hide, which is useful for recording demos. `?relaxed` gives five times the time,
 
 | | |
 |---|---|
-| ![Walking into the living room](docs/screenshots/hide-walk.jpg)<br>Walking into the living room | ![Stuck to the sofa seat, the paint dock opens](docs/screenshots/hide-third.jpg)<br>Stuck to the sofa seat, the paint dock opens |
+| ![Walking in the living room, the ring says you can hide here](docs/screenshots/hide-walk.jpg)<br>Stop anywhere: the gold ring means press E to hide right here | ![The paint dock and the pose cards](docs/screenshots/hide-third.jpg)<br>Paint each part by eye; pick a pose from the cards |
 | ![Back on the title screen, your hidden Blendling](docs/screenshots/lobby.jpg)<br>Hidden, with perfect camouflage | ![What the chain sees: an empty house](docs/screenshots/chain-view.jpg)<br>What the chain sees: an empty house |
-| ![Private scan on the house map](docs/screenshots/scan.jpg)<br>A private scan: two areas, counts only you can read | ![A paint ball on the delivery van](docs/screenshots/aim.jpg)<br>Throwing paint balls |
-| ![Caught: the hider pops out where it hid](docs/screenshots/caught.jpg)<br>Caught: the hider pops out where it hid | ![Climbing the garage wall](docs/screenshots/climb.jpg)<br>Climb any wall |
+| ![Private scan on the house map](docs/screenshots/scan.jpg)<br>A private scan: two areas, counts only you can read | ![Paint balls on the pool deck, each with its square](docs/screenshots/aim.jpg)<br>Throwing paint balls: the white square is what each ball covers |
+| ![Caught on the pool deck](docs/screenshots/caught.jpg)<br>Caught: the hider pops out where it stood | ![Climbing the garage wall](docs/screenshots/climb.jpg)<br>Climb any wall |
 
 On a phone: ![Title on a phone](docs/screenshots/phone-title.jpg) ![Paint dock on a phone](docs/screenshots/phone-dock.jpg)
 

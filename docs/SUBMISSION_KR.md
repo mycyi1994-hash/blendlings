@@ -6,30 +6,33 @@
 
 ## 게임 한 줄 요약
 
-눈코입 없는 매끈하고 통통한 마네킹(Blendling)이 되어 1인칭/3인칭(V키)으로 집과 마당을 걸어다니다가(벽 타기 가능), 아무 면에나 달라붙어서
-머리·몸통·팔·다리를 부위별로 칠하고 포즈를 잡아 숨는 숨바꼭질. 다리는 밟고 있는 면, 나머지는 등 뒤 배경과 맞춰야 함.
-숨기 120초, 찾기 120초에 물감공 5발. 숨은 위치, 부위별 색, 포즈, 던진 위치는 전부 암호화되고,
-위장을 얼마나 잘했는지(가장 못 칠한 부위 기준)도 컨트랙트가 암호화된 채로 계산함. 포즈는 보이기만 하고 판정에 안 들어감.
+눈코입 없는 매끈하고 통통한 마네킹(Blendling)이 되어 1인칭/3인칭(V키)으로 집과 마당을 걸어다니다가(벽 타기 가능), **서 있는 그 자리에서
+E 한 번**으로 숨는 숨바꼭질. 정해진 숨을 자리나 가구와의 상호작용은 없음: 바닥·러그·잔디·테이블 위 등 밟고 선 곳 어디든 숨을 수 있고,
+가구와 소품은 전부 장식. 숨으면 머리·몸통·팔·다리를 부위별로 칠하고(다리는 밟은 바닥, 나머지는 등 뒤 배경과 맞춤) 포즈 카드 6개 중 하나를 고름.
+칠을 잘할수록 "잡히는 네모(catch box)"가 작아짐: 엉망 3.5m → 보통 2.5m → 완벽 1.5m. 숨기 120초, 찾기 120초에 물감공 5발.
+숨은 위치(0.5m 격자), 부위별 색, 포즈, 던진 위치는 전부 암호화되고, 위장 점수와 네모 크기도 컨트랙트가 암호화된 채로 계산함. 포즈는 보이기만 하고 판정에 안 들어감.
 
 ## 이미 된 것
 
-- 컨트랙트 v2 `contracts/contracts/Blendlings.sol`: 테스트 26개 + 웹 Sepolia 로직 테스트 3개 통과(FHEVM mock). Sepolia 연산 한도(HCU) 안인 것도 측정함
-  - 숨기(4부위) 1,600만 / 한도 2,000만 (깊이 200만 / 한도 500만)
-  - 6명에게 5발 판정 1,120만, 구역 스캔 330만
-  - v2에서 바뀐 것: Sepolia 맵이 방 하나(64자리) → 집·지하실·마당(14구역, 128자리). 숨고 2분이 지나야 빠져나갈 수 있음(수수료만 받고 바로 나가는 것 방지)
-  - 왜 128자리인가: 암호화된 번호로 공개 표를 찾을 때 자리 N개면 선택 연산 N−1번(각 55k HCU)이 들어서, 한 트랜잭션에 128자리가 한계. 연습 모드의 전체 맵(372자리)은 Sepolia 한도를 넘음
-- 3D 웹게임 `web/`: Sepolia는 집·지하실·마당(숨을 면 128개, 14구역), 연습은 이웃집·수영장·길·지하도·공원까지(372개, 22구역). 1인칭/3인칭 이동(WASD·마우스·점프·벽 타기·V), 면에 달라붙기, 부위별 칠하기와 포즈, 물감공 던지기, 120초 타이머, 잡힌 캐릭터 공개(포즈 그대로 튀어나와 손 흔듦), 모바일 조이스틱
-- 위장 표현: 캐릭터는 눈코입 없는 매끈한 무광. 자리를 잡으면 몸이 그 면의 빛을 그대로 받아서(다리는 밟은 면, 나머지는 배경) 제대로 칠하면 진짜 사라져 보임. 보이는 효과일 뿐 판정과는 무관
-- 연습 모드: 지갑 없이 봇과 플레이. 웹 테스트 25개 통과(엔진 12개, 맵 13개: 맵과 컨트랙트 상수 일치, 모든 구역에 걸어 들어갈 수 있는지, 모든 자리에 손이 닿는지)
-- Sepolia 모드: 지갑 연결, 암호화 입력, 내 정보 복호화, 결과 증명 검증 코드. 웹의 Sepolia 로직(live.ts)을 FHEVM mock에 연결해서 한 판 전체(숨기→부스럭→잡기→공개 복원→빠져나가기)를 자동 테스트로 통과시킴. 실제 relayer·지갑 연결 부분만 미검증
-- README(영문, 심사 기준 대응표), 데모 대본, 스크린샷
-- 재미 개선: 술래 스캔(구역 2곳의 숨은 수를 암호화된 채 세고 본인만 확인), 슬라이더로 눈대중 칠하기(256색, 벽색이 슬라이더 칸에 딱 맞지 않음), 3단계 단순 UI
-- Blender 에셋 파이프라인(전부 스크립트로 재생성 가능): 방 694개 오브젝트·48개 텍스처, 가구 14종, 눈코입 없는 매끈한 무광 마네킹(리깅, 걷기·손흔들기·포즈 6종)과 초상화·포즈 썸네일, 무늬 디테일/노멀 맵, 창밖 풍경, 키 아트 3장
+- 컨트랙트 v3 `contracts/contracts/Blendlings.sol`: 테스트 27개 + 웹 Sepolia 로직 테스트 3개 통과(FHEVM mock). Sepolia 연산 한도(HCU) 안인 것도 측정함
+  - 숨기 1,474만 / 한도 2,000만 (깊이 192만 / 한도 500만)
+  - 6명에게 5발 판정 1,400만(깊이 47만), 구역 스캔 29만
+  - v3에서 바뀐 것: "자리 번호"로 숨던 방식 → **서 있는 위치(x, z 격자 좌표 + 바닥 구역 번호)**로 숨음. 공이 숨은 사람의 네모 안에 떨어지면 잡힘. 같은 8m 칸에 떨어지면 "부스럭"(술래만 앎). 숨고 2분이 지나야 빠져나갈 수 있음
+  - 왜 바닥 구역 128개인가: 암호화된 번호로 공개 표를 찾을 때 구역 N개면 선택 연산 N−1번(각 55k HCU)이 들어서, 한 트랜잭션에 128개가 한계. 연습 모드 전체 맵(246개)은 약 2,100만이라 Sepolia 한도를 넘음
+  - 구역 밖 좌표를 주장하면 위장 점수 최악 + 네모가 맵 전체가 됨(어떤 공에도 잡힘)
+- 3D 웹게임 `web/`: Sepolia는 집·지하실·마당(바닥 구역 128개, 14구역), 연습은 이웃집·수영장·길·지하도·공원까지(246개, 22구역). 1인칭/3인칭 이동(WASD·마우스·점프·벽 타기·턱 올라서기·V), 서 있는 곳에서 숨기(E), 부위별 칠하기와 포즈 카드, 물감공 던지기(조준점에 흰 네모 = 확실히 잡는 범위, 빨간 네모 = 엉망으로 칠한 사람까지 잡는 범위), 120초 타이머, 잡힌 캐릭터 공개(포즈 그대로 튀어나와 손 흔듦), 모바일 조이스틱과 한 화면에 다 들어오는 칠하기 창
+- 소품 약 150개(책, 장난감, 공구, 화분, 정원 잡동사니 등)는 전부 장식: 막지도, 공을 받지도, 숨을 곳을 바꾸지도 않음
+- 위장 표현: 캐릭터는 눈코입 없는 매끈한 무광. 숨으면 몸이 그 자리의 빛을 그대로 받아서 제대로 칠하면 진짜 사라져 보임. 보이는 효과일 뿐 판정과는 무관
+- 연습 모드: 지갑 없이 봇과 플레이. 웹 테스트 26개 통과(규칙 11개, Sepolia 맵 8개, 연습 맵 7개: 맵과 컨트랙트 상수 일치, 걸을 수 있는 곳 아래엔 항상 숨을 바닥이 있는지, 모든 구역에 올라설 수 있는지, 밸런스)
+- Sepolia 모드: 지갑 연결, 암호화 입력, 내 정보 복호화, 결과 증명 검증 코드. 접속 시 컨트랙트의 맵 표가 웹과 같은지 확인(다르면 안내). 웹의 Sepolia 로직(live.ts)을 FHEVM mock에 연결해서 한 판 전체(숨기→부스럭→잡기→공개 복원→빠져나가기)를 자동 테스트로 통과시킴. 실제 relayer·지갑 연결 부분만 미검증
+- README(영문, 심사 기준 대응표), 데모 대본, v3 스크린샷
+- 술래 스캔(구역 2곳의 숨은 수를 암호화된 채 세고 본인만 확인), 슬라이더로 눈대중 칠하기(256색, 바닥색이 슬라이더 칸에 딱 맞지 않음)
+- Blender 에셋: 눈코입 없는 매끈한 무광 마네킹(리깅, 걷기·손흔들기·포즈 6종)과 포즈 썸네일, 무늬 디테일/노멀 맵
 
 ## 네가 해야 할 것
 
 1. ~~별도 공개 저장소로 옮기기~~ 완료: https://github.com/mycyi1994-hash/blendlings (Vercel은 이 저장소, Root Directory `web`)
-2. **Sepolia 다시 배포(v2).** 예전 주소 `0x4980…444c`는 방 하나짜리 v1이라 새 웹과 안 맞아. 게임의 `deploy.html` 페이지에서 지갑으로 버튼 한 번 누르면 돼(`LOCAL_KR.md` 참고). 나온 주소와 블록 번호를 알려주면 README에 넣을게. 소스 검증은 아래 "Etherscan 소스 검증" 참고.
+2. **Sepolia 다시 배포(v3).** 예전 v1·v2 주소는 새 웹과 안 맞아(웹이 접속할 때 맵 표를 비교해서 다르면 알려줘). 게임의 `deploy.html` 페이지에서 지갑으로 버튼 한 번 누르면 돼(`LOCAL_KR.md` 참고). 나온 주소와 블록 번호를 알려주면 README에 넣을게. 소스 검증은 아래 "Etherscan 소스 검증" 참고.
    아래는 Hardhat으로 하는 방법. 테스트하려면 지갑 계정 2개 필요.
    ```bash
    cd contracts
@@ -55,13 +58,13 @@
 
 > Blendlings 🎨 hide-and-seek where you paint yourself to vanish, and even the chain can't see you.
 >
-> Spot, paint and pose stay encrypted: @zama FHEVM scores your camouflage and checks every paint ball blind. Only a catch is revealed.
+> Where you stand, your paint and pose stay encrypted: @zama FHEVM scores your camouflage and checks every paint ball blind. Only a catch is revealed.
 >
 > [게임 URL] #ZamaDeveloperProgram
 
 답글(264자):
 
-> Walk a 3D house as a tiny mannequin, climb anything, stick to any surface and paint head, torso, arms and legs by eye. Seekers scan two areas privately, then throw 5 paint balls. Live on Sepolia, practice with bots, no wallet needed.
+> Walk a 3D house as a tiny mannequin, climb anything, hide wherever you stand and paint head, torso, arms and legs by eye. Seekers scan two areas privately, then throw 5 paint balls. Live on Sepolia, practice with bots, no wallet needed.
 >
 > Code: [저장소 URL]
 
@@ -75,7 +78,7 @@
 
 ## Etherscan 소스 검증 (2분, 선택이지만 추천)
 
-1. https://sepolia.etherscan.io/address/<새 v2 주소>#code → **Verify and Publish**
+1. https://sepolia.etherscan.io/address/<새 v3 주소>#code → **Verify and Publish**
 2. Compiler Type: **Solidity (Standard-Json-Input)**, Compiler Version: **v0.8.27+commit.40a35a09**, License: **BSD-3-Clause-Clear**
-3. 파일 올리기: 저장소의 `contracts/verify-standard-input.json` (deploy.html이 배포하는 v2 바이트코드를 만든 컴파일 입력 그대로)
+3. 파일 올리기: 저장소의 `contracts/verify-standard-input.json` (deploy.html이 배포하는 v3 바이트코드를 만든 컴파일 입력 그대로)
 4. Constructor arguments는 비워두고 Verify. 성공하면 Contract 탭에 초록 체크가 생겨요.
