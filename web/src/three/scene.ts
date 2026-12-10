@@ -4,6 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BASE_RADIUS, GRID, GRID_MAP, IS_ATELIER, LEVEL, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, WORST, ZONE_OF, catchRadius, hidePosAt, paintHsl, shotPosAt, tileRect, worldX, worldZ, type Look, type Patch, type V3 } from "../game/room.ts";
 import { Avatar, BODY_H, NEUTRAL_LOOK, loadAvatarModel } from "./avatar.ts";
 import { buildHouse } from "./house.ts";
@@ -549,27 +550,39 @@ export class Room {
     this.controls.maxPolarAngle = Math.PI * 0.48;
   }
 
+  /** Floors and rugs. Pieces that look alike (same paint, pattern and tiling) are merged per area, so the big map
+   *  draws about a third fewer meshes; scan tints still go per area, since each mesh belongs to one area. */
   private addPatches() {
     const s = this.scene;
+    const groups = new Map<string, { geos: THREE.BufferGeometry[]; p: Patch; repeat: number; zone: number | null }>();
     // the level's spots, then surfaces that are only scenery here (the rest of The House, on Sepolia)
     for (const p of [...PATCHES, ...(LEVEL.scenery ?? [])]) {
       const spot = PATCHES[p.id] === p;
-      const geo = new THREE.PlaneGeometry(p.hu * 2, p.hv * 2);
       const repeat = Math.max(1, Math.round(Math.max(p.hu, p.hv)));
-      const mesh = new THREE.Mesh(geo, surfaceMaterial(paintTexture(p.color, p.pattern, repeat), p.pattern, repeat));
+      const geo = new THREE.PlaneGeometry(p.hu * 2, p.hv * 2);
       const u = v3(p.u);
       const n = v3(p.normal);
       // PlaneGeometry spans x/y with normal +z; map x -> u, z -> n, y -> n x u (right-handed)
       const vv = new THREE.Vector3().crossVectors(n, u);
-      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, vv, n));
-      mesh.position.copy(v3(p.center));
+      geo.applyMatrix4(new THREE.Matrix4().makeBasis(u, vv, n).setPosition(v3(p.center)));
+      const zone = spot ? ZONE_OF[p.id] : null;
+      const where = zone ?? `${Math.floor(p.center[0] / 24)},${Math.floor(p.center[2] / 24)}`;
+      const key = `${where}|${p.color}|${p.pattern}|${repeat}|${p.ground ? 1 : 0}`;
+      const g = groups.get(key);
+      if (g) g.geos.push(geo);
+      else groups.set(key, { geos: [geo], p, repeat, zone });
+    }
+    for (const { geos, p, repeat, zone } of groups.values()) {
+      const geo = geos.length > 1 ? mergeGeometries(geos, false)! : geos[0];
+      if (geos.length > 1) geos.forEach((g) => g.dispose());
+      const mesh = new THREE.Mesh(geo, surfaceMaterial(paintTexture(p.color, p.pattern, repeat), p.pattern, repeat));
       mesh.receiveShadow = true;
       // floors sit a hair above the house's own floor and rugs a hair above them: pull each layer forward in depth
       const m = mesh.material as THREE.Material;
       m.polygonOffset = true;
       m.polygonOffsetFactor = m.polygonOffsetUnits = p.ground ? -1 : -2;
-      if (spot) {
-        mesh.userData.patch = p.id;
+      if (zone !== null) {
+        mesh.userData.zone = zone;
         this.patchMeshes.push(mesh);
       } else mesh.userData.decor = true;
       s.add(mesh);
@@ -1432,7 +1445,7 @@ export class Room {
   setZones(tints: Record<number, number | null>) {
     for (const m of this.patchMeshes) {
       const mat = m.material as THREE.MeshStandardMaterial;
-      const c = tints[ZONE_OF[m.userData.patch as number]];
+      const c = tints[m.userData.zone as number];
       if (c == null) {
         mat.emissive.setHex(0x000000);
         mat.emissiveIntensity = 0;
