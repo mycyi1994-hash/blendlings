@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HIDE_SECONDS, HIDE_STAKE, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type CaughtInfo, type SeekResult, type Shot } from "../game/engine.ts";
 import { HUES, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, isBlocked, paintOf, type Look } from "../game/room.ts";
-import { CONTRACT, walletAvailable } from "../chain/browser.ts";
+import { CONTRACT, hasContract } from "../chain/browser.ts";
+import { findWallets, rememberWallet, type Wallet } from "../chain/wallets.ts";
 import { REACH, Room, type PlayPick, type PlayStatus } from "../three/scene.ts";
 import { NEUTRAL_LOOK, SEEKER_LOOK } from "../three/avatar.ts";
 import { grade, useGame, type Mode, type View } from "./useGame.ts";
@@ -440,7 +441,10 @@ export default function App() {
           view={view}
           busy={!!busy}
           needsWallet={needsWallet}
-          onConnect={() => actions.connect().catch(() => {})}
+          onConnect={(w) => {
+            rememberWallet(w.info.rdns);
+            actions.connect(w.provider).catch(() => {});
+          }}
           onJoin={() => actions.join().catch(() => {})}
           onHide={startHide}
           onSeek={startSeek}
@@ -641,7 +645,7 @@ function Title(props: {
   view: View;
   busy: boolean;
   needsWallet: boolean;
-  onConnect: () => void;
+  onConnect: (w: Wallet) => void;
   onJoin: () => void;
   onHide: () => void;
   onSeek: () => void;
@@ -671,16 +675,12 @@ function Title(props: {
             <h3>
               <Icon name="wallet" /> Play on Sepolia
             </h3>
-            {walletAvailable() ? (
-              <button className="btn big" disabled={busy} onClick={props.onConnect}>
-                Connect wallet
-              </button>
-            ) : !CONTRACT ? (
+            {!hasContract() ? (
               <p className="muted">
                 No contract yet. <a href={`${import.meta.env.BASE_URL}deploy.html`}>Deploy one with your wallet</a> or play Practice.
               </p>
             ) : (
-              <p className="muted">No browser wallet found. Install MetaMask, or play Practice.</p>
+              <WalletPicker busy={busy} onPick={props.onConnect} />
             )}
           </div>
         ) : props.mode === "sepolia" && !view.joined ? (
@@ -787,6 +787,26 @@ function Title(props: {
         </p>
       </footer>
     </>
+  );
+}
+
+/** One button per wallet the browser has, so players with several extensions pick theirs. */
+function WalletPicker({ busy, onPick }: { busy: boolean; onPick: (w: Wallet) => void }) {
+  const [wallets, setWallets] = useState<Wallet[] | null>(null);
+  useEffect(() => {
+    findWallets().then(setWallets);
+  }, []);
+  if (!wallets) return <p className="muted">Looking for your wallets…</p>;
+  if (!wallets.length) return <p className="muted">No browser wallet found. Install OKX Wallet, MetaMask or Rabby, or play Practice.</p>;
+  return (
+    <div className="wallets">
+      {wallets.length > 1 && <p className="muted small">Pick the wallet you use:</p>}
+      {wallets.map((w) => (
+        <button key={w.info.uuid} className="btn big ghost wallet" disabled={busy} onClick={() => onPick(w)}>
+          {w.info.icon ? <img src={w.info.icon} alt="" /> : <Icon name="wallet" />} {w.info.name}
+        </button>
+      ))}
+    </div>
   );
 }
 

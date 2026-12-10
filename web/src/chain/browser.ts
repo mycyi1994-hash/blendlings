@@ -2,6 +2,7 @@
 import { BrowserProvider } from "ethers";
 import { encrypt8s, publicDecrypt, userDecrypt } from "./fhe.ts";
 import { LiveGame, type FheAdapter } from "./live.ts";
+import { switchToSepolia } from "./wallets.ts";
 
 const KEY = "blendlings:contract";
 
@@ -37,17 +38,15 @@ export const CONTRACT = ENV_CONTRACT || local?.address || "";
 const DEPLOY_BLOCK = Number(import.meta.env.VITE_DEPLOY_BLOCK ?? local?.block ?? 0);
 const SEPOLIA = 11155111n;
 
-export const walletAvailable = () => Boolean((window as any).ethereum) && /^0x[0-9a-fA-F]{40}$/.test(CONTRACT);
+export const hasContract = () => /^0x[0-9a-fA-F]{40}$/.test(CONTRACT);
 
-export async function connectLiveGame(): Promise<LiveGame> {
-  const eth = (window as any).ethereum;
-  if (!eth) throw new Error("No browser wallet found. Install MetaMask or Rabby.");
-  let provider = new BrowserProvider(eth);
-  await provider.send("eth_requestAccounts", []);
-  if ((await provider.getNetwork()).chainId !== SEPOLIA) {
-    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xaa36a7" }] });
-    provider = new BrowserProvider(eth);
-  }
+/** Connects the game to the wallet the player picked (an EIP-1193 provider: OKX, MetaMask, Rabby…). */
+export async function connectLiveGame(eth: any): Promise<LiveGame> {
+  if (!eth) throw new Error("No browser wallet found. Install OKX Wallet, MetaMask or Rabby.");
+  await eth.request({ method: "eth_requestAccounts" });
+  await switchToSepolia(eth);
+  const provider = new BrowserProvider(eth);
+  if ((await provider.getNetwork()).chainId !== SEPOLIA) throw new Error("Switch your wallet to the Sepolia network and try again.");
   const signer = await provider.getSigner();
   const account = await signer.getAddress();
   // Switching account or network in the wallet starts over cleanly as that account.

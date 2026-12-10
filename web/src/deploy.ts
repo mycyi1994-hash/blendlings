@@ -3,6 +3,7 @@ import { BrowserProvider, Contract, ContractFactory, formatEther, isAddress, typ
 import abi from "./chain/abi.json" with { type: "json" };
 import code from "./chain/bytecode.json" with { type: "json" };
 import { saveContract } from "./chain/browser.ts";
+import { findWallets, rememberWallet, switchToSepolia, type Wallet } from "./chain/wallets.ts";
 
 const SEPOLIA = 11155111n;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -21,18 +22,16 @@ const errText = (e: any) => {
 let signer: Signer | null = null;
 let provider: BrowserProvider | null = null;
 
-async function connect() {
-  const eth = (window as any).ethereum;
-  if (!eth) return say("s1", "No browser wallet found. Install MetaMask, then reload this page.", "err");
+async function connect(w: Wallet) {
+  const eth = w.provider;
   try {
-    say("s1", "Waiting for the wallet…");
+    say("s1", `Waiting for ${w.info.name}…`);
     await eth.request({ method: "eth_requestAccounts" });
+    say("s1", "Switching the wallet to Sepolia…");
+    await switchToSepolia(eth);
     provider = new BrowserProvider(eth);
-    if ((await provider.getNetwork()).chainId !== SEPOLIA) {
-      say("s1", "Switching the wallet to Sepolia…");
-      await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xaa36a7" }] });
-      provider = new BrowserProvider(eth);
-    }
+    if ((await provider.getNetwork()).chainId !== SEPOLIA) throw new Error("Switch your wallet to the Sepolia network and try again.");
+    rememberWallet(w.info.rdns);
     signer = await provider.getSigner();
     const account = await signer.getAddress();
     const balance = await provider.getBalance(account);
@@ -122,7 +121,26 @@ async function useExisting() {
   }
 }
 
-$("connect").addEventListener("click", connect);
+findWallets().then((ws) => {
+  const box = $("wallets");
+  box.textContent = "";
+  if (!ws.length) {
+    box.innerHTML = '<span class="note">No browser wallet found. Install OKX Wallet or MetaMask, then reload this page.</span>';
+    return;
+  }
+  for (const w of ws) {
+    const b = document.createElement("button");
+    if (w.info.icon) {
+      const i = document.createElement("img");
+      i.src = w.info.icon;
+      i.alt = "";
+      b.append(i);
+    }
+    b.append(w.info.name);
+    b.addEventListener("click", () => connect(w));
+    box.append(b);
+  }
+});
 $("deploy").addEventListener("click", deploy);
 $("use").addEventListener("click", useExisting);
 $("copy").addEventListener("click", async () => {

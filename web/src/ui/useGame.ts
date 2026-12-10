@@ -28,7 +28,7 @@ export type View = {
 };
 
 export type Actions = {
-  connect: () => Promise<void>;
+  connect: (eth?: any) => Promise<void>;
   join: () => Promise<void>;
   refill: () => Promise<void>;
   hide: (h: E.Hider) => Promise<void>;
@@ -192,10 +192,10 @@ export function useGame(mode: Mode) {
       };
 
     return {
-      connect: () =>
+      connect: (eth) =>
         run("Connecting", async (step) => {
-          step("Connecting your wallet…");
-          const g = await connectLiveGame();
+          step("Confirm in your wallet…");
+          const g = await connectLiveGame(eth);
           live.current = g;
           step("Reading the room…");
           setLiveState(await g.load());

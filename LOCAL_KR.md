@@ -13,9 +13,9 @@
 
 1. zip을 풀고 `start.bat`(윈도우) 또는 `start.command`(맥)를 더블클릭. Node.js나 Python 중 하나가 있으면 열려요.
 2. 브라우저 주소창에 **http://localhost:8080/deploy.html**
-3. **Connect wallet** → MetaMask에서 연결 승인 (네트워크는 Sepolia)
+3. 지갑 목록에서 **쓰는 지갑**(OKX Wallet, MetaMask 등)을 눌러 연결 승인 (네트워크는 Sepolia, 없으면 자동으로 추가를 물어봐요)
 4. **Deploy** → MetaMask에서 확인 → 15초쯤 기다리면 컨트랙트 주소가 나와요
-5. **Open the game on Sepolia** → 게임이 그 컨트랙트로 열려요. **Connect wallet** → **Claim 300 seeds** → 숨기
+5. **Open the game on Sepolia** → 게임이 그 컨트랙트로 열려요. 지갑 목록에서 같은 지갑 선택 → **Claim 300 seeds** → 숨기
 6. 찾기는 다른 계정으로: MetaMask에서 Account 2로 바꾸면 페이지가 새로고침돼요 → 연결 → 씨앗 받기 → 스캔·던지기·발사
 7. 3단계 아래 상자의 두 줄(`VITE_CONTRACT_ADDRESS=…`, `VITE_DEPLOY_BLOCK=…`)을 복사해서 알려주세요. 공개 사이트에 넣을 값이에요(비밀 아님).
 

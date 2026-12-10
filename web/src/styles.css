@@ -1478,3 +1478,18 @@ kbd.key {
     padding: 12px;
   }
 }
+
+/* wallet picker */
+.wallets {
+  display: grid;
+  gap: 8px;
+}
+.btn.wallet {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.btn.wallet img {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}

@@ -43,6 +43,9 @@
       .copy input { flex: 1; min-width: 0; background: #0006; border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 10px; font: 13px ui-monospace, monospace; }
       .copy button { padding: 10px 14px; font-size: 14px; }
       .note { font-size: 13px; color: var(--muted); }
+      .wallet-list { display: flex; flex-wrap: wrap; gap: 8px; }
+      .wallet-list button { display: inline-flex; align-items: center; gap: 10px; background: #fff; }
+      .wallet-list img { width: 24px; height: 24px; border-radius: 6px; }
       details { margin-top: 10px; }
       summary { cursor: pointer; color: var(--muted); font-size: 14px; }
     </style>
@@ -50,12 +53,12 @@
   <body>
     <main>
       <h1>Deploy Blendlings</h1>
-      <p class="sub">Put the game's contract on Ethereum Sepolia (the Zama testnet) with your own wallet. Your keys never leave MetaMask.</p>
+      <p class="sub">Put the game's contract on Ethereum Sepolia (the Zama testnet) with your own wallet. Your keys never leave your wallet.</p>
 
       <section class="card" id="step1">
         <h2><span class="num">1</span> Connect your wallet</h2>
-        <p class="note">MetaMask (or Rabby) on <b>Sepolia</b>, with about 0.05 test ETH for the deployment.</p>
-        <button id="connect">Connect wallet</button>
+        <p class="note">Any browser wallet (OKX Wallet, MetaMask, Rabby…) with about 0.05 <b>Sepolia</b> test ETH. Pick yours:</p>
+        <div id="wallets" class="wallet-list"><span class="note">Looking for your wallets…</span></div>
         <dl class="kv" id="who" hidden>
           <dt>Account</dt><dd id="acct"></dd>
           <dt>Network</dt><dd id="net"></dd>
