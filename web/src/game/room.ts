@@ -6,7 +6,7 @@
 import { ATELIER, ATELIER_ROOM, FURNITURE_FROM as ATELIER_FURNITURE_FROM, UPPER_WALLS as ATELIER_UPPER_WALLS } from "./atelier.ts";
 import { HOME } from "./home.ts";
 import { HOUSE } from "./house.ts";
-import { GRID, camoError, catchRadius, gridX, gridZ, inRegion, isCaught, makeGrid, patchRect, regionBox, worldX, worldZ, type HidePos, type Level, type Look, type Patch, type ShotPos, type V3 } from "./kit.ts";
+import { GRID, camoError, catchRadius, gridX, gridZ, inRegion, isCaught, makeGrid, patchRect, regionBox, worldX, worldZ, type Extra, type HidePos, type Level, type Look, type Patch, type ShotPos, type V3 } from "./kit.ts";
 
 export * from "./kit.ts";
 
@@ -59,7 +59,19 @@ export function hidePosAt(x: number, y: number, z: number): (HidePos & { y: numb
 /** Where a paint ball that hit this point lands on the grid. */
 export const shotPosAt = (x: number, y: number, z: number): ShotPos => ({ gx: gridX(GRID_MAP, x), gz: gridZ(GRID_MAP, z, y) });
 /** Where a hider stands in the world (on top of its region). */
-export const hideWorld = (h: HidePos): V3 => [worldX(GRID_MAP, h.gx), PATCHES[h.region]?.center[1] ?? 0, worldZ(GRID_MAP, h.gz)];
+export const hideWorld = (h: HidePos & { extra?: Extra }): V3 => [
+  worldX(GRID_MAP, h.gx) + clampOff(h.extra?.ox),
+  PATCHES[h.region]?.center[1] ?? 0,
+  worldZ(GRID_MAP, h.gz) + clampOff(h.extra?.oz),
+];
+/** A hider never draws outside the grid step the contract has them on, whatever their extras claim. */
+const clampOff = (v: number | undefined) => (Number.isFinite(v) ? Math.max(-GRID / 2, Math.min(GRID / 2, v!)) : 0);
+/** The extras of someone settling at this exact point, facing yaw. */
+export function extraAt(x: number, z: number, y: number, yaw: number, mini = false, brush: Uint8Array | null = null): Extra {
+  const gx = gridX(GRID_MAP, x);
+  const gz = gridZ(GRID_MAP, z, y);
+  return { yaw, ox: x - worldX(GRID_MAP, gx), oz: z - worldZ(GRID_MAP, gz), mini, brush };
+}
 /** Would this ball have caught this (revealed) hider? Same rule as the contract. */
 export function wasHit(h: HidePos & Look, s: ShotPos) {
   const region = PATCHES[h.region];

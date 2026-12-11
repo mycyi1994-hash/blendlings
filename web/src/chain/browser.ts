@@ -67,7 +67,7 @@ export async function connectLiveGame(eth: any): Promise<LiveGame> {
     eth.on?.("chainChanged", () => location.reload());
   }
   const fhe: FheAdapter = {
-    encrypt8s: (contract, user, values) => encrypt8s(eth, contract, user, values),
+    encrypt8s: (contract, user, values, key) => encrypt8s(eth, contract, user, values, key),
     publicDecrypt: (handles) => publicDecrypt(eth, handles),
     userDecrypt: (contract, user, handles) => userDecrypt(eth, contract, user, handles),
   };

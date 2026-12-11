@@ -2,7 +2,7 @@
 // bot seekers, so anyone can play a full round in the browser without a wallet.
 // Bots only act on information a real player would have onchain.
 import { HOME } from "./home.ts";
-import { GRID_MAP, LEVEL, PARTS, PATCHES, POSES, SCAN_ZONES, WORST, ZONE_NAMES, ZONE_OF, camoError, catchRadius, inRegion, isCaught, partTarget, regionBox, tileOf, type HidePos, type Look, type ShotPos } from "./room.ts";
+import { GRID_MAP, LEVEL, PARTS, PATCHES, POSES, SCAN_ZONES, WORST, ZONE_NAMES, ZONE_OF, camoError, catchRadius, inRegion, isCaught, partTarget, regionBox, tileOf, type Extra, type HidePos, type Look, type ShotPos } from "./room.ts";
 
 export const ME = "you";
 export const MAX_SLOTS = 6;
@@ -10,20 +10,25 @@ export const SHOTS = 5;
 export const START_SEEDS = 300;
 export const REFILL_SEEDS = 150;
 export const HIDE_STAKE = 40;
-export const SEEK_COST = 25;
+export const SEEK_COST = 15;
 export const SCAN_COST = 10;
 export const HIDE_SECONDS = 120;
-export const SEEK_SECONDS = 120;
+export const SEEK_SECONDS = 180;
 
 /** Where a Blendling hides (region and grid step) plus the look: four part paints, four part patterns and a
- *  (cosmetic) pose. */
-export type Hider = HidePos & Look;
+ *  (cosmetic) pose, and the extras only the eye cares about (facing, size, brush paint). */
+export type Hider = HidePos & Look & { extra?: Extra };
 /** inside: the position lies in the region it claims (otherwise any ball catches it, like onchain). */
 export type Slot = Hider & { owner: string; radius: number; inside: boolean; bounty: number; hiddenAt: number };
-export type Player = { name: string; seeds: number; catches: number; escapes: number; best: number; bot: boolean };
+/** ticket: paid to look (see look); the next seek uses it up. seen: which hide each of your looks has shown you, by
+ *  slot (a slot someone else has taken since is dark again). */
+export type Player = { name: string; seeds: number; catches: number; escapes: number; best: number; bot: boolean; ticket?: boolean; seen?: Record<number, string> };
 export type Shot = ShotPos;
 export type CaughtInfo = Hider & { owner: string; name: string; bounty: number };
 export type SeekResult = { caught: CaughtInfo[]; rustles: number };
+/** A hider as a seeker sees them after looking into their area: where they stand, how they painted themselves, and the catch box that
+ *  follows from it (anyone can work it out from the paint). id: their slot in the room. */
+export type Target = Hider & { id: number; owner: string; name: string; bounty: number; radius: number; inside: boolean };
 export type FeedItem = { id: number; kind: "hide" | "seek" | "catch" | "escape" | "info"; text: string };
 
 export type World = {
@@ -61,6 +66,12 @@ function log(w: World, kind: FeedItem["kind"], text: string) {
   w.feed = [{ id: ++w.seq, kind, text }, ...w.feed].slice(0, 60);
 }
 
+/** Who a seeker sees in the room (everyone hiding but themselves). */
+/** One hide, told apart from whoever stood in that slot before or after. */
+const hideKey = (s: Slot) => `${s.owner}@${s.hiddenAt}`;
+/** Everyone your looks have shown you so far and who is still hiding. */
+export const targetsOf = (w: World, who: string): Target[] =>
+  w.slots.flatMap((s, id) => (s && s.owner !== who && w.players[who].seen?.[id] === hideKey(s) ? [{ ...s, id, name: w.players[s.owner].name }] : []));
 export const mySlot = (w: World) => w.slots.findIndex((s) => s?.owner === ME);
 export const others = (w: World, who: string) => w.slots.filter((s) => s && s.owner !== who).length;
 export const canRefill = (w: World) => w.players[ME].seeds < SEEK_COST;
@@ -82,7 +93,7 @@ export function hide(w: World, owner: string, h: Hider) {
   p.seeds -= HIDE_STAKE;
   const inside = inRegion(GRID_MAP, PATCHES[region], h.gx, h.gz);
   const radius = catchRadius(inside ? camoError(PATCHES[region], look) : WORST);
-  w.slots[free] = { owner, region, gx: h.gx, gz: h.gz, ...look, radius, inside, bounty: HIDE_STAKE, hiddenAt: w.now };
+  w.slots[free] = { owner, region, gx: h.gx, gz: h.gz, ...look, extra: h.extra, radius, inside, bounty: HIDE_STAKE, hiddenAt: w.now };
   log(w, "hide", `${p.name} vanished into the room.`);
   return w.slots[free]!;
 }
@@ -112,21 +123,27 @@ export function scan(w: World, seeker: string, zones: number[]): number[] {
   return counts;
 }
 
-/** Same logic as Blendlings.seek + resolveSeek. */
+/** Same logic as Blendlings.lookIn: pay the seek fee (it feeds everyone hiding) to see who hides in one area, as
+ *  they painted themselves. The rest of the house stays dark. Every look costs the fee; the ticket it buys is good
+ *  for one seek. */
+export function look(w: World, seeker: string, area: number) {
+  const p = w.players[seeker];
+  payHiders(w, seeker, SEEK_COST);
+  p.ticket = true;
+  p.seen ??= {};
+  w.slots.forEach((s, i) => {
+    if (s && s.owner !== seeker && ZONE_OF[s.region] === area) p.seen![i] = hideKey(s);
+  });
+}
+
+/** Same logic as Blendlings.seek + resolveSeek: fire up to five balls with the ticket from look. */
 export function seek(w: World, seeker: string, shots: Shot[]): SeekResult {
   const p = w.players[seeker];
   if (shots.length < 1 || shots.length > SHOTS) throw new Error("Fire 1 to 5 shots.");
-  if (p.seeds < SEEK_COST) throw new Error("Not enough seeds.");
+  if (!p.ticket) throw new Error("Look into the room first.");
   const targets = w.slots.map((s, i) => ({ s, i })).filter((x) => x.s && x.s.owner !== seeker) as { s: Slot; i: number }[];
   if (!targets.length) throw new Error("Nobody else is hiding right now.");
-
-  p.seeds -= SEEK_COST;
-  const share = Math.floor(SEEK_COST / targets.length);
-  let dust = SEEK_COST - share * targets.length;
-  for (const t of targets) {
-    t.s.bounty += share + dust;
-    dust = 0;
-  }
+  p.ticket = false;
 
   const res: SeekResult = { caught: [], rustles: 0 };
   for (const { s, i } of targets) {
@@ -136,7 +153,7 @@ export function seek(w: World, seeker: string, shots: Shot[]): SeekResult {
       if (isCaught(s, shot)) hit = true;
     });
     if (hit) {
-      res.caught.push({ owner: s.owner, name: w.players[s.owner].name, region: s.region, gx: s.gx, gz: s.gz, paints: s.paints, patterns: s.patterns, pose: s.pose, bounty: s.bounty });
+      res.caught.push({ owner: s.owner, name: w.players[s.owner].name, region: s.region, gx: s.gx, gz: s.gz, paints: s.paints, patterns: s.patterns, pose: s.pose, extra: s.extra, bounty: s.bounty });
       p.seeds += s.bounty;
       p.catches += 1;
       w.slots[i] = null;
@@ -164,10 +181,11 @@ export function slipAway(w: World, owner: string) {
 
 // ---------------------------------------------------------------- bots
 
-/** Bots can spot hiders by eye in The House (a big map, so blind balls almost never land).
- *  Chance to spot a hider in the area they search, by catch box 3 (perfect paint), 5 or 7 (sloppy). */
-const EYES = LEVEL.id === "house";
-const SPOT_CHANCE: Record<number, number> = { 3: 0.08, 5: 0.3, 7: 0.65 };
+/** Bots seek by eye, like players: they walk through a few areas and may spot who hides there.
+ *  Chance to spot a hider in an area they search, by catch box 1 (perfect paint), 2 or 3 (sloppy). */
+const SPOT_CHANCE: Record<number, number> = { 1: 0.07, 2: 0.3, 3: 0.65 };
+/** Areas a bot looks into on one seek when its scan found nobody (or it did not scan). Each costs the seek fee. */
+const BOT_WALK = 2;
 const randomIn = (rng: Rng, region: number): ShotPos => {
   const [x0, x1, z0, z1] = regionBox(GRID_MAP, PATCHES[region]);
   return { gx: x0 + Math.floor(rng() * (x1 - x0 + 1)), gz: z0 + Math.floor(rng() * (z1 - z0 + 1)) };
@@ -204,7 +222,11 @@ function botHide(w: World, rng: Rng, bot: string) {
     paints.push(paint);
     patterns.push(q > 0.8 && rng() < 0.4 ? (t.pattern + 1) % 3 : t.pattern);
   });
-  hide(w, bot, { region: patch.id, ...at, paints, patterns, pose: Math.floor(rng() * POSES.length) });
+  const pose = Math.floor(rng() * POSES.length);
+  // bots face away from their backdrop, give or take, and stand anywhere inside their grid step
+  const f = patch.facing;
+  const extra: Extra = { yaw: Math.atan2(f[0], f[2]) + (rng() - 0.5) * 1.2, ox: (rng() - 0.5) * 0.4, oz: (rng() - 0.5) * 0.4, mini: rng() < 0.2, brush: null };
+  hide(w, bot, { region: patch.id, ...at, paints, patterns, pose, extra });
 }
 
 function botSeek(w: World, rng: Rng, bot: string) {
@@ -220,15 +242,18 @@ function botSeek(w: World, rng: Rng, bot: string) {
     busy = zones.filter((_, k) => counts[k] > 0);
     if (busy.length) pool = weighted.filter((id) => busy.includes(ZONE_OF[id]));
   }
+  // The bot pays to look into the busy areas (or one or two at random), as far as its seeds go, and looks around:
+  // a sloppy paint job is easy to spot, a perfect one hardly ever. A spotted hider gets a ball on (or right next to)
+  // them.
+  const wish = busy.length ? busy : [...new Set([...Array(BOT_WALK)].map(() => Math.floor(rng() * nz)))];
+  const walked = wish.filter((_, k) => k === 0 || w.players[bot].seeds >= SEEK_COST * (k + 1));
+  for (const z of walked) look(w, bot, z);
   const shots: Shot[] = [];
-  if (EYES && busy.length) {
-    // In the big house a bot walks to the busy area and looks around, like a player would: a sloppy paint job is
-    // easy to spot, a perfect one hardly ever. Spotted hiders draw a ball at (or right next to) them.
-    for (const s of w.slots) {
-      if (!s || s.owner === bot || !busy.includes(ZONE_OF[s.region]) || shots.length >= SHOTS) continue;
-      if (rng() < (SPOT_CHANCE[s.radius] ?? 0.65)) shots.push({ gx: s.gx + Math.floor(rng() * 5) - 2, gz: s.gz + Math.floor(rng() * 5) - 2 });
-    }
+  for (const s of targetsOf(w, bot)) {
+    if (!walked.includes(ZONE_OF[s.region]) || shots.length >= SHOTS) continue;
+    if (rng() < (s.inside ? (SPOT_CHANCE[s.radius] ?? 0.65) : 1)) shots.push({ gx: s.gx + Math.floor(rng() * 3) - 1, gz: s.gz + Math.floor(rng() * 3) - 1 });
   }
+  // the rest of the paint goes on things that only looked like someone
   while (shots.length < SHOTS) shots.push(randomIn(rng, pick(rng, pool)));
   return seek(w, bot, shots);
 }

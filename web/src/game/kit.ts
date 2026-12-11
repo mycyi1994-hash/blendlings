@@ -40,6 +40,13 @@ export const POSES = ["Stand", "Crouch", "Sit", "Star", "Curl", "Lie"] as const;
 
 /** Everything a hider chooses about how they look: one paint byte and one pattern per part, and a pose. */
 export type Look = { paints: number[]; patterns: number[]; pose: number };
+/** Everything about a hider that is only for the eye: which way they face, where exactly they stand inside their
+ *  grid step (metres from its centre), their size, and the free-hand brush paint on their body (packed, see
+ *  three/skin.ts). The contract never judges any of it; seekers see it. */
+export type Extra = { yaw: number; ox: number; oz: number; mini: boolean; brush: Uint8Array | null };
+export const NO_EXTRA: Extra = { yaw: 0, ox: 0, oz: 0, mini: false, brush: null };
+/** How much smaller a mini Blendling is. */
+export const MINI_SCALE = 0.62;
 export const packPatterns = (ps: number[]) => ps.reduce((m, p, k) => m | ((p & 3) << (2 * k)), 0);
 export const unpackPatterns = (b: number) => [0, 1, 2, 3].map((k) => (b >> (2 * k)) & 3);
 
@@ -208,9 +215,11 @@ export function perfectLook(p: Patch, pose = 0): Look {
 
 /** Part error of a Blendling that is not inside the region it claims. */
 export const WORST = 10;
-export const BASE_RADIUS = 3;
-/** Catch box half-size in grid steps: error 0-1 -> 3 (1.5 m), 2-3 -> 5 (2.5 m), 4+ -> 7 (3.5 m). */
-export const catchRadius = (err: number) => BASE_RADIUS + 2 * Math.min(err >> 1, 2);
+export const BASE_RADIUS = 1;
+/** Catch box half-size in grid steps. Seekers see hiders and aim at them, so the box is a splash zone: a ball on your
+ *  own step or the next one always finds you; error 0-1 -> 1, 2-3 -> 2, 4+ -> 3 steps (a near miss still splashes a
+ *  sloppy painter). */
+export const catchRadius = (err: number) => BASE_RADIUS + Math.min(err >> 1, 2);
 
 /** Where a hider is, as the contract sees it. */
 export type HidePos = { region: number; gx: number; gz: number };

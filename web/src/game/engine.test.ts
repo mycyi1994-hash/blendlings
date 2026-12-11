@@ -6,7 +6,10 @@ import type { World } from "./engine.ts";
 import type { Look } from "./room.ts";
 
 process.env.BLENDLINGS_LEVEL = "house";
-const { HIDE_STAKE, ME, SCAN_COST, SEEK_COST, START_SEEDS, hide, mulberry32, newWorld, scan, seek, slipAway, tick } = await import("./engine.ts");
+const E = await import("./engine.ts");
+const { HIDE_STAKE, ME, SCAN_COST, SEEK_COST, START_SEEDS, hide, look, mulberry32, newWorld, scan, slipAway, tick } = E;
+/** A whole seek the way a player does it: pay to look, then fire. */
+const seek = (w: World, who: string, shots: Parameters<typeof E.seek>[2]) => (look(w, who, 0), E.seek(w, who, shots));
 const R = await import("./room.ts");
 const { GRID_MAP, PATCHES, ZONE_OF, camoError, catchRadius, gridX, gridZ, hidePosAt, inRegion, isCaught, perfectLook, regionBox, tileOf, wasHit, worldX, worldZ } = R;
 
@@ -73,24 +76,24 @@ it("you hide on whatever region you stand on: a rug over the floor, the floor ne
   assert.equal(hidePosAt(-500, 0, -500), null);
 });
 
-it("camouflage: perfect paint gives a 1.5 m box, sloppy 3.5 m; the worst part counts; poses never matter", () => {
+it("camouflage: perfect paint gives a one-step box, sloppy three steps; the worst part counts; poses never matter", () => {
   const p = named("Kitchen rug");
-  assert.equal(catchRadius(camoError(p, perfectLook(p))), 3);
+  assert.equal(catchRadius(camoError(p, perfectLook(p))), 1);
   const opposite = ((((p.color >> 3) + 16) % 32) << 3) | (p.color & 7);
-  assert.equal(catchRadius(camoError(p, plain(opposite, (p.pattern + 1) % 3))), 7);
+  assert.equal(catchRadius(camoError(p, plain(opposite, (p.pattern + 1) % 3))), 3);
   const q = { ...p, color: 0, back: 0, backPattern: p.pattern };
   assert.equal(camoError(q, plain(31 << 3, q.pattern)), 1); // hue wraps around the wheel
-  assert.equal(catchRadius(camoError(q, plain((2 << 3) | 1, q.pattern))), 5); // three steps off
-  assert.equal(catchRadius(camoError(q, plain(0, (q.pattern + 1) % 3))), 5); // right colour, wrong pattern
+  assert.equal(catchRadius(camoError(q, plain((2 << 3) | 1, q.pattern))), 2); // three steps off
+  assert.equal(catchRadius(camoError(q, plain(0, (q.pattern + 1) % 3))), 2); // right colour, wrong pattern
   const look = perfectLook(p);
   look.paints[0] = ((((p.back >> 3) + 8) % 32) << 3) | (p.back & 7);
-  assert.equal(catchRadius(camoError(p, look)), 7);
+  assert.equal(catchRadius(camoError(p, look)), 3);
   assert.equal(camoError(p, { ...perfectLook(p), pose: 5 }), 0);
 });
 
 it("per-part paint: legs match the floor, the rest the backdrop behind you", () => {
   const p = PATCHES.find((x) => x.back !== x.color && x.backName !== x.name)!;
-  assert.equal(catchRadius(camoError(p, perfectLook(p))), 3);
+  assert.equal(catchRadius(camoError(p, perfectLook(p))), 1);
   assert.ok(camoError(p, plain(p.color, p.pattern)) >= 2, "painting everything like the floor gives the upper body away");
 });
 
@@ -120,13 +123,59 @@ it("a full round: hide, a rustle in the same 8 m square, get found; bounty and f
   const miss = seek(w, "Pip", [near]);
   assert.equal(miss.caught.length, 0);
   assert.equal(miss.rustles, tileOf(near.gx, near.gz) === tileOf(at.gx, at.gz) ? 1 : 0);
-  const hit = seek(w, "Pip", [{ gx: at.gx + 40, gz: at.gz }, { gx: at.gx - 3, gz: at.gz + 2 }]);
+  const hit = seek(w, "Pip", [{ gx: at.gx + 40, gz: at.gz }, { gx: at.gx - 1, gz: at.gz + 1 }]);
   assert.equal(hit.caught.length, 1);
   assert.equal(hit.caught[0].bounty, HIDE_STAKE + 2 * SEEK_COST);
   assert.equal(hit.rustles & 0b10, 0b10);
   // the reveal says which ball found you
-  assert.equal(wasHit(hit.caught[0], { gx: at.gx - 3, gz: at.gz + 2 }), true);
+  assert.equal(wasHit(hit.caught[0], { gx: at.gx - 1, gz: at.gz + 1 }), true);
   assert.equal(wasHit(hit.caught[0], { gx: at.gx + 40, gz: at.gz }), false);
+});
+
+it("a look shows one area: who hides there, as painted; the rest of the house stays dark; every look costs the fee", () => {
+  const w = newWorld(mulberry32(2), 0);
+  const zoneOf = (region: number) => R.ZONE_OF[region];
+  const a = PATCHES[0];
+  const b = PATCHES.find((p) => zoneOf(p.id) !== zoneOf(a.id))!;
+  const empty = [...Array(R.ZONE_NAMES.length).keys()].find((z) => z !== zoneOf(a.id) && z !== zoneOf(b.id))!;
+  hide(w, "Pip", { ...middle(a.id), ...plain() });
+  hide(w, "Fern", { ...middle(b.id), ...plain(), extra: { yaw: 1, ox: 0, oz: 0, mini: true, brush: null } });
+  assert.throws(() => E.seek(w, ME, [{ gx: 0, gz: 0 }]), /Look/);
+  assert.deepEqual(E.targetsOf(w, ME), []);
+
+  look(w, ME, zoneOf(a.id));
+  assert.deepEqual(E.targetsOf(w, ME).map((t) => t.name), ["Pip"]);
+  assert.equal(w.players[ME].seeds, START_SEEDS - SEEK_COST);
+  look(w, ME, empty);
+  assert.deepEqual(E.targetsOf(w, ME).map((t) => t.name), ["Pip"], "an empty area costs the fee and shows nobody new");
+  look(w, ME, zoneOf(b.id));
+  const seen = E.targetsOf(w, ME);
+  assert.deepEqual(seen.map((t) => t.name), ["Pip", "Fern"], "what an earlier look showed stays shown");
+  assert.equal(seen[1].extra?.mini, true);
+  assert.equal(w.players[ME].seeds, START_SEEDS - 3 * SEEK_COST);
+  assert.equal(w.slots[0]!.bounty + w.slots[1]!.bounty, 2 * HIDE_STAKE + 3 * SEEK_COST, "the fees went to the hiders");
+
+  // one ticket, one seek
+  E.seek(w, ME, [{ gx: 0, gz: 0 }]);
+  assert.throws(() => E.seek(w, ME, [{ gx: 0, gz: 0 }]), /Look/);
+  // someone else in the slot is not who you saw there
+  w.now += 500;
+  slipAway(w, "Pip");
+  hide(w, "Clover", { ...middle(a.id), ...plain() });
+  assert.deepEqual(E.targetsOf(w, ME).map((t) => t.name), ["Fern"]);
+});
+
+it("extras ride along with a hide and come back with a catch, and never move a hider off their grid step", () => {
+  const w = newWorld(mulberry32(4), 0);
+  const at = middle(0);
+  const extra = { yaw: 1.2, ox: 0.2, oz: -0.2, mini: true, brush: new Uint8Array([1, 2, 3]) };
+  hide(w, "Pip", { ...at, ...plain(), extra });
+  const got = seek(w, ME, [{ gx: at.gx, gz: at.gz }]).caught[0];
+  assert.deepEqual(got.extra, extra);
+  const [x, , z] = R.hideWorld({ ...at, extra: { ...extra, ox: 9, oz: -9 } });
+  assert.ok(Math.abs(x - worldX(GRID_MAP, at.gx)) <= 0.25 && Math.abs(z - worldZ(GRID_MAP, at.gz)) <= 0.25);
+  const e = R.extraAt(x, z, 0, 0.5);
+  assert.ok(Math.abs(e.ox) <= 0.25 && Math.abs(e.oz) <= 0.25 && e.yaw === 0.5 && !e.mini);
 });
 
 it("a scan counts other hiders per area and pays the hiders", () => {

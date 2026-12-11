@@ -18,6 +18,8 @@ export type View = {
   best: number;
   /** escapeAt (Sepolia): unix seconds from when you may slip away. */
   mine: (E.Hider & { radius: number; bounty: number; escapeAt?: number }) | null;
+  /** You paid to look and have not fired yet. */
+  ticket: boolean;
   slots: ({ label: string; bounty: number; mine: boolean } | null)[];
   feed: E.FeedItem[];
   reveals: E.CaughtInfo[];
@@ -33,6 +35,10 @@ export type Actions = {
   join: () => Promise<void>;
   refill: () => Promise<void>;
   hide: (h: E.Hider) => Promise<void>;
+  /** Pay the seek fee to look into one area. Resolves to everyone your looks have shown you so far. */
+  look: (area: number) => Promise<E.Target[]>;
+  /** Everyone your earlier looks showed you who is still hiding (costs nothing). */
+  known: () => Promise<E.Target[]>;
   seek: (shots: E.Shot[]) => Promise<E.SeekResult>;
   scan: (zones: number[]) => Promise<number[]>;
   slipAway: () => Promise<void>;
@@ -44,7 +50,8 @@ export type Alert = { by: string; bounty: number; hider: E.Hider } | null;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function useGame(mode: Mode) {
+/** paused: you are seeking, so the practice room holds still (what you see is what the referee will judge). */
+export function useGame(mode: Mode, paused = false) {
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [alert, setAlert] = useState<Alert>(null);
@@ -57,10 +64,12 @@ export function useGame(mode: Mode) {
   const world = useRef<E.World>(E.newWorld(rng.current));
   const reveals = useRef<E.CaughtInfo[]>([]);
 
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   useEffect(() => {
     if (mode !== "practice") return;
     const t = setInterval(() => {
-      if (document.hidden) return;
+      if (document.hidden || pausedRef.current) return;
       const mine = world.current.slots.find((s) => s?.owner === E.ME);
       const r = E.tick(world.current, rng.current);
       if (r.youWereCaught && mine) setAlert({ ...r.youWereCaught, hider: mine });
@@ -117,7 +126,8 @@ export function useGame(mode: Mode) {
       catches: me.catches,
       escapes: me.escapes,
       best: me.best,
-      mine: s ? { region: s.region, gx: s.gx, gz: s.gz, paints: s.paints, patterns: s.patterns, pose: s.pose, radius: s.radius, bounty: s.bounty } : null,
+      mine: s ? { region: s.region, gx: s.gx, gz: s.gz, paints: s.paints, patterns: s.patterns, pose: s.pose, extra: s.extra, radius: s.radius, bounty: s.bounty } : null,
+      ticket: !!me.ticket,
       slots: w.slots.map((x) => (x ? { label: w.players[x.owner].name, bounty: x.bounty, mine: x.owner === E.ME } : null)),
       feed: w.feed,
       reveals: reveals.current,
@@ -143,6 +153,7 @@ export function useGame(mode: Mode) {
       escapes: l?.escapes ?? 0,
       best: l?.best ?? 0,
       mine: l?.mine ?? null,
+      ticket: l?.ticket ?? false,
       slots: slots.map((x) => (x ? { label: x.label, bounty: x.bounty, mine: x.mine } : null)),
       feed: l?.feed ?? [],
       reveals: l?.reveals ?? [],
@@ -181,8 +192,14 @@ export function useGame(mode: Mode) {
         join: async () => {},
         refill: () => practice("Refill", [], () => E.refill(w())),
         hide: (h) => practice("Hiding", ["Encrypting your spot, paint and pose…", "Hiding…"], () => void E.hide(w(), E.ME, h)),
+        look: (area) =>
+          practice("Looking", ["Looking in, for your eyes only…"], () => {
+            E.look(w(), E.ME, area);
+            return E.targetsOf(w(), E.ME);
+          }),
+        known: async () => E.targetsOf(w(), E.ME),
         seek: (shots) =>
-          practice("Firing", ["Encrypting your shots…", "Checking every hiding spot under encryption…", "Verifying the proof…"], () => {
+          practice("Settling", ["Encrypting your shots…", "Checking every hiding spot under encryption…"], () => {
             const r = E.seek(w(), E.ME, shots);
             reveals.current = [...r.caught, ...reveals.current].slice(0, 8);
             return r;
@@ -206,6 +223,8 @@ export function useGame(mode: Mode) {
       join: () => chain("Join", (g, s) => g.join(s)),
       refill: () => chain("Refill", (g, s) => g.refill(s)),
       hide: (h) => chain("Hide", (g, s) => g.hide(h, s)),
+      look: (area) => chain("Look", (g, s) => g.look(area, s)),
+      known: async () => (live.current ? live.current.known() : []),
       seek: (shots) => chain("Seek", (g, s) => g.seek(shots, s)),
       scan: (zones) => chain("Scan", (g, s) => g.scan(zones, s)),
       slipAway: () => chain("Slip away", (g, s) => g.slipAway(s)),
@@ -230,7 +249,7 @@ export function useGame(mode: Mode) {
 
 /** Camouflage grade shown after hiding. */
 export function grade(radius: number) {
-  return radius <= 3 ? { label: "Perfect", tone: "good" } : radius <= 5 ? { label: "Good", tone: "ok" } : { label: "Sloppy", tone: "warn" };
+  return radius <= 1 ? { label: "Perfect", tone: "good" } : radius <= 2 ? { label: "Good", tone: "ok" } : { label: "Sloppy", tone: "warn" };
 }
 
 export const previewRadius = (h: E.Hider) => catchRadius(camoError(PATCHES[h.region], h));

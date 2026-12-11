@@ -11,6 +11,8 @@ const noteZ = (n: MapNote) => worldZ(GRID_MAP, n.gz);
 type Props = {
   picked: number[];
   result: { zones: number[]; counts: number[] } | null;
+  /** Areas the seeker already looked into this round, and how many hiders each look showed. */
+  opened?: Record<number, number>;
   notes: MapNote[];
   me: { x: number; y?: number; z: number; yaw: number } | null;
   onZone?: (z: number) => void;
@@ -37,15 +39,22 @@ export function RoomMap(props: Props) {
   return IS_ATELIER ? <AtelierMap {...props} /> : <HouseMap {...props} />;
 }
 
-function useTone(picked: number[], result: Props["result"]) {
+function useTone(picked: number[], result: Props["result"], opened: Props["opened"]) {
   return (z: number) => {
+    if (opened?.[z] !== undefined) return "opened"; // seen with your own eyes: says more than a count
     const k = result?.zones.indexOf(z) ?? -1;
     if (k >= 0) return result!.counts[k] > 0 ? "warm" : "cold";
     return picked.includes(z) ? "picked" : "";
   };
 }
+/** The number on an area: what a look showed there, else what a scan counted. */
+function badgeOf(z: number, result: Props["result"], opened: Props["opened"]): { count: number | null; seen: boolean } {
+  if (opened?.[z] !== undefined) return { count: opened[z], seen: true };
+  const k = result?.zones.indexOf(z) ?? -1;
+  return { count: k >= 0 ? result!.counts[k] : null, seen: false };
+}
 
-function Label({ name, x, y, count, gap, width = Infinity }: { name: string; x: number; y: number; count: number | null; gap: number; width?: number }) {
+function Label({ name, x, y, count, seen = false, gap, width = Infinity }: { name: string; x: number; y: number; count: number | null; seen?: boolean; gap: number; width?: number }) {
   // a letter is about half the line gap wide at the map's label size
   const [a1, a2] = twoLines(name, name.length * gap * 0.5 > width);
   // a name still wider than its area (a narrow bathroom) shrinks to fit, so neighbouring names never overlap
@@ -56,7 +65,7 @@ function Label({ name, x, y, count, gap, width = Infinity }: { name: string; x: 
     <g pointerEvents="none">
       {scanned && (
         // what the scan found: a round badge with how many hide there, orange if anyone, blue if empty
-        <g className={`map-badge ${count > 0 ? "warm" : "cold"}`} transform={`translate(${x} ${y - gap * 0.55})`}>
+        <g className={`map-badge ${seen ? "seen" : count > 0 ? "warm" : "cold"}`} transform={`translate(${x} ${y - gap * 0.55})`}>
           <circle r={gap * 0.62} />
           <text style={{ fontSize: gap * 0.82 }}>{count}</text>
         </g>
@@ -78,8 +87,8 @@ function Me({ me, s }: { me: Props["me"]; s: number }) {
   );
 }
 
-function AtelierMap({ picked, result, notes, me, onZone }: Props) {
-  const tone = useTone(picked, result);
+function AtelierMap({ picked, result, opened, notes, me, onZone }: Props) {
+  const tone = useTone(picked, result, opened);
   return (
     <svg className="room-map" viewBox={`${-R - 0.5} ${-R - 0.5} ${2 * R + 1} ${2 * R + 1}`} role="img" aria-label="Map of the room seen from above">
       <defs>
@@ -102,8 +111,7 @@ function AtelierMap({ picked, result, notes, me, onZone }: Props) {
       <line className="map-door" x1={-3.4} x2={-2.2} y1={R} y2={R} />
       {ZONE_NAMES.map((name, z) => {
         const a = deg(60 * z);
-        const k = result?.zones.indexOf(z) ?? -1;
-        return <Label key={name} name={name} x={3.1 * Math.cos(a)} y={3.1 * Math.sin(a)} count={k >= 0 ? result!.counts[k] : null} gap={0.45} />;
+        return <Label key={name} name={name} x={3.1 * Math.cos(a)} y={3.1 * Math.sin(a)} {...badgeOf(z, result, opened)} gap={0.45} />;
       })}
       <Notes notes={notes} s={1} />
       <Me me={me} s={1} />
@@ -130,8 +138,8 @@ const isUnder = (x: number, y: number, z: number) => y < -0.3 * S && UNDER.some(
 const onFloor = (b: { center: [number, number, number] }, under: boolean) =>
   isUnder(b.center[0], b.center[1], b.center[2]) === under && (under || b.center[1] > -2.5 * S);
 
-function HouseMap({ picked, result, notes, me, onZone }: Props) {
-  const tone = useTone(picked, result);
+function HouseMap({ picked, result, opened, notes, me, onZone }: Props) {
+  const tone = useTone(picked, result, opened);
   const hasUnder = UNDER.length > 0;
   const meUnder = !!me && isUnder(me.x, me.y ?? 0, me.z);
   const [under, setUnder] = useState(meUnder);
@@ -175,8 +183,7 @@ function HouseMap({ picked, result, notes, me, onZone }: Props) {
         )}
         {zones.map(({ zn, z }) => {
           const [x0, z0, x1, z1] = zn.rects[0];
-          const k = result?.zones.indexOf(z) ?? -1;
-          return <Label key={zn.name} name={zn.name} x={(x0 + x1) / 2} y={(z0 + z1) / 2} count={k >= 0 ? result!.counts[k] : null} gap={1.9 * S} width={x1 - x0} />;
+          return <Label key={zn.name} name={zn.name} x={(x0 + x1) / 2} y={(z0 + z1) / 2} {...badgeOf(z, result, opened)} gap={1.9 * S} width={x1 - x0} />;
         })}
         <Notes notes={shownNotes} s={3 * S} />
         {meUnder === under && <Me me={me} s={3.4 * S} />}

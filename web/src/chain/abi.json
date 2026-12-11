@@ -31,6 +31,11 @@
   },
   {
     "inputs": [],
+    "name": "NoTicket",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "NotEnoughSeeds",
     "type": "error"
   },
@@ -87,6 +92,11 @@
   },
   {
     "inputs": [],
+    "name": "SkinTooBig",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "TooSoon",
     "type": "error"
   },
@@ -138,6 +148,24 @@
         "internalType": "bytes32[9]",
         "name": "look",
         "type": "bytes32[9]"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes32",
+        "name": "skinKey",
+        "type": "bytes32"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "hidBlock",
+        "type": "uint64"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint32",
+        "name": "serial",
+        "type": "uint32"
       }
     ],
     "name": "Caught",
@@ -163,6 +191,18 @@
         "internalType": "uint32",
         "name": "nonce",
         "type": "uint32"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint32",
+        "name": "serial",
+        "type": "uint32"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes",
+        "name": "skin",
+        "type": "bytes"
       }
     ],
     "name": "Hid",
@@ -185,6 +225,25 @@
       }
     ],
     "name": "Joined",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "seeker",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint8",
+        "name": "targets",
+        "type": "uint8"
+      }
+    ],
+    "name": "Looked",
     "type": "event"
   },
   {
@@ -373,6 +432,19 @@
   },
   {
     "inputs": [],
+    "name": "MAX_SKIN",
+    "outputs": [
+      {
+        "internalType": "uint32",
+        "name": "",
+        "type": "uint32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
     "name": "MAX_SLOTS",
     "outputs": [
       {
@@ -392,6 +464,19 @@
         "internalType": "uint64",
         "name": "",
         "type": "uint64"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "NOT_HERE",
+    "outputs": [
+      {
+        "internalType": "uint8",
+        "name": "",
+        "type": "uint8"
       }
     ],
     "stateMutability": "view",
@@ -662,6 +747,11 @@
         "internalType": "uint64",
         "name": "bestEscape",
         "type": "uint64"
+      },
+      {
+        "internalType": "bool",
+        "name": "ticket",
+        "type": "bool"
       }
     ],
     "stateMutability": "view",
@@ -748,6 +838,35 @@
         "type": "uint8"
       }
     ],
+    "name": "getSkin",
+    "outputs": [
+      {
+        "internalType": "uint32",
+        "name": "serial",
+        "type": "uint32"
+      },
+      {
+        "internalType": "uint64",
+        "name": "hidBlock",
+        "type": "uint64"
+      },
+      {
+        "internalType": "euint128",
+        "name": "skinKey",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint8",
+        "name": "i",
+        "type": "uint8"
+      }
+    ],
     "name": "getSlot",
     "outputs": [
       {
@@ -810,9 +929,53 @@
   {
     "inputs": [
       {
+        "internalType": "address",
+        "name": "seeker",
+        "type": "address"
+      },
+      {
+        "internalType": "uint8",
+        "name": "i",
+        "type": "uint8"
+      }
+    ],
+    "name": "getView",
+    "outputs": [
+      {
+        "internalType": "uint32",
+        "name": "serial",
+        "type": "uint32"
+      },
+      {
+        "internalType": "euint8[9]",
+        "name": "look",
+        "type": "bytes32[9]"
+      },
+      {
+        "internalType": "euint128",
+        "name": "skinKey",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
         "internalType": "externalEuint8[]",
         "name": "look",
         "type": "bytes32[]"
+      },
+      {
+        "internalType": "externalEuint128",
+        "name": "skinKey",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes",
+        "name": "skin",
+        "type": "bytes"
       },
       {
         "internalType": "bytes",
@@ -827,8 +990,45 @@
   },
   {
     "inputs": [],
+    "name": "hides",
+    "outputs": [
+      {
+        "internalType": "uint32",
+        "name": "",
+        "type": "uint32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
     "name": "join",
     "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "externalEuint8",
+        "name": "area",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes",
+        "name": "inputProof",
+        "type": "bytes"
+      }
+    ],
+    "name": "lookIn",
+    "outputs": [
+      {
+        "internalType": "uint8",
+        "name": "targets",
+        "type": "uint8"
+      }
+    ],
     "stateMutability": "nonpayable",
     "type": "function"
   },

@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause-Clear
 pragma solidity ^0.8.24;
 
-import {FHE, ebool, euint8, euint64, externalEuint8} from "@fhevm/solidity/lib/FHE.sol";
+import {FHE, ebool, euint8, euint64, euint128, externalEuint8, externalEuint128} from "@fhevm/solidity/lib/FHE.sol";
 import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 
 /// @title Blendlings: paint-yourself hide-and-seek in an encrypted 3D house
 /// @notice Hiders stop wherever they like and hide there: their position on the map (a 0.5 m grid), the floor region
 ///         they stand in, the paint of each body part (head, torso, arms, legs: hue, shade, pattern) and a pose are
 ///         encrypted inputs. Legs are judged against the region's surface, the upper body against its backdrop; the
-///         worst-painted part sets how close a paint ball must land, all under encryption. Seekers throw up to five
-///         encrypted paint balls. Only which hiders were caught becomes public, through a KMS decryption proof.
+///         worst-painted part sets how far a near miss still splashes, all under encryption.
+///         The chain and everyone reading it see none of this. A seeker pays to look into one area of the house,
+///         chosen under encryption: the contract hands that one address a copy of every hider's look in which,
+///         computed on ciphertext, only the hiders standing in that area are filled in. The seeker's screen shows
+///         them; the rest of the house stays dark, and nobody learns which area was looked into. Spotting a
+///         well-painted hider is the seeker's job. Seekers throw up to five encrypted paint balls; only which
+///         hiders were caught becomes public, through a KMS decryption proof.
 /// @dev    Not audited. Testnet game with non-transferable points ("seeds").
 contract Blendlings is ZamaEthereumConfig {
     // ------------------------------------------------------------------
@@ -25,7 +30,8 @@ contract Blendlings is ZamaEthereumConfig {
     uint64 public constant REFILL_SEEDS = 150;
     uint64 public constant REFILL_COOLDOWN = 6 hours;
     uint64 public constant HIDE_STAKE = 40;
-    uint64 public constant SEEK_COST = 25;
+    /// @notice Paid when you look into the room; the ticket it buys is good for one seek (up to five balls).
+    uint64 public constant SEEK_COST = 15;
     uint64 public constant SEEK_TIMEOUT = 15 minutes;
     uint64 public constant SCAN_COST = 10;
     /// @notice A hider has to stay hidden this long before slipping away counts as an escape.
@@ -35,11 +41,17 @@ contract Blendlings is ZamaEthereumConfig {
     uint8 public constant PARTS = 4; // head, torso, arms, legs
     /// @notice hide() inputs: region, x, z, paint of each part, patterns (2 bits per part), pose (cosmetic).
     uint8 public constant LOOK_INPUTS = 9;
-    /// @notice Catch box half-size in grid steps (0.5 m) by paint quality: 3 + 2 * min(worst part error / 2, 2).
-    uint8 public constant BASE_RADIUS = 3;
+    /// @notice Catch box half-size in grid steps (0.5 m) by paint quality: 1 + min(worst part error / 2, 2). Seekers
+    ///         see the hiders and aim at them, so the box is a splash zone: a ball on your own step or the next one
+    ///         always finds you, and a sloppy paint job is splashed from up to three steps away.
+    uint8 public constant BASE_RADIUS = 1;
+    /// @notice Most bytes of free-hand paint (and other things only the eye cares about) a hide may carry.
+    uint32 public constant MAX_SKIN = 12288;
     /// @notice Rustle tiles are 16 x 16 grid steps (8 m): a ball that lands in a hider's tile rustles.
     uint8 public constant TILE_SHIFT = 4;
     uint8 public constant WORST = 10; // part error of a hider outside the region they claim
+    /// @notice What a look shows in place of a hider who is not in the area looked into (no region has this number).
+    uint8 public constant NOT_HERE = 255;
 
     /// @notice Every floor region, 8 bytes each: x0, x1, z0, z1 (grid steps, inclusive), surface colour, backdrop
     ///         colour, patterns (surface | backdrop << 2), area. Colours are hue (0..31) * 8 + shade (0..7).
@@ -55,13 +67,16 @@ contract Blendlings is ZamaEthereumConfig {
         uint64 bounty;
         uint64 hiddenAt;
         uint32 nonce;
+        uint32 serial; // counts every hide in the room: tells one hide in a slot from the next
+        uint64 hidBlock; // the block of the Hid event that carries this hider's skin
+        euint128 skinKey; // the key to that skin, for seekers who found the hider's area (and for everyone once caught)
         euint8 region; // 0..127
         euint8 x; // grid steps
         euint8 z;
         euint8[4] paints; // head, torso, arms, legs: hue * 8 + shade
         euint8 patterns; // 2 bits per part: 0 plain, 1 stripes, 2 dots
         euint8 pose; // cosmetic, revealed with the rest when caught
-        euint8 radius; // 3, 5 or 7 grid steps
+        euint8 radius; // 1, 2 or 3 grid steps
         euint8[4] box; // x0, x1, z0, z1: a ball landing inside catches this hider
         euint8 tile; // (x >> 4) << 4 | z >> 4, for rustles
         euint8 zone; // the region's area, for scans
@@ -85,11 +100,21 @@ contract Blendlings is ZamaEthereumConfig {
         uint32 catches;
         uint32 escapes;
         uint64 bestEscape;
+        bool ticket; // paid to look, not fired yet
+    }
+
+    /// @dev What a seeker's looks have shown them of one slot: the hider's look where they looked into its area,
+    ///      NOT_HERE in every field (and a zero key) where they have not.
+    struct View {
+        uint32 serial; // the hide this is a view of; another serial in the slot means a hider this seeker never saw
+        euint8[9] look; // hide() input order
+        euint128 skinKey;
     }
 
     Slot[MAX_SLOTS] private _slots;
     mapping(address => Player) private _players;
     Seek[] private _seeks;
+    mapping(address => View[MAX_SLOTS]) private _views;
 
     struct Scan {
         address seeker;
@@ -97,6 +122,8 @@ contract Blendlings is ZamaEthereumConfig {
     }
     Scan[] private _scans;
     uint256 public pendingSeeks;
+    /// @notice How many times anyone has hidden here.
+    uint32 public hides;
 
     // ------------------------------------------------------------------
     // Events
@@ -104,18 +131,25 @@ contract Blendlings is ZamaEthereumConfig {
 
     event Joined(address indexed player, uint64 seeds);
     event Refilled(address indexed player, uint64 seeds);
-    event Hid(address indexed player, uint8 indexed slot, uint32 nonce);
+    /// @param skin what only the eye cares about (exact stance, size, free-hand paint), encrypted in the browser with
+    ///        the AES key whose FHE ciphertext the slot keeps. The contract never reads it.
+    event Hid(address indexed player, uint8 indexed slot, uint32 nonce, uint32 serial, bytes skin);
+    event Looked(address indexed seeker, uint8 targets);
     event Sought(uint256 indexed seekId, address indexed seeker, uint8 targets);
     event Scanned(uint256 indexed scanId, address indexed seeker, uint8 targets);
     event SeekResolved(uint256 indexed seekId, uint8 caughtMask);
     /// @param look handles in hide() input order (region, x, z, 4 paints, patterns, pose), now publicly decryptable.
+    /// @param skinKey handle of the key to the skin in the Hid event of block hidBlock, now publicly decryptable too.
     event Caught(
         uint256 indexed seekId,
         address indexed seeker,
         address indexed hider,
         uint8 slot,
         uint64 bounty,
-        bytes32[9] look
+        bytes32[9] look,
+        bytes32 skinKey,
+        uint64 hidBlock,
+        uint32 serial
     );
     event SeekCancelled(uint256 indexed seekId);
     event SlippedAway(address indexed player, uint8 indexed slot, uint64 bounty);
@@ -139,6 +173,8 @@ contract Blendlings is ZamaEthereumConfig {
     error BadShots();
     error BadLook();
     error TooSoon();
+    error SkinTooBig();
+    error NoTicket();
 
     // ------------------------------------------------------------------
     // Seeds
@@ -169,8 +205,16 @@ contract Blendlings is ZamaEthereumConfig {
     /// @notice Hide where you stand, with an encrypted paint job.
     /// @param look region, x, z, paint of head, torso, arms and legs, patterns (2 bits per part, head in the low bits),
     ///        pose. A position outside the claimed region can be caught by any ball anywhere, revealing nothing.
-    function hide(externalEuint8[] calldata look, bytes calldata inputProof) external {
+    /// @param skinKey the AES key of `skin`, encrypted like the rest. Seekers who look may decrypt it.
+    /// @param skin encrypted bytes for the eye only (see Hid). Empty is fine.
+    function hide(
+        externalEuint8[] calldata look,
+        externalEuint128 skinKey,
+        bytes calldata skin,
+        bytes calldata inputProof
+    ) external {
         if (look.length != LOOK_INPUTS) revert BadLook();
+        if (skin.length > MAX_SKIN) revert SkinTooBig();
         Player storage p = _players[msg.sender];
         if (!p.joined) revert NotJoined();
         if (p.slotPlusOne != 0) revert AlreadyHiding();
@@ -184,6 +228,7 @@ contract Blendlings is ZamaEthereumConfig {
         for (uint8 k = 0; k < PARTS; k++) slot.paints[k] = FHE.fromExternal(look[3 + k], inputProof);
         slot.patterns = FHE.fromExternal(look[7], inputProof);
         slot.pose = FHE.fromExternal(look[8], inputProof);
+        slot.skinKey = FHE.fromExternal(skinKey, inputProof);
         _place(slot, _lookupRegion(slot.region));
 
         bytes32[9] memory hs = _lookHandles(slot);
@@ -193,6 +238,8 @@ contract Blendlings is ZamaEthereumConfig {
         }
         FHE.allowThis(slot.radius);
         FHE.allow(slot.radius, msg.sender);
+        FHE.allowThis(slot.skinKey);
+        FHE.allow(slot.skinKey, msg.sender);
         for (uint8 k = 0; k < 4; k++) FHE.allowThis(slot.box[k]);
         FHE.allowThis(slot.tile);
         FHE.allowThis(slot.zone);
@@ -203,8 +250,11 @@ contract Blendlings is ZamaEthereumConfig {
         slot.bounty = HIDE_STAKE;
         slot.hiddenAt = uint64(block.timestamp);
         slot.nonce += 1;
+        hides += 1;
+        slot.serial = hides;
+        slot.hidBlock = uint64(block.number);
 
-        emit Hid(msg.sender, s, slot.nonce);
+        emit Hid(msg.sender, s, slot.nonce, hides, skin);
     }
 
     function slipAway() external {
@@ -228,13 +278,54 @@ contract Blendlings is ZamaEthereumConfig {
     // Seeking
     // ------------------------------------------------------------------
 
-    /// @notice Throw up to five encrypted paint balls. shots[2k] = x, shots[2k+1] = z, in grid steps.
-    ///         Unused balls land at (NO_SHOT, NO_SHOT) and never catch or rustle.
+    /// @notice Look into one area of the house: pay the seek fee (it feeds everyone hiding) and get to decrypt, for
+    ///         your eyes only, where the hiders in that area stand and how they painted themselves. Whether you spot
+    ///         them is up to you. Hiders elsewhere stay hidden from you too, and the area you chose stays yours:
+    ///         it is an encrypted input, compared with each hider's encrypted area. What earlier looks showed you
+    ///         of a hider stays shown. Every look costs the fee; the ticket it buys is good for one seek.
+    /// @param area the area to look into (0..ZONES-1), encrypted. Any other number shows nobody.
+    function lookIn(externalEuint8 area, bytes calldata inputProof) external returns (uint8 targets) {
+        Player storage p = _players[msg.sender];
+        if (!p.joined) revert NotJoined();
+        if (p.seeds < SEEK_COST) revert NotEnoughSeeds();
+
+        euint8 where = FHE.fromExternal(area, inputProof);
+        euint8 dark = FHE.asEuint8(NOT_HERE);
+        euint128 noKey = FHE.asEuint128(0);
+        View[MAX_SLOTS] storage views = _views[msg.sender];
+        for (uint8 i = 0; i < MAX_SLOTS; i++) {
+            Slot storage slot = _slots[i];
+            if (slot.owner == address(0) || slot.owner == msg.sender) continue;
+            targets++;
+            View storage v = views[i];
+            bool again = v.serial == slot.serial; // seen at an earlier look: that stays
+            ebool here = FHE.eq(slot.zone, where);
+            bytes32[9] memory hs = _lookHandles(slot);
+            for (uint8 k = 0; k < LOOK_INPUTS; k++) {
+                euint8 shown = FHE.select(here, euint8.wrap(hs[k]), again ? v.look[k] : dark);
+                FHE.allowThis(shown);
+                FHE.allow(shown, msg.sender);
+                v.look[k] = shown;
+            }
+            euint128 key = FHE.select(here, slot.skinKey, again ? v.skinKey : noKey);
+            FHE.allowThis(key);
+            FHE.allow(key, msg.sender);
+            v.skinKey = key;
+            v.serial = slot.serial;
+        }
+        if (targets == 0) revert NothingToSeek();
+        _payHiders(p, SEEK_COST, targets);
+        p.ticket = true;
+        emit Looked(msg.sender, targets);
+    }
+
+    /// @notice Throw up to five encrypted paint balls with the ticket from lookIn(). shots[2k] = x, shots[2k+1] = z,
+    ///         in grid steps. Unused balls land at (NO_SHOT, NO_SHOT) and never catch or rustle.
     function seek(externalEuint8[] calldata shots, bytes calldata inputProof) external returns (uint256 id) {
         if (shots.length != 2 * SHOTS) revert BadShots();
         Player storage p = _players[msg.sender];
         if (!p.joined) revert NotJoined();
-        if (p.seeds < SEEK_COST) revert NotEnoughSeeds();
+        if (!p.ticket) revert NoTicket();
 
         euint8[SHOTS] memory sx;
         euint8[SHOTS] memory sz;
@@ -270,8 +361,8 @@ contract Blendlings is ZamaEthereumConfig {
             rustles = FHE.or(rustles, FHE.select(rustle[k], FHE.asEuint8(uint8(1) << k), FHE.asEuint8(0)));
         }
 
-        // The fee feeds everyone still hiding.
-        _payHiders(p, SEEK_COST, targets);
+        // The fee was paid at lookIn(): this uses up the ticket.
+        p.ticket = false;
 
         FHE.allowThis(caught);
         FHE.makePubliclyDecryptable(caught);
@@ -354,9 +445,10 @@ contract Blendlings is ZamaEthereumConfig {
             // The reveal: where it was, how it was painted and how it posed.
             bytes32[9] memory look = _lookHandles(slot);
             for (uint8 k = 0; k < LOOK_INPUTS; k++) FHE.makePubliclyDecryptable(euint8.wrap(look[k]));
+            FHE.makePubliclyDecryptable(slot.skinKey);
             slot.owner = address(0);
             slot.bounty = 0;
-            emit Caught(id, sk.seeker, hider, i, bounty, look);
+            emit Caught(id, sk.seeker, hider, i, bounty, look, euint128.unwrap(slot.skinKey), slot.hidBlock, slot.serial);
         }
         emit SeekResolved(id, mask);
     }
@@ -381,7 +473,16 @@ contract Blendlings is ZamaEthereumConfig {
     )
         external
         view
-        returns (bool joined, uint64 seeds, uint64 lastRefill, int8 slot, uint32 catches, uint32 escapes, uint64 bestEscape)
+        returns (
+            bool joined,
+            uint64 seeds,
+            uint64 lastRefill,
+            int8 slot,
+            uint32 catches,
+            uint32 escapes,
+            uint64 bestEscape,
+            bool ticket
+        )
     {
         Player storage p = _players[who];
         return (
@@ -391,7 +492,8 @@ contract Blendlings is ZamaEthereumConfig {
             int8(int256(uint256(p.slotPlusOne))) - 1,
             p.catches,
             p.escapes,
-            p.bestEscape
+            p.bestEscape,
+            p.ticket
         );
     }
 
@@ -405,6 +507,21 @@ contract Blendlings is ZamaEthereumConfig {
     {
         Slot storage s = _slots[i];
         return (s.owner, s.bounty, s.hiddenAt, s.nonce, _lookHandles(s), s.radius);
+    }
+
+    /// @notice Where a hider's skin is: the block of their Hid event, their serial in it, and the handle of its key
+    ///         (decryptable by the hider and, once caught, by all; seekers get their own copy of the key in getView).
+    function getSkin(uint8 i) external view returns (uint32 serial, uint64 hidBlock, euint128 skinKey) {
+        Slot storage s = _slots[i];
+        return (s.serial, s.hidBlock, s.skinKey);
+    }
+
+    /// @notice What a seeker's looks have shown them of slot i: handles only that seeker can decrypt. A hider they
+    ///         have looked at reads as its real look and skin key; anyone else in the slot as NOT_HERE and a zero key.
+    ///         serial tells which hide the view is of: if it is not the slot's current serial, the view is stale.
+    function getView(address seeker, uint8 i) external view returns (uint32 serial, euint8[9] memory look, euint128 skinKey) {
+        View storage v = _views[seeker][i];
+        return (v.serial, v.look, v.skinKey);
     }
 
     function getSlots()
@@ -503,7 +620,7 @@ contract Blendlings is ZamaEthereumConfig {
     /// @dev Scores the paint job against the region and sets the catch box, the rustle tile and the area.
     ///      part error = min(circular hue distance + shade distance, 8) + 2 for a wrong pattern; legs are judged
     ///      against the surface, head, torso and arms against the backdrop. Outside the claimed region the error is
-    ///      WORST and the box covers the whole map. radius = BASE_RADIUS + 2 * min(worst / 2, 2), all encrypted.
+    ///      WORST and the box covers the whole map. radius = BASE_RADIUS + min(worst / 2, 2), all encrypted.
     function _place(Slot storage slot, euint64 r) private {
         euint8 pats = FHE.asEuint8(FHE.shr(r, uint8(48)));
         Target memory surface = _target(FHE.asEuint8(FHE.shr(r, uint8(32))), pats);
@@ -524,7 +641,7 @@ contract Blendlings is ZamaEthereumConfig {
             slot.z
         );
         worst = FHE.select(inside, worst, FHE.asEuint8(WORST));
-        euint8 radius = FHE.add(FHE.shl(FHE.min(FHE.shr(worst, uint8(1)), uint8(2)), uint8(1)), BASE_RADIUS);
+        euint8 radius = FHE.add(FHE.min(FHE.shr(worst, uint8(1)), uint8(2)), BASE_RADIUS);
         slot.radius = radius;
         // Regions sit inside [8, 247], so the box never wraps.
         slot.box[0] = FHE.select(inside, FHE.sub(slot.x, radius), FHE.asEuint8(0));

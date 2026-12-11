@@ -20,13 +20,16 @@ let perfectLook: (p: Patch, pose?: number) => Look;
 let regionBox: (g: Grid, p: Patch) => [number, number, number, number];
 let tileOf: (gx: number, gz: number) => number;
 let GRID_MAP: Grid;
+let ZONE_OF: number[];
+let ZONE_NAMES: string[];
 const flat = { paints: [0, 0, 0, 0], patterns: [0, 0, 0, 0], pose: 0 };
 
 function adapter(signer: HardhatEthersSigner): FheAdapter {
   return {
-    async encrypt8s(contract, user, values) {
+    async encrypt8s(contract, user, values, key) {
       const input = fhevm.createEncryptedInput(contract, user);
       for (const v of values) input.add8(v);
+      if (key !== undefined) input.add128(key);
       const e = await input.encrypt();
       return { handles: e.handles.map((h) => ethers.hexlify(h)), proof: ethers.hexlify(e.inputProof) };
     },
@@ -35,7 +38,8 @@ function adapter(signer: HardhatEthersSigner): FheAdapter {
     },
     async userDecrypt(contract, _user, handles) {
       const out: Record<string, bigint> = {};
-      for (const h of handles) out[h] = await fhevm.userDecryptEuint(FhevmType.euint8, h, contract, signer);
+      // a handle carries its type in its second-to-last byte (6: euint128, the skin key)
+      for (const h of handles) out[h] = await fhevm.userDecryptEuint(h.slice(62, 64) === "06" ? FhevmType.euint128 : FhevmType.euint8, h, contract, signer);
       return out;
     },
   };
@@ -47,7 +51,7 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
 
   before(async function () {
     ({ LiveGame } = await esm(web("chain/live.ts")));
-    ({ PATCHES, perfectLook, regionBox, tileOf, GRID_MAP } = await esm(web("game/room.ts")));
+    ({ PATCHES, perfectLook, regionBox, tileOf, GRID_MAP, ZONE_OF, ZONE_NAMES } = await esm(web("game/room.ts")));
   });
   const steps: string[] = [];
   const step = (s: string) => steps.push(s);
@@ -70,16 +74,45 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     const [x0, , z0] = regionBox(GRID_MAP, rug);
     const at = { region: rug.id, gx: x0 + 4, gz: z0 + 2 };
     const look = { ...perfectLook(rug), pose: 3 };
-    await hiderGame.hide({ ...at, ...look }, step);
+    // what only the eye cares about: facing, the exact spot inside the grid step, size, brush paint
+    const extra = { yaw: 1.25, ox: 0.2, oz: -0.1, mini: true, brush: new Uint8Array([1, 9, 8, 7, 6, 5]) };
+    await hiderGame.hide({ ...at, ...look, extra }, step);
 
     let h = await hiderGame.load();
-    expect(h.mine).to.deep.include({ ...at, ...look, radius: 3, bounty: 40 });
+    expect(h.mine).to.deep.include({ ...at, ...look, radius: 1, bounty: 40 });
+    expect(h.mine!.extra).to.deep.eq(extra);
     expect(h.slots.filter(Boolean)).to.have.length(1);
     expect(h.feed[0].text).to.match(/You vanished/);
+    // on another device the hider gets the extras back from the chain: the sealed skin and its encrypted key
+    const [, hider, , stranger] = await ethers.getSigners();
+    const again = await new LiveGame(ethers.provider, hider, hider.address, hiderGame.contract, adapter(hider)).load();
+    expect(again.mine!.extra).to.deep.eq(extra);
 
     let s = await seekerGame.load();
     expect(s.mine).to.eq(null);
+    expect(s.ticket).to.eq(false);
     expect(s.slots.find(Boolean)!.mine).to.eq(false);
+
+    // the seeker looks into another area first: the fee is paid, and nobody shows up
+    const area = ZONE_OF[rug.id];
+    const elsewhere = (area + 5) % ZONE_NAMES.length;
+    expect(await seekerGame.known()).to.deep.eq([]);
+    expect(await seekerGame.look(elsewhere, step)).to.deep.eq([]);
+    s = await seekerGame.load();
+    expect([s.seeds, s.ticket]).to.deep.eq([285, true]);
+    // then into the hider's area: there they are, exactly as painted, for the seeker's eyes only
+    const seen = await seekerGame.look(area, step);
+    expect(seen).to.have.length(1);
+    expect(seen[0]).to.deep.include({ ...at, ...look, id: 0, radius: 1, inside: true, bounty: 70 });
+    expect(seen[0].extra).to.deep.eq(extra);
+    expect((await seekerGame.load()).seeds).to.eq(270);
+    expect(steps.filter((x) => /Looking in/.test(x))).to.have.length(2);
+    // walking back in later costs nothing: what the looks showed is remembered
+    expect(await seekerGame.known()).to.deep.eq(seen);
+    // someone who has not looked cannot read the hider's skin key, nor the seeker's copy of it
+    const chain = await ethers.getContractAt("Blendlings", hiderGame.contract);
+    await expect(fhevm.userDecryptEuint(FhevmType.euint128, (await chain.getSkin(0)).skinKey, hiderGame.contract, stranger)).to.be.rejected;
+    await expect(fhevm.userDecryptEuint(FhevmType.euint128, (await chain.getView(seekerGame.account, 0)).skinKey, hiderGame.contract, stranger)).to.be.rejected;
 
     // a miss far away, then a miss 4 steps off in the same 8 m tile: a private rustle on shot #2
     const sameTile = { gx: at.gx + 4, gz: at.gz };
@@ -88,21 +121,29 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     expect(miss.caught).to.have.length(0);
     expect(miss.rustles).to.eq(0b10);
 
-    // hiding player sees the bounty grow, cannot leave while nothing is pending? (nothing pending now)
     h = await hiderGame.load();
-    expect(h.mine!.bounty).to.eq(65);
+    expect(h.mine!.bounty).to.eq(70);
     expect(h.pendingSeeks).to.eq(0);
 
-    // catch, and the reveal decodes the true spot and paint
-    const hit = await seekerGame.seek([{ gx: at.gx - 2, gz: at.gz + 3 }], step);
+    // the ticket is used up: five more balls need another look
+    await expect(seekerGame.seek([{ gx: at.gx, gz: at.gz }], step)).to.be.rejected;
+    expect(await seekerGame.look(area, step)).to.have.length(1);
+
+    // catch (a ball on the next grid step), and the reveal decodes the true spot, paint and skin
+    const hit = await seekerGame.seek([{ gx: at.gx - 1, gz: at.gz + 1 }], step);
     expect(hit.caught).to.have.length(1);
-    expect(hit.caught[0]).to.deep.include({ ...at, ...look, bounty: 90 });
+    expect(hit.caught[0]).to.deep.include({ ...at, ...look, bounty: 85 });
+    expect(hit.caught[0].extra).to.deep.eq(extra);
+    expect(await seekerGame.known()).to.deep.eq([]);
 
     s = await seekerGame.load();
     expect(s.catches).to.eq(1);
-    expect(s.seeds).to.eq(300 - 25 - 25 + 90);
+    expect(s.seeds).to.eq(300 - 3 * 15 + 85);
     expect(s.reveals[0]).to.deep.include(at);
     expect(s.feed[0].text).to.match(/splattered/);
+    // after the catch the skin is public: a bystander's feed shows the caught Blendling as it was painted
+    const watcher = await new LiveGame(ethers.provider, stranger, stranger.address, hiderGame.contract, adapter(stranger)).load();
+    expect(watcher.reveals[0].extra).to.deep.eq(extra);
 
     h = await hiderGame.load();
     expect(h.mine).to.eq(null);
@@ -111,7 +152,6 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
   it("scans zones the way the website does", async function () {
     await hiderGame.join(step);
     await seekerGame.join(step);
-    const { ZONE_OF } = await esm(web("game/room.ts"));
     const couch = PATCHES.find((p) => p.name === "Living room rug")!;
     const [cx, , cz] = regionBox(GRID_MAP, couch);
     await hiderGame.hide({ region: couch.id, gx: cx + 1, gz: cz + 1, ...flat }, step);
@@ -128,14 +168,16 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     await seekerGame.join(step);
     const [x0, , z0] = regionBox(GRID_MAP, PATCHES[3]);
     await hiderGame.hide({ region: 3, gx: x0, gz: z0, ...flat }, step);
+    const seen = await seekerGame.look(ZONE_OF[3], step);
+    expect(seen[0].extra).to.deep.eq({ yaw: 0, ox: 0, oz: 0, mini: false, brush: null }); // hid with no extras
     await seekerGame.seek([{ gx: x0 + 60, gz: z0 + 60 }], step);
     await time.increase(120); // the minimum hiding time
     await hiderGame.slipAway(step);
     const h = await hiderGame.load();
     expect(h.mine).to.eq(null);
     expect(h.escapes).to.eq(1);
-    expect(h.seeds).to.eq(300 - 40 + 65);
+    expect(h.seeds).to.eq(300 - 40 + 55);
     expect(h.reveals).to.have.length(0);
-    expect(h.feed[0].text).to.match(/slipped away with 65/);
+    expect(h.feed[0].text).to.match(/slipped away with 55/);
   });
 });

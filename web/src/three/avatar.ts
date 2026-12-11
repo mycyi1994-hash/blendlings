@@ -3,8 +3,9 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { PARTS, PART_ON_BACK, POSES, type Look, type Patch, type V3 } from "../game/room.ts";
+import { MINI_SCALE, PARTS, PART_ON_BACK, POSES, type Look, type Patch, type V3 } from "../game/room.ts";
 import { normalFor, paintTexture } from "./paint.ts";
+import { Skin, subdivide, type BodyHit, type Fine } from "./skin.ts";
 
 /** Height of a Blendling in the world, metres. */
 export const BODY_H = 0.63;
@@ -13,25 +14,43 @@ const MODEL_H = 0.871;
 /** Pattern tiles per model metre on the body. */
 const SKIN_REPEAT = 2;
 
-type Template = { scene: THREE.Object3D; clips: THREE.AnimationClip[] };
+/** The model, its body meshes (one per part) split finer once so brush paint has vertices to sit on (see skin.ts). */
+type Template = { scene: THREE.Object3D; clips: THREE.AnimationClip[]; fine: Fine[] };
 
 /** Matte like the room's surfaces. On a spot, a Blendling's skin takes the light of the surface it copies: its
  *  normals bend toward that surface's normal (legs: the surface, the rest: the backdrop), so a perfect paint job
  *  really vanishes instead of giving itself away with round shading. Purely visual; the contract never sees it. */
 function bodyMaterial(name: string) {
   const m = new THREE.MeshStandardMaterial({ name, roughness: 0.85, metalness: 0 });
-  const camo = { uCamoNormal: { value: new THREE.Vector3(0, 1, 0) }, uCamoMix: { value: 0 } };
+  const camo = { uCamoNormal: { value: new THREE.Vector3(0, 1, 0) }, uCamoMix: { value: 0 }, uBrushOn: { value: 0 } };
   m.userData.camo = camo;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, camo);
+    // brush paint: a colour per vertex (alpha: painted or not), laid over the part's base coat
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec4 brush;\nvarying vec4 vBrush;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n\tvBrush = brush;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform vec3 uCamoNormal;\nuniform float uCamoMix;")
+      .replace("#include <common>", "#include <common>\nuniform vec3 uCamoNormal;\nuniform float uCamoMix;\nuniform float uBrushOn;\nvarying vec4 vBrush;")
+      .replace(
+        "#include <map_fragment>",
+        [
+          "#include <map_fragment>",
+          // colour arrives times alpha (see Skin.show), so rgb / a is the paint itself all the way to a stroke's edge;
+          // alpha is a point's own paint blurred with its neighbours', and the edge sits where that crosses 0.4
+          "\tif ( uBrushOn > 0.5 && vBrush.a > 0.02 ) {",
+          "\t\tvec3 bs = clamp( vBrush.rgb / vBrush.a, 0.0, 1.0 );",
+          "\t\tvec3 bl = mix( pow( ( bs + 0.055 ) / 1.055, vec3( 2.4 ) ), bs / 12.92, vec3( lessThanEqual( bs, vec3( 0.04045 ) ) ) );",
+          "\t\tdiffuseColor.rgb = mix( diffuseColor.rgb, bl, smoothstep( 0.3, 0.5, vBrush.a ) );",
+          "\t}",
+        ].join("\n"),
+      )
       .replace(
         "#include <normal_fragment_maps>",
         "#include <normal_fragment_maps>\n\tnormal = normalize( mix( normal, normalize( ( viewMatrix * vec4( uCamoNormal, 0.0 ) ).xyz ), uCamoMix ) );",
       );
   };
-  m.customProgramCacheKey = () => "blendling-camo";
+  m.customProgramCacheKey = () => "blendling-camo-brush-soft2";
   return m;
 }
 const CAMO_MIX = 0.85;
@@ -39,7 +58,15 @@ let template: Template | null = null;
 
 export async function loadAvatarModel(url: string) {
   const g = await new GLTFLoader().loadAsync(url);
-  template = { scene: g.scene, clips: g.animations };
+  const fine: Fine[] = [];
+  g.scene.traverse((o) => {
+    const m = o as THREE.SkinnedMesh;
+    if (!m.isSkinnedMesh) return;
+    const f = subdivide(m.geometry);
+    m.geometry = f.geo;
+    fine.push({ base: f.base, edges: f.edges });
+  });
+  template = { scene: g.scene, clips: g.animations, fine };
   return true;
 }
 export const avatarModelLoaded = () => template !== null;
@@ -63,6 +90,9 @@ export class Avatar {
   private walkSpeed = 0;
   private flash: { part: number; until: number } | null = null;
   private climbState: "hang" | "move" | null = null;
+  /** Brush paint on the body (the Blender model only; the stand-in mannequin has none). */
+  skin: Skin | null = null;
+  private mini = false;
   look: Look;
 
   constructor(look: Look) {
@@ -85,6 +115,7 @@ export class Avatar {
 
   private fromModel(t: Template) {
     const model = cloneSkinned(t.scene);
+    const skinned: THREE.SkinnedMesh[] = [];
     model.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
@@ -93,7 +124,12 @@ export class Avatar {
         return k >= 0 ? this.mats[k] : mat;
       };
       m.material = Array.isArray(m.material) ? m.material.map(swap) : swap(m.material);
+      if ((m as unknown as THREE.SkinnedMesh).isSkinnedMesh) skinned.push(m as unknown as THREE.SkinnedMesh);
     });
+    if (skinned.length && skinned.length === t.fine.length) {
+      this.skin = new Skin(skinned, this.root, t.fine);
+      for (const mat of this.mats) mat.userData.camo.uBrushOn.value = 1;
+    }
     this.mixer = new THREE.AnimationMixer(model);
     for (const clip of t.clips) this.actions.set(clip.name, this.mixer.clipAction(clip));
     return model;
@@ -163,6 +199,7 @@ export class Avatar {
   setPose(pose: number) {
     this.look = { ...this.look, pose };
     if (this.walkSpeed < 0.05) this.play(poseClip(pose));
+    this.skin?.moved();
   }
 
   /** On a spot: shade like the surfaces it copies. null: normal round shading (walking, seeking). */
@@ -173,6 +210,25 @@ export class Avatar {
       camo.uCamoMix.value = patch ? CAMO_MIX : 0;
       if (patch) camo.uCamoNormal.value.fromArray(PART_ON_BACK[k] ? back : patch.normal);
     });
+  }
+
+  /** Small or full size. */
+  setMini(mini: boolean) {
+    this.mini = mini;
+    this.root.scale.setScalar((BODY_H / MODEL_H) * (mini ? MINI_SCALE : 1));
+    this.skin?.moved();
+  }
+  get isMini() {
+    return this.mini;
+  }
+  /** How tall this Blendling stands, metres. */
+  get height() {
+    return BODY_H * (this.mini ? MINI_SCALE : 1);
+  }
+
+  /** Where a ray (world space) meets the body as posed, or null. */
+  raycast(ray: THREE.Ray, maxAgeMs?: number): BodyHit | null {
+    return this.skin ? this.skin.raycast(ray, maxAgeMs) : null;
   }
 
   /** Glow one part for a moment, e.g. when its paint tab is picked. */
@@ -277,6 +333,7 @@ export class Avatar {
   dispose() {
     this.mixer?.stopAllAction();
     this.root.removeFromParent();
+    this.skin?.dispose();
   }
 }
 

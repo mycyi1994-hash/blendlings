@@ -1,15 +1,17 @@
 // Sepolia backend: the deployed Blendlings contract through the player's wallet.
 // Pure logic, no browser globals: the browser wiring lives in browser.ts, and contracts/test/LiveGame.ts drives this
 // same class against the FHEVM mock to check every call the website makes.
-import { Contract, Interface, type EventLog, type Provider, type Signer } from "ethers";
+import { Contract, Interface, getBytes, type EventLog, type Provider, type Signer } from "ethers";
 import abi from "./abi.json" with { type: "json" };
-import type { CaughtInfo, FeedItem, Hider, SeekResult, Shot } from "../game/engine.ts";
+import type { CaughtInfo, FeedItem, Hider, SeekResult, Shot, Target } from "../game/engine.ts";
 import { SHOTS } from "../game/engine.ts";
-import { PATCHES, packPatterns, regionTable, unpackPatterns } from "../game/room.ts";
+import { GRID_MAP, PATCHES, WORST, camoError, catchRadius, inRegion, packPatterns, regionTable, unpackPatterns, type Extra } from "../game/room.ts";
+import { openSkin, sealSkin } from "./skinbox.ts";
 
 /** The encryption and decryption the game needs. Browser: relayer SDK. Tests: the FHEVM mock. */
 export type FheAdapter = {
-  encrypt8s(contract: string, user: string, values: number[]): Promise<{ handles: string[]; proof: string }>;
+  /** Several euint8 under one proof, in order; with `key`, one euint128 after them (the last handle). */
+  encrypt8s(contract: string, user: string, values: number[], key?: bigint): Promise<{ handles: string[]; proof: string }>;
   publicDecrypt(handles: string[]): Promise<{ clearValues: Record<string, bigint | boolean | string>; abiEncodedClearValues: string; decryptionProof: string }>;
   userDecrypt(contract: string, user: string, handles: string[]): Promise<Record<string, bigint | boolean | string>>;
 };
@@ -17,6 +19,8 @@ export type FheAdapter = {
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 /** Seconds a hider must stay hidden before slipping away counts (the contract's MIN_HIDE). */
 export const MIN_HIDE = 120;
+/** What a look shows in place of a hider who is not in the area looked into (the contract's NOT_HERE). */
+export const NOT_HERE = 255;
 
 export type Reveal = CaughtInfo;
 
@@ -29,6 +33,8 @@ export type LiveState = {
   best: number;
   /** escapeAt: unix seconds from when slipping away counts as an escape (the contract's MIN_HIDE). */
   mine: (Hider & { radius: number; bounty: number; escapeAt: number }) | null;
+  /** Paid to look into the room, not fired yet. */
+  ticket: boolean;
   slots: ({ owner: string; label: string; bounty: number; mine: boolean } | null)[];
   pendingSeeks: number;
   feed: FeedItem[];
@@ -67,6 +73,9 @@ export class LiveGame {
     if (table === null) throw new Error(`${where} is not a Blendlings contract. Check the link, deploy one from the deploy page, or play Practice.`);
     if (String(table).toLowerCase() !== "0x" + regionTable())
       throw new Error("This contract was built for another version of the map. Deploy a fresh one from the deploy page, or play Practice.");
+    // same map, older rules: a contract from before seekers could look into the room has no hide counter
+    if ((await this.game.hides().catch(() => null)) === null)
+      throw new Error("This contract is an older version of the game. Deploy a fresh one from the deploy page, or play Practice.");
   }
 
   async load(): Promise<LiveState> {
@@ -81,11 +90,13 @@ export class LiveGame {
     const slot = Number(p.slot);
     let mine: LiveState["mine"] = null;
     if (slot >= 0) {
-      const s = await g.getSlot(slot);
+      const [s, sk] = await Promise.all([g.getSlot(slot), g.getSkin(slot)]);
       const hs = [...s.look, s.radius] as string[];
-      const v = lower(await this.fhe.userDecrypt(this.contract, this.account, hs));
+      const known = this.skins.has(Number(sk.serial));
+      const v = lower(await this.fhe.userDecrypt(this.contract, this.account, known ? hs : [...hs, sk.skinKey]));
       const n = hs.map((h) => Number(v[h.toLowerCase()]));
-      mine = { ...decodeLook(n), radius: n[9], bounty: Number(s.bounty), escapeAt: Number(s.hiddenAt) + MIN_HIDE };
+      const extra = await this.skin(Number(sk.serial), Number(sk.hidBlock), () => BigInt(v[(sk.skinKey as string).toLowerCase()] ?? 0));
+      mine = { ...decodeLook(n), extra, radius: n[9], bounty: Number(s.bounty), escapeAt: Number(s.hiddenAt) + MIN_HIDE };
     }
     const { feed, reveals, leaders } = await this.history();
     return {
@@ -96,6 +107,7 @@ export class LiveGame {
       escapes: Number(p.escapes),
       best: Number(p.bestEscape),
       mine,
+      ticket: p.ticket,
       slots,
       pendingSeeks: Number(pending),
       feed,
@@ -105,6 +117,25 @@ export class LiveGame {
   }
 
   private revealCache = new Map<string, Reveal>();
+  /** Skins already opened, by the hide's serial (a hide never changes once made). */
+  private skins = new Map<number, Extra>();
+
+  /** A hider's extras: the sealed bytes from their Hid event, opened with the key the contract lets us decrypt.
+   *  Undefined when there is none or it does not open (they then stand plainly on their grid step). */
+  private async skin(serial: number, hidBlock: number, key: () => bigint): Promise<Extra | undefined> {
+    if (this.skins.has(serial)) return this.skins.get(serial);
+    let extra: Extra | undefined;
+    try {
+      const logs = (await this.game.queryFilter(this.game.filters.Hid(), hidBlock, hidBlock)) as EventLog[];
+      const ev = logs.find((l) => Number(l.args?.serial) === serial);
+      if (!ev) return undefined; // the node has not caught up: ask again next time
+      extra = (await openSkin(key(), getBytes(ev.args.skin))) ?? undefined;
+    } catch {
+      return undefined;
+    }
+    if (extra) this.skins.set(serial, extra);
+    return extra;
+  }
 
   private async decodeCaught(args: any): Promise<Reveal | null> {
     const hs = [...args.look] as string[];
@@ -113,11 +144,23 @@ export class LiveGame {
     if (cached) return cached;
     try {
       const d = lower((await this.fhe.publicDecrypt(hs)).clearValues);
-      const r: Reveal = { owner: args.hider, name: this.name(args.hider), ...decodeLook(hs.map((h) => Number(d[h.toLowerCase()]))), bounty: Number(args.bounty) };
+      // the skin key became public with the catch: anyone can now see them as they were painted
+      const serial = Number(args.serial);
+      const extra = this.skins.has(serial) ? this.skins.get(serial) : await this.skin(serial, Number(args.hidBlock), await this.publicKeyOf(args.skinKey));
+      const r: Reveal = { owner: args.hider, name: this.name(args.hider), ...decodeLook(hs.map((h) => Number(d[h.toLowerCase()]))), extra, bounty: Number(args.bounty) };
       this.revealCache.set(key, r);
       return r;
     } catch {
       return null;
+    }
+  }
+
+  private async publicKeyOf(handle: string): Promise<() => bigint> {
+    try {
+      const k = lower((await this.fhe.publicDecrypt([handle])).clearValues)[handle.toLowerCase()];
+      return () => BigInt(k as bigint);
+    } catch {
+      return () => 0n;
     }
   }
 
@@ -144,6 +187,7 @@ export class LiveGame {
     for (const l of logs) {
       const a = l.args;
       if (l.eventName === "Hid") feed.push({ id: ++id, kind: "hide", text: `${this.name(a.player)} vanished into the room.` });
+      if (l.eventName === "Looked") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} looked into a room.` });
       if (l.eventName === "Sought") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} fired a round of paint shots.` });
       if (l.eventName === "Scanned") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} scanned two areas.` });
       if (l.eventName === "SlippedAway") {
@@ -178,9 +222,71 @@ export class LiveGame {
 
   async hide(h: Hider, step: Step) {
     step("Encrypting where you stand, your paint and pose in the browser…");
-    const e = await this.fhe.encrypt8s(this.contract, this.account, encodeLook(h));
+    const { key, blob } = await sealSkin(h.extra);
+    const e = await this.fhe.encrypt8s(this.contract, this.account, encodeLook(h), key);
     step("Confirm in your wallet…");
-    await this.send(this.game.hide(e.handles, e.proof), step, "Hiding… the chain only sees ciphertext");
+    const receipt = await this.send(this.game.hide(e.handles.slice(0, 9), e.handles[9], blob, e.proof), step, "Hiding… the chain only sees ciphertext");
+    const ev = receipt.logs.map((l: any) => this.game.interface.parseLog(l)).find((x: any) => x?.name === "Hid");
+    if (ev && h.extra) this.skins.set(Number(ev.args.serial), h.extra);
+  }
+
+  /** Who this player's looks have shown them, by slot: the hide it was (serial) and what was decrypted. Kept for the
+   *  browser session; the contract keeps the views themselves. */
+  private seen = new Map<number, { serial: number; target: Target }>();
+
+  /** The other occupied slots, with the serial of the hide in each. */
+  private async others() {
+    const raw = await this.game.getSlots();
+    const me = this.account.toLowerCase();
+    // plain arrays: an ethers Result is not safe to flatMap
+    const owners = Array.from(raw.owners as string[], String);
+    const bounties = Array.from(raw.bounties as bigint[], Number);
+    const ids = owners.map((_, i) => i).filter((i) => !/^0x0+$/.test(owners[i]) && owners[i].toLowerCase() !== me);
+    return Promise.all(ids.map(async (i) => ({ i, owner: owners[i], bounty: bounties[i], skin: await this.game.getSkin(i) })));
+  }
+
+  private stillThere(now: { i: number; bounty: number; skin: any }[]): Target[] {
+    const out: Target[] = [];
+    for (const x of now) {
+      const s = this.seen.get(x.i);
+      if (s && s.serial === Number(x.skin.serial)) out.push({ ...s.target, bounty: x.bounty });
+    }
+    for (const i of [...this.seen.keys()]) if (!out.some((t) => t.id === i)) this.seen.delete(i);
+    return out;
+  }
+
+  /** Everyone earlier looks showed this player who is still hiding. No transaction, no fee. */
+  async known(): Promise<Target[]> {
+    return this.seen.size ? this.stillThere(await this.others()) : [];
+  }
+
+  /** Pays the seek fee to look into one area. The area goes to the contract encrypted: it fills in, on ciphertext,
+   *  only the hiders who stand there, in a copy of the room that this player alone can decrypt. Resolves to everyone
+   *  the player's looks have shown so far. The catch box follows from the paint, by the public rules. */
+  async look(area: number, step: Step): Promise<Target[]> {
+    step("Encrypting which area you look into…");
+    const e = await this.fhe.encrypt8s(this.contract, this.account, [area]);
+    step("Confirm in your wallet…");
+    await this.send(this.game.lookIn(e.handles[0], e.proof), step, "Looking in… the chain does not learn where");
+    const now = await this.others();
+    const views = await Promise.all(now.map(async (x) => ({ ...x, serial: Number(x.skin.serial), view: await this.game.getView(this.account, x.i) })));
+    // a view of someone who has left the slot since is stale; someone already decrypted needs no second pass
+    const fresh = views.filter((x) => Number(x.view.serial) === x.serial && this.seen.get(x.i)?.serial !== x.serial);
+    if (fresh.length) {
+      step("Decrypting who hides here, for your eyes only…");
+      const v = lower(await this.fhe.userDecrypt(this.contract, this.account, fresh.flatMap((x) => [...(x.view.look as string[]), x.view.skinKey as string])));
+      for (const x of fresh) {
+        const n = (x.view.look as string[]).map((k) => Number(v[k.toLowerCase()]));
+        if (n.some((b) => !Number.isFinite(b)) || n[0] === NOT_HERE) continue; // not in an area this player looked into
+        const h = decodeLook(n);
+        const extra = await this.skin(x.serial, Number(x.skin.hidBlock), () => BigInt(v[(x.view.skinKey as string).toLowerCase()] ?? 0));
+        const patch = PATCHES[h.region];
+        const inside = !!patch && inRegion(GRID_MAP, patch, h.gx, h.gz);
+        const radius = catchRadius(inside ? camoError(patch, h) : WORST);
+        this.seen.set(x.i, { serial: x.serial, target: { ...h, extra, id: x.i, owner: x.owner, name: this.name(x.owner), bounty: x.bounty, radius, inside } });
+      }
+    }
+    return this.stillThere(now);
   }
 
   async seek(shots: Shot[], step: Step): Promise<SeekResult> {
@@ -257,6 +363,8 @@ const FRIENDLY: Record<string, string> = {
   RoomFull: "The house is full right now. Try again in a little while.",
   NotHiding: "You have no Blendling hiding.",
   NothingToSeek: "Nobody else is hiding right now.",
+  NoTicket: "Look into a room first: a look is what buys your five balls.",
+  SkinTooBig: "That is more brush paint than a hide can carry. Wipe some and try again.",
   SeeksPending: "A seek on your Blendling is still being checked. Try again in a minute.",
   UnknownSeek: "That seek does not exist.",
   AlreadyResolved: "That seek is already settled.",

@@ -52,7 +52,8 @@ async function connect(w: Wallet) {
 /** Confirms that an address holds this game's contract before the game uses it. */
 async function check(address: string) {
   const c = new Contract(address, abi, provider!);
-  const ok = await Promise.all([c.REGIONS(), c.REGION_TABLE()]).then(
+  // hides(): the counter the current rules added, so an older deployment is told apart
+  const ok = await Promise.all([c.REGIONS(), c.REGION_TABLE(), c.hides()]).then(
     ([regions, table]) => Number(regions) === 128 && (table as string).length === 2 + 128 * 16,
     () => false,
   );

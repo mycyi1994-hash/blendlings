@@ -26,11 +26,12 @@ export function getFhe(eip1193: unknown): Promise<Instance> {
   return instance;
 }
 
-/** Several euint8 values under one input proof, in order. */
-export async function encrypt8s(eip1193: unknown, contract: string, user: string, values: number[]) {
+/** Several euint8 values under one input proof, in order; with `key`, one euint128 after them. */
+export async function encrypt8s(eip1193: unknown, contract: string, user: string, values: number[], key?: bigint) {
   const inst = await getFhe(eip1193);
   const input = inst.createEncryptedInput(getAddress(contract), getAddress(user));
   for (const v of values) input.add8(v);
+  if (key !== undefined) input.add128(key);
   const { handles, inputProof } = await input.encrypt();
   return { handles: (handles as Uint8Array[]).map(hex), proof: hex(inputProof) };
 }

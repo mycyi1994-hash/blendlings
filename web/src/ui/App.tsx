@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HIDE_SECONDS, HIDE_STAKE, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type CaughtInfo, type SeekResult, type Shot } from "../game/engine.ts";
-import { HUES, LEVEL, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, camoError, catchRadius, hideWorld, nearestPaint, paintOf, shotPosAt, tileOf, wasHit, type HidePos, type Look, type V3 } from "../game/room.ts";
+import { HIDE_SECONDS, HIDE_STAKE, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type CaughtInfo, type Hider, type SeekResult, type Shot, type Target } from "../game/engine.ts";
+import { HUES, LEVEL, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, ZONE_OF, camoError, catchRadius, hideWorld, isCaught, nearestPaint, paintOf, shotPosAt, tileOf, wasHit, type HidePos, type Look, type V3 } from "../game/room.ts";
 import { CONTRACT, hasContract } from "../chain/browser.ts";
 import { askWallets, rememberWallet, watchWallets, type Wallet } from "../chain/wallets.ts";
 import { Room, type Aim, type PlayStatus } from "../three/scene.ts";
@@ -8,7 +8,8 @@ import { NEUTRAL_LOOK, SEEKER_LOOK } from "../three/avatar.ts";
 import { grade, useGame, type Mode, type View } from "./useGame.ts";
 import { isMuted, setMuted, sfx } from "./sfx.ts";
 import { Icon } from "./icons.tsx";
-import { BodyDiagram, PaintDock } from "./PaintDock.tsx";
+import { BodyDiagram, PaintDock, type Tool } from "./PaintDock.tsx";
+import { BRUSH_SIZES } from "../three/skin.ts";
 import { RoomMap } from "./RoomMap.tsx";
 import { WaitingRoom } from "./WaitingRoom.tsx";
 
@@ -21,6 +22,8 @@ type Spot = HidePos & { y: number };
 /** A paint ball: where it lands on the grid, and the point and face it hit (for the splat). */
 type Throw = Shot & { at: V3; normal: V3 };
 type Kind = "hit" | "rustle" | "miss";
+/** How a hider is drawn: facing, size and brush paint ride along in their extras. */
+const actorOf = (h: Hider) => ({ yaw: h.extra?.yaw ?? 0, mini: h.extra?.mini ?? false, brush: h.extra?.brush ?? null });
 
 const NOTES_MAX = 24;
 /** ?relaxed gives five times the time (for slow machines, tests and demos). */
@@ -50,7 +53,7 @@ export default function App() {
   const [help, setHelp] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [cipher, setCipher] = useState(false);
-  const { view, actions, busy, error, setError, alert, setAlert, xray } = useGame(mode);
+  const { view, actions, busy, error, setError, alert, setAlert, xray } = useGame(mode, screen === "seek");
   const room = useRef<Room | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -69,6 +72,12 @@ export default function App() {
   const [look, setLook] = useState<Look>(randomLook);
   const [part, setPart] = useState(1);
   const [dropping, setDropping] = useState(false);
+  const [tool, setTool] = useState<Tool>("coat");
+  const [brushPaint, setBrushPaint] = useState(() => paintOf(0, 2));
+  const [brushSize, setBrushSize] = useState(1);
+  const [erasing, setErasing] = useState(false);
+  const [brushInfo, setBrushInfo] = useState({ painted: 0, undo: 0 });
+  const [mini, setMini] = useState(false);
   /** What the eyedropper does with a colour: always the current part and look (the scene keeps one callback). */
   const onSample = useRef<(rgb: [number, number, number]) => void>(() => {});
   // seek
@@ -77,7 +86,13 @@ export default function App() {
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [rescan, setRescan] = useState(false);
   const [shots, setShots] = useState<Throw[]>([]);
-  const [result, setResult] = useState<{ kinds: Kind[]; r: SeekResult } | null>(null);
+  /** Who you can see this round, and whom you have hit so far (their slots). */
+  const [targets, setTargets] = useState<Target[]>([]);
+  const [found, setFound] = useState<number[]>([]);
+  /** The areas you looked into this round, and how many hiders each look showed there. */
+  const [opened, setOpened] = useState<Record<number, number>>({});
+  /** gone: hiders your screen showed as hit whom the contract did not give you (they left or were caught first). */
+  const [result, setResult] = useState<{ kinds: Kind[]; r: SeekResult; gone: string[]; looks: number } | null>(null);
   const [me, setMe] = useState<{ x: number; y: number; z: number; yaw: number } | null>(null);
   // timer (pauses while the chain is working)
   const [deadline, setDeadline] = useState(0);
@@ -119,15 +134,20 @@ export default function App() {
       if (!s.perched && !s.hopping) setSpot(null);
     };
     r.onSample = (rgb) => onSample.current(rgb);
+    r.onBrush = (painted, undo) => setBrushInfo({ painted, undo });
     r.onPartPick = (k) => {
       setPart(k);
       r.highlightPart(k);
       sfx.click();
     };
     r.prepare(new URL(import.meta.env.BASE_URL, window.location.href).href, (k, step) => setLoad({ k, step })).then(() => setAssets(true));
-    (window as any).__room = r;
     return () => r.dispose();
   }, []);
+  // Test hook, practice and development only: on Sepolia it would hand a seeker every hider's spot from the console.
+  useEffect(() => {
+    if (mode === "practice" || import.meta.env.DEV) (window as any).__room = room.current;
+    else delete (window as any).__room;
+  }, [mode]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 250);
@@ -180,8 +200,8 @@ export default function App() {
     if (screen === "lobby") {
       r.clearMarkers();
       r.clearActors();
-      if (view.mine) r.addActor(view.mine, hideWorld(view.mine), PATCHES[view.mine.region], { glow: true });
-      for (const x of xray) r.addActor(x, hideWorld(x), PATCHES[x.region], { yaw: x.gx + x.gz });
+      if (view.mine) r.addActor(view.mine, hideWorld(view.mine), PATCHES[view.mine.region], { glow: true, ...actorOf(view.mine) });
+      for (const x of xray) r.addActor(x, hideWorld(x), PATCHES[x.region], actorOf(x));
     }
     if (screen === "hide") r.clearActors();
   }, [screen, view.mine, cipher, xray.length, notes, assets, scanPick, scanResult]);
@@ -194,6 +214,15 @@ export default function App() {
   useEffect(() => {
     room.current?.setCatchBox(screen === "hide" && spot && status?.perched ? { ...spot, radius } : null);
   }, [screen, spot, radius, status?.perched]);
+
+  // the brush is in your hand only while you paint with it; stepping off makes you full size again
+  const brushOn = screen === "hide" && !!status?.perched && tool === "brush";
+  useEffect(() => {
+    room.current?.setBrush(brushOn ? { paint: erasing ? null : brushPaint, size: BRUSH_SIZES[brushSize] } : null);
+  }, [brushOn, erasing, brushPaint, brushSize]);
+  useEffect(() => {
+    if (!status?.perched && mini) setMini(false);
+  }, [status?.perched]);
 
   // the dock covers the bottom of the screen (half of it on a phone): lift the picture so you stay in view above it
   useEffect(() => {
@@ -224,29 +253,76 @@ export default function App() {
     sfx.click();
   }, [screen, look.pose, busy, status?.climbing]);
 
+  /** Look into the area the crosshair points into (E or the Look button): pays the fee to everyone hiding, and
+   *  whoever hides in that area shows up, painted as they painted themselves. The rest of the house stays dark. */
+  const lookHere = useCallback(async () => {
+    const r = room.current;
+    if (!r || screen !== "seek" || busy || settling.current) return;
+    const region = r.lookSpot();
+    if (region === null) return flash("Point at a room to look into it");
+    const zone = ZONE_OF[region];
+    const name = ZONE_NAMES[zone].toLowerCase();
+    if (opened[zone] !== undefined) return flash(opened[zone] ? `You are already looking at the ${name}` : `Nobody was hiding in the ${name}`);
+    if (view.seeds < SEEK_COST) return flash("Not enough seeds to look");
+    if (mode === "sepolia") r.releaseMouse();
+    let seen: Target[];
+    try {
+      seen = await actions.look(zone);
+    } catch {
+      return; /* shown */
+    }
+    const had = new Set(targets.map((t) => `${t.id}:${t.owner}`));
+    for (const t of seen) if (!had.has(`${t.id}:${t.owner}`)) r.addActor(t, hideWorld(t), PATCHES[t.region], { ...actorOf(t), id: t.id });
+    setTargets(seen);
+    const n = seen.filter((t) => ZONE_OF[t.region] === zone && !found.includes(t.id)).length;
+    setOpened((o) => ({ ...o, [zone]: n }));
+    if (n) sfx.rustle(0);
+    else sfx.miss();
+    flash(n ? `${n} hiding in the ${name}. Find ${n > 1 ? "them" : "it"}!` : `Nobody is hiding in the ${name}`);
+  }, [screen, busy, opened, targets, found, view.seeds, mode]);
+
+  /** The round is over once the last ball is out: settle it (set below). */
+  const finishRef = useRef<() => void>(() => {});
   const onPlayPick = useCallback(
     (p: Aim | null) => {
       const r = room.current!;
       if (screen !== "seek" || busy) return;
       if (!p) return flash("Nothing there to hit");
-      if (shots.length >= SHOTS) return flash("Out of paint. Fire!");
-      r.throwAt(p.point, p.normal, shots.length + 1);
-      sfx.mark();
-      sfx.splat(0.35);
-      const next = [...shots, { ...shotPosAt(...p.point), at: p.point, normal: p.normal }];
+      if (shots.length >= SHOTS) return flash("Out of paint");
+      // the contract takes balls only from someone who paid for a look
+      if (!view.ticket && !Object.keys(opened).length) return flash(touch ? "Look into a room first: tap Look" : "Look into a room first: press E");
+      // a ball on someone's body lands on their grid step; anywhere else, where it hit
+      const on = p.actor === undefined ? undefined : targets.find((t) => t.id === p.actor);
+      const shot = on ? { gx: on.gx, gz: on.gz } : shotPosAt(...p.point);
+      // the same rule the contract applies to the encrypted shot: inside a hider's box, they are found
+      const hits = targets.filter((t) => !found.includes(t.id) && isCaught(t, shot));
+      const flight = r.throwAt(p.point, p.normal, hits.length ? "hit" : "miss");
+      sfx.fire();
+      window.setTimeout(() => {
+        if (hits.length) {
+          hits.forEach((t) => r.revealActor(t.id, t.name));
+          sfx.catch();
+          flash(`Found ${hits.map((t) => t.name).join(" and ")}!`);
+        } else sfx.splat();
+      }, flight);
+      // a ball that landed on a body is remembered at that hider's feet (for the result marks and the map)
+      const next: Throw[] = [...shots, on ? { ...shot, at: hideWorld(on), normal: [0, 1, 0] } : { ...shot, at: p.point, normal: p.normal }];
+      const nowFound = [...found, ...hits.map((t) => t.id)];
       setShots(next);
+      setFound(nowFound);
       if (next.length >= SHOTS) {
         r.releaseMouse();
-        flash("Five balls out. Fire!");
+        window.setTimeout(() => finishRef.current(), flight + 1100);
       }
     },
-    [screen, shots, busy],
+    [screen, shots, busy, targets, found, view.ticket, opened, touch],
   );
   useEffect(() => {
     if (!room.current) return;
     room.current.onPlayPick = onPlayPick;
     room.current.onHideHere = hideHere;
-  }, [onPlayPick, hideHere]);
+    room.current.onLookHere = lookHere;
+  }, [onPlayPick, hideHere, lookHere]);
 
   // ---- flows
   const startHide = () => {
@@ -254,23 +330,35 @@ export default function App() {
     const l = randomLook();
     setLook(l);
     setPart(1);
+    setTool("coat");
+    setErasing(false);
+    setMini(false);
+    setBrushInfo({ painted: 0, undo: 0 });
     setDeadline(Date.now() + HIDE_SECONDS * 1000 * TIME_SCALE);
     setScreen("hide");
     setDrawer(false);
     room.current?.clearMarkers();
     room.current?.startPlay("hide", l, "third");
   };
-  const startSeek = () => {
+  const startSeek = async () => {
+    // walking in is free; whoever earlier looks showed you (and who still hides) is still there to see
+    const seen = await actions.known().catch(() => [] as Target[]);
+    setTargets(seen);
+    setFound([]);
     setShots([]);
+    setOpened({});
     setScanPick([]);
     setScanResult(null);
     setRescan(false);
     setDeadline(Date.now() + SEEK_SECONDS * 1000 * TIME_SCALE);
     setScreen("seek");
     setDrawer(false);
-    room.current?.clearMarkers();
-    room.current?.clearActors();
-    room.current?.startPlay("seek", SEEKER_LOOK, "third");
+    const r = room.current;
+    if (!r) return;
+    r.clearMarkers();
+    r.clearActors();
+    for (const t of seen) r.addActor(t, hideWorld(t), PATCHES[t.region], { ...actorOf(t), id: t.id });
+    r.startPlay("seek", SEEKER_LOOK, "first");
   };
   /** Back to the room view; with a point, the camera flies to it (e.g. to show where you just hid). */
   const backToLobby = (show?: V3) => {
@@ -287,7 +375,8 @@ export default function App() {
     if (!spot) return;
     const { region, gx, gz } = spot;
     try {
-      await actions.hide({ region, gx, gz, ...look });
+      const extra = (await room.current?.playExtra()) ?? undefined;
+      await actions.hide({ region, gx, gz, ...look, extra });
       sfx.lock();
       backToLobby(hideWorld(spot));
     } catch {
@@ -313,10 +402,13 @@ export default function App() {
     }
   };
 
-  const fire = async () => {
-    if (!shots.length || busy) return;
+  /** Settle the round: the balls you threw go to the referee (the contract, or the practice room) in one batch. */
+  const settling = useRef(false);
+  const finish = async () => {
+    if (screen !== "seek" || busy || settling.current) return;
+    if (!shots.length) return backToLobby();
+    settling.current = true;
     const fired = shots;
-    sfx.fire();
     setMapOpen(false);
     room.current?.releaseMouse();
     try {
@@ -338,26 +430,32 @@ export default function App() {
         if (kind !== "hit" && keep(s)) fresh.push({ gx: s.gx, gz: s.gz, y: s.at[1], kind, at: Date.now() });
       });
       saveNotes([...fresh, ...notes.filter(keep)].slice(0, NOTES_MAX));
+      // anyone the referee caught whom you could not see (they hid after you looked) shows up now
+      const seenOwners = new Set(targets.filter((t) => found.includes(t.id)).map((t) => t.owner));
       setTimeout(() => {
-        r.caught.forEach((c) => rm.addActor(c, hideWorld(c), PATCHES[c.region], { pop: true, glow: true, wave: true }));
+        r.caught.filter((c) => !seenOwners.has(c.owner)).forEach((c) => rm.addActor(c, hideWorld(c), PATCHES[c.region], { pop: true, glow: true, wave: true, found: true, ...actorOf(c) }));
       }, end);
       setTimeout(() => {
         rm.endPlay();
         setStatus(null);
-        setResult({ kinds, r });
+        const gone = targets.filter((t) => found.includes(t.id) && !r.caught.some((c) => c.owner === t.owner)).map((t) => t.name);
+        setResult({ kinds, r, gone, looks: Object.keys(opened).length });
         setScreen("results");
         if (r.caught[0]) rm.focus(hideWorld(r.caught[0]), 2.4);
       }, end + 900);
     } catch {
       /* shown */
+    } finally {
+      settling.current = false;
     }
   };
+  finishRef.current = finish;
 
-  // keyboard: Enter fires, M opens the map while seeking, Esc is the browser's (frees the mouse)
+  // keyboard: Enter ends the round, M opens the map while seeking, Esc is the browser's (frees the mouse)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === "INPUT") return;
-      if (e.key === "Enter" && screen === "seek" && shots.length) fire();
+      if (e.key === "Enter" && screen === "seek" && shots.length) finish();
       if (e.key.toLowerCase() === "m" && screen === "seek" && !e.repeat) (mapOpen ? setMapOpen(false) : openMap());
     };
     window.addEventListener("keydown", onKey);
@@ -374,10 +472,7 @@ export default function App() {
         backToLobby();
       }
     }
-    if (screen === "seek") {
-      if (shots.length) fire();
-      else backToLobby();
-    }
+    if (screen === "seek") finish();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [left]);
 
@@ -396,7 +491,7 @@ export default function App() {
     const r = room.current;
     r.clearActors();
     const at = hideWorld(alert.hider);
-    r.addActor(alert.hider, at, PATCHES[alert.hider.region], { wave: true });
+    r.addActor(alert.hider, at, PATCHES[alert.hider.region], { wave: true, found: true, ...actorOf(alert.hider) });
     r.splat(at, "hit", 200);
     r.focus(at, 2.4);
   }, [alert, screen]);
@@ -406,9 +501,14 @@ export default function App() {
   const playing = (screen === "hide" || screen === "seek") && !!status;
   const perched = !!status?.perched;
   onSample.current = (rgb) => {
-    const paints = [...look.paints];
-    paints[part] = nearestPaint(rgb);
-    setLook({ ...look, paints });
+    if (tool === "brush") {
+      setBrushPaint(nearestPaint(rgb));
+      setErasing(false);
+    } else {
+      const paints = [...look.paints];
+      paints[part] = nearestPaint(rgb);
+      setLook({ ...look, paints });
+    }
     setDropping(false);
     sfx.paint();
   };
@@ -428,6 +528,8 @@ export default function App() {
   // seekers aim with a crosshair; hiders just walk and settle where they stand
   const showCross = playing && screen === "seek" && !mapOpen;
   const here = status?.here ?? null;
+  /** Seeking: the area the crosshair points into (else the one underfoot): a look opens this one. */
+  const hereZone = here !== null ? (ZONE_OF[here] ?? null) : null;
   const toggleMute = () => {
     setMuted(!muted);
     setMutedState(!muted);
@@ -447,7 +549,7 @@ export default function App() {
               <Icon name={screen === "hide" ? "brush" : "target"} size={17} />
               {screen === "hide" ? "Hide" : screen === "seek" ? "Seek" : "Result"}
             </b>
-            <span>{screen === "hide" ? (perched ? "Paint every part" : "Find a spot") : screen === "seek" ? `${SHOTS - shots.length} of ${SHOTS} balls left` : ""}</span>
+            <span>{screen === "hide" ? (perched ? "Paint yourself to blend in" : "Find a spot") : screen === "seek" ? (targets.length ? `${found.length} of ${targets.length} in sight found` : "Look into a room") : ""}</span>
           </div>
         ) : screen !== "lobby" ? (
           <div className="brand">
@@ -495,7 +597,7 @@ export default function App() {
             </>
           )}
           {(playing || screen === "hide" || screen === "seek") && (
-            <button className="round" onClick={() => backToLobby()} aria-label="Leave" title="Leave">
+            <button className="round" onClick={() => (screen === "seek" && shots.length ? finish() : backToLobby())} aria-label="Leave" title="Leave">
               <Icon name="close" />
             </button>
           )}
@@ -545,9 +647,22 @@ export default function App() {
         </>
       )}
       {dropperOn && <div className="toast-hint">{touch ? "Tap anything to take its colour" : "Click anything to take its colour · Esc to cancel"}</div>}
+      {screen === "seek" && playing && !mapOpen && !busy && targets.length > 0 && (
+        <div className="found-row" aria-label={`${found.length} of ${targets.length} hidden Blendlings found`}>
+          {targets.map((t) => (
+            <i key={t.id} className={found.includes(t.id) ? "got" : ""} />
+          ))}
+        </div>
+      )}
       {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && !status?.climbing && (
         <div className="prompt">
-          <Icon name="drag" size={16} /> {status?.drag ? "Drag to look around" : "Click to look around"}
+          <Icon name="drag" size={16} /> {screen === "seek" && !Object.keys(opened).length && !view.ticket ? (status?.drag ? "Point at a room and press E to see who hides there" : "Click to take the mouse, then point at a room and press E") : status?.drag ? "Drag to look around" : screen === "seek" ? "Click to take the mouse, then click to shoot" : "Click to look around"}
+        </div>
+      )}
+      {playing && !touch && showKeys && perched && (
+        <div className="keys">
+          <Key k="A" />
+          <Key k="D" /> turn · drag to look around
         </div>
       )}
       {playing && screen === "hide" && !perched && !status?.hopping && (
@@ -560,6 +675,24 @@ export default function App() {
             "Let go of the wall to hide"
           ) : (
             "Stand on a floor to hide"
+          )}
+        </button>
+      )}
+      {playing && screen === "seek" && !mapOpen && !busy && !status?.hopping && (
+        <button className={`here-chip look ${hereZone !== null && opened[hereZone] === undefined ? "ok" : ""}`} disabled={hereZone === null || opened[hereZone] !== undefined} onClick={lookHere}>
+          {hereZone === null ? (
+            "Point at a room to look into it"
+          ) : opened[hereZone] !== undefined ? (
+            <>
+              <Icon name="eye" size={18} /> {ZONE_NAMES[hereZone]}: {opened[hereZone] ? `${opened[hereZone]} hiding here` : "nobody here"}
+            </>
+          ) : (
+            <>
+              {touch ? <Icon name="eye" size={18} /> : <Key k="E" />} Look in the {ZONE_NAMES[hereZone].toLowerCase()}
+              <span className="cost">
+                <Icon name="seed" size={14} /> {SEEK_COST}
+              </span>
+            </>
           )}
         </button>
       )}
@@ -619,6 +752,30 @@ export default function App() {
           onPaint={() => sfx.paint()}
           dropping={dropping}
           onDropper={() => setDropping(!dropping)}
+          tool={tool}
+          setTool={(t) => {
+            setTool(t);
+            setDropping(false);
+            sfx.click();
+          }}
+          canBrush={assets && !!room.current?.canBrush}
+          brushPaint={brushPaint}
+          setBrushPaint={setBrushPaint}
+          brushSize={brushSize}
+          setBrushSize={setBrushSize}
+          erasing={erasing}
+          setErasing={setErasing}
+          painted={brushInfo.painted}
+          undo={brushInfo.undo}
+          onUndo={() => room.current?.undoBrush()}
+          onClear={() => room.current?.clearBrush()}
+          mini={mini}
+          setMini={(on) => {
+            setMini(on);
+            room.current?.setPlayMini(on);
+            sfx.click();
+          }}
+          onTurn={(dir) => room.current?.turnPlay(dir * 0.35)}
         />
       )}
 
@@ -643,26 +800,9 @@ export default function App() {
             {[...Array(SHOTS).keys()].map((i) => (
               <span key={i} className={i < SHOTS - shots.length ? "full" : ""} />
             ))}
-            {shots.length > 0 && (
-              <button
-                className="undo"
-                onClick={() => {
-                  room.current?.dropLastThrow();
-                  setShots(shots.slice(0, -1));
-                  sfx.unmark();
-                }}
-                aria-label="Take back the last ball"
-                title="Take back the last ball"
-              >
-                <Icon name="undo" size={16} />
-              </button>
-            )}
           </div>
-          <button className="btn fire" disabled={!!busy || !shots.length} onClick={fire} title={shots.length ? undefined : "Click the floor to place a ball first"}>
-            <Icon name="fire" /> Fire
-            <span className="cost">
-              <Icon name="seed" size={15} /> {SEEK_COST}
-            </span>
+          <button className="btn fire done" disabled={!!busy || !shots.length} onClick={finish} title={shots.length ? "End the round and settle it (Enter)" : "Spot a hidden Blendling and shoot it"}>
+            <Icon name="check" /> Done
           </button>
         </div>
       )}
@@ -671,6 +811,7 @@ export default function App() {
         <ScanSheet
           picked={scanPick}
           result={scanResult}
+          opened={opened}
           notes={notes}
           me={me}
           busy={!!busy}
@@ -697,7 +838,7 @@ export default function App() {
           onClose={() => setDrawer(false)}
         />
       )}
-      {cipher && screen === "lobby" && <div className="cipher-note">What the chain sees: an empty room. Positions, paint, poses, scans and shots are ciphertext.</div>}
+      {cipher && screen === "lobby" && <div className="cipher-note">What the chain sees: an empty room. Positions, paint, poses, scans and shots are ciphertext; a seeker who pays to look sees only who hides in the area they look into.</div>}
 
       {/* ---------------- system layers */}
       {busy && <BusyPill label={busy.label} />}
@@ -838,12 +979,12 @@ function Title(props: {
                 </span>
               </button>
             )}
-            <button className="choice seek" disabled={busy || view.othersHiding === 0 || view.seeds < SEEK_COST} onClick={props.onSeek}>
+            <button className="choice seek" disabled={busy || view.othersHiding === 0 || (!view.ticket && view.seeds < SEEK_COST)} onClick={props.onSeek}>
               <Icon name="target" size={26} />
               <span className="c-title">Seek</span>
-              <span className="c-sub">{view.othersHiding === 0 ? "Nobody is hiding" : `Find ${view.othersHiding} hidden Blendling${view.othersHiding > 1 ? "s" : ""}`}</span>
+              <span className="c-sub">{view.othersHiding === 0 ? "Nobody is hiding" : `${view.othersHiding} hidden somewhere. Look room by room, spot them, shoot`}</span>
               <span className="cost">
-                <Icon name="seed" size={15} /> {SEEK_COST}
+                <Icon name="seed" size={15} /> {SEEK_COST} a look
               </span>
               <span className="go-arrow">
                 <Icon name="arrow" size={20} />
@@ -994,6 +1135,7 @@ const chipName = (name: string) => CHIP_NAMES[name] ?? name.split(" ")[0];
 function ScanSheet(p: {
   picked: number[];
   result: ScanResult | null;
+  opened: Record<number, number>;
   notes: Note[];
   me: { x: number; z: number; yaw: number } | null;
   busy: boolean;
@@ -1028,7 +1170,14 @@ function ScanSheet(p: {
         ) : (
           <p className="map-hint">Pick two areas. The chain counts who hides there without seeing where, and only you get the answer.</p>
         )}
-        <RoomMap picked={p.picked} result={p.result} notes={p.notes} me={p.me} onZone={picking ? p.onZone : undefined} />
+        <div className="map-wrap">
+          <RoomMap picked={p.picked} result={p.result} opened={p.opened} notes={p.notes} me={p.me} onZone={picking ? p.onZone : undefined} />
+          {Object.keys(p.opened).length > 0 && (
+            <p className="map-key">
+              <i /> Looked into: the number is who you saw there
+            </p>
+          )}
+        </div>
         {picking ? (
           <button className="btn big scan-go" disabled={p.busy || !p.picked.length || short} onClick={p.onScan}>
             <Icon name="radar" /> {p.picked.length ? `Scan ${p.picked.map((z) => ZONE_NAMES[z]).join(" + ")}` : p.result ? "Tap two more areas" : "Tap two areas"}
@@ -1051,20 +1200,21 @@ function ScanSheet(p: {
 
 // ------------------------------------------------------------------ results
 
-function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult }; onDone: () => void }) {
+function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult; gone: string[]; looks: number }; onDone: () => void }) {
   const { r, kinds } = res;
   const total = r.caught.reduce((a, c) => a + c.bounty, 0);
   const rustled = kinds.filter((k) => k === "rustle").length;
   const hit = r.caught.length > 0;
-  // this shot only: the bounties you took minus the fee (scans were paid when you made them)
-  const net = total - SEEK_COST;
+  // this round only: the bounties you took minus the fees of the rooms you looked into (scans were paid when you
+  // made them)
+  const net = total - SEEK_COST * res.looks;
   return (
     <div className={`sheet splash ${hit ? "good" : "bad"}`} role="status">
       <div className="splash-medal">
         <Icon name={hit ? "target" : "close"} size={30} />
       </div>
       <div className="splash-word">{hit ? "Caught!" : "Missed"}</div>
-      <p className="splash-sub">{hit ? `You splattered ${r.caught.length === 1 ? "a hidden Blendling" : `${r.caught.length} hidden Blendlings`}.` : "No ball landed close enough. Your fee went to the hiders, and nobody saw where you aimed."}</p>
+      <p className="splash-sub">{hit ? `You splattered ${r.caught.length === 1 ? "a hidden Blendling" : `${r.caught.length} hidden Blendlings`}.` : "No ball landed on anyone. Your fee went to the hiders, and nobody saw where you aimed."}</p>
       <div className="splash-stats">
         <div>
           <b>{kinds.length}</b>
@@ -1097,6 +1247,11 @@ function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult }; 
           ))}
         </ul>
       )}
+      {res.gone.length > 0 && (
+        <p className="rustle">
+          <b>{res.gone.join(" and ")}</b> got away: gone, or caught by someone else, before your balls reached the contract. Its verdict is the one that counts.
+        </p>
+      )}
       {rustled > 0 && (
         <p className="rustle">
           <b>{rustled}</b> ball{rustled > 1 ? "s" : ""} landed in an 8 m square where someone hides. Marked <b>?</b> on your map.
@@ -1112,6 +1267,7 @@ function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult }; 
 // ------------------------------------------------------------------ help
 
 function Help({ onClose }: { onClose: () => void }) {
+  const touchHelp = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   const demo: Look = { paints: [paintOf(18, 1), paintOf(18, 1), paintOf(18, 1), paintOf(4, 3)], patterns: [1, 1, 1, 1], pose: 0 };
   return (
     <div className="modal" onClick={onClose}>
@@ -1137,18 +1293,19 @@ function Help({ onClose }: { onClose: () => void }) {
             <BodyDiagram look={demo} size={50} />
             <b>Hide anywhere</b>
             <p>
-              Stop on any floor, rug, mat or lawn and press <Key k="E" />. Paint each part by eye, or pick a colour off the room: legs like the floor, the rest like what's behind you.
+              Stop on any floor, rug, mat or lawn and press <Key k="E" />. Give each part a base coat, then take the brush and paint what is behind you onto your body. Turn, pose, shrink.
             </p>
           </div>
           <div>
             <img src={img("pose-crouch.png")} alt="" />
             <b>Seek</b>
-            <p>Scan two areas, throw up to five paint balls anywhere, fire. A ball finds anyone in the white square round it; sloppy painters as far as the red one.</p>
+            <p>The house is dark until you pay to look into a room ({touchHelp ? "the Look button" : "E"}, {SEEK_COST} seeds): whoever hides there shows up, painted like the room. Five paint balls. Hit one and they are found. A near miss still splashes a sloppy painter.</p>
           </div>
         </div>
         <p className="muted small">
-          <Icon name="lock" size={14} /> Positions, paint, poses, scans and shots are encrypted in your browser. The contract compares ciphertexts with
-          Zama FHEVM, so nobody, not even the game, knows where anyone is. Only a catch is revealed, with a proof.
+          <Icon name="lock" size={14} /> Positions, paint, poses, scans and shots are encrypted in your browser. The contract judges ciphertexts with
+          Zama FHEVM: the chain and everyone watching it see nothing. A seeker who pays to look into a room gets only the hiders of that room decrypted, for
+          their eyes only, and only a catch is revealed to all, with a proof.
         </p>
         <p className="muted small">Not audited, endorsed or operated by Zama. Use at your own risk.</p>
         <button className="btn big" onClick={onClose}>

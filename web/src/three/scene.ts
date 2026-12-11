@@ -5,7 +5,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { BASE_RADIUS, GRID, GRID_MAP, IS_ATELIER, LEVEL, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, WORST, ZONE_OF, catchRadius, hidePosAt, paintHsl, shotPosAt, tileRect, worldX, worldZ, type Look, type Patch, type V3 } from "../game/room.ts";
+import { BASE_RADIUS, GRID, GRID_MAP, IS_ATELIER, LEVEL, PARTS, PATCHES, PROPS, ROOM, UPPER_WALLS, WORST, ZONE_OF, catchRadius, extraAt, hidePosAt, paintHsl, regionAt, shotPosAt, tileRect, worldX, worldZ, type Extra, type Look, type Patch, type V3 } from "../game/room.ts";
 import { Avatar, BODY_H, NEUTRAL_LOOK, loadAvatarModel } from "./avatar.ts";
 import { buildHouse } from "./house.ts";
 import { loadSurfaceMaps, paintTexture, surfaceMaterial } from "./paint.ts";
@@ -13,7 +13,10 @@ import { loadSurfaceMaps, paintTexture, surfaceMaterial } from "./paint.ts";
 export { paintTexture } from "./paint.ts";
 
 /** A point on something in the room (any wall, floor or piece of furniture) and the way that face looks. */
-export type Aim = { point: V3; normal: V3; dist: number };
+/** actor: the hidden Blendling whose body is under the crosshair (the id it was added with), if any. */
+export type Aim = { point: V3; normal: V3; dist: number; actor?: number };
+/** The brush while you paint yourself. paint null: the eraser. size: radius in model metres (see BRUSH_SIZES). */
+export type Brush = { paint: number | null; size: number };
 export type Role = "hide" | "seek";
 export type ViewMode = "first" | "third";
 /** drag: the mouse cannot be captured here, so you look around by dragging.
@@ -42,6 +45,10 @@ const EYE = BODY_H * 0.88;
 const RADIUS = 0.13;
 const STEP = 0.12;
 const SPAWN = new THREE.Vector3(LEVEL.spawn.x, 0, LEVEL.spawn.z);
+/** How far away a seeker can point at a room to look into it (m). */
+const LOOK_REACH = 20;
+const _look = new THREE.Vector3();
+const _lookDir = new THREE.Vector3();
 /** Walking and running speed (m/s). */
 const WALK = 3.5;
 const RUN = 6;
@@ -207,6 +214,11 @@ export class Room {
   /** Seeking: two squares round where a ball would land. Whoever hides inside the small one is found however well
    *  they painted; the big one finds only sloppy painters (a hider's catch box grows with bad paint). */
   private reach = [reachSquare(BASE_RADIUS, 0xffffff, 0.85, 0.12), reachSquare(catchRadius(WORST), 0xff5d73, 0.55, 0)];
+  /** Painting yourself with the brush: on while a brush is set (a click on your body then paints instead of picking a part). */
+  private brush: Brush | null = null;
+  private undo: Uint8Array[] = [];
+  /** A brush stroke ended, was undone or wiped: how many points of your body carry brush paint, and undo steps left. */
+  onBrush?: (painted: number, undo: number) => void;
   private throwId = 0;
   private throws: number[] = [];
   private dropped = new Set<number>();
@@ -225,6 +237,8 @@ export class Room {
   onPlayPick?: (p: Aim | null) => void;
   /** E while hiding: settle where you stand. */
   onHideHere?: () => void;
+  /** E while seeking: look into the area you stand in. */
+  onLookHere?: () => void;
   onPlayStatus?: (s: PlayStatus) => void;
   /** A click on your own Blendling while it sits on a spot: the part (0 head, 1 torso, 2 arms, 3 legs). */
   onPartPick?: (part: number) => void;
@@ -272,10 +286,19 @@ export class Room {
 
     const el = this.renderer.domElement;
     let down: { x: number; y: number; moved: boolean; id: number } | null = null;
+    let stroke: { x: number; y: number; changed: number } | null = null;
+    /** A stroke is over: one that painted nothing leaves no undo step. */
+    const endStroke = () => {
+      if (!stroke) return;
+      if (!stroke.changed) this.undo.pop();
+      stroke = null;
+      this.brushChanged();
+    };
     // Browsers often report one huge movement around the moment the mouse is captured, sometimes before the
     // capture event itself: ignore mouse motion for a moment after asking for it, and cap any single jump.
     let lockAt = 0;
     el.addEventListener("pointerdown", (e) => {
+      if (stroke && down && e.pointerId !== down.id) return; // a palm or second finger while painting
       if (this.play && !this.play.perch && e.pointerType === "mouse" && !this.isLocked() && !this.noLock && el.requestPointerLock) {
         // the first click only captures the mouse
         lockAt = performance.now();
@@ -287,12 +310,39 @@ export class Room {
         return;
       }
       down = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
+      // the brush: a press on your own body starts a stroke; a press anywhere else still turns the camera
+      stroke = null;
+      const skin = this.play?.avatar.skin;
+      if (skin && this.brush && !this.dropper && this.play!.perch && !this.play!.hop && this.play!.view === "third" && (e.pointerType !== "mouse" || e.button === 0)) {
+        const h = this.play!.avatar.raycast(this.rayAt(e.clientX, e.clientY), 0);
+        if (h) {
+          this.undo.push(skin.snapshot());
+          if (this.undo.length > 24) this.undo.shift();
+          stroke = { x: e.clientX, y: e.clientY, changed: skin.dab(h, this.brush.size, this.brush.paint) };
+          try {
+            el.setPointerCapture(e.pointerId);
+          } catch {}
+        }
+      }
     });
     document.addEventListener("pointerlockerror", () => {
       this.noLock = true;
       this.status(true);
     });
     el.addEventListener("pointermove", (e) => {
+      if (this.play && down && down.id === e.pointerId && stroke) {
+        // dab along the way the pointer came, so a fast stroke leaves no gaps
+        const skin = this.play.avatar.skin;
+        const b = this.brush;
+        const n = Math.min(16, Math.max(1, Math.ceil(Math.hypot(e.clientX - stroke.x, e.clientY - stroke.y) / 5)));
+        for (let i = 1; i <= n && skin && b; i++) {
+          const h = this.play.avatar.raycast(this.rayAt(stroke.x + ((e.clientX - stroke.x) * i) / n, stroke.y + ((e.clientY - stroke.y) * i) / n), 400);
+          if (h) stroke.changed += skin.dab(h, b.size, b.paint);
+        }
+        stroke.x = e.clientX;
+        stroke.y = e.clientY;
+        return;
+      }
       if (this.play && down && down.id === e.pointerId && !this.isLocked()) {
         const dx = e.clientX - down.x;
         const dy = e.clientY - down.y;
@@ -303,10 +353,12 @@ export class Room {
       }
     });
     el.addEventListener("pointerup", (e) => {
+      if (down && e.pointerId !== down.id) return;
       const was = down;
       down = null;
+      if (stroke) return endStroke();
       if (this.play) {
-        if (this.isLocked()) this.playPick(this.pickAt(0, 0));
+        if (this.isLocked()) this.playPick(0, 0);
         else if (was && !was.moved) {
           if (this.dropper && this.play.perch) {
             const rgb = this.sampleColor(e.clientX, e.clientY);
@@ -316,11 +368,17 @@ export class Room {
           // sitting on a spot: a click on your own body picks that part to paint
           const k = this.play.perch && !this.play.hop ? this.pickOwnPart(e) : -1;
           if (k >= 0) this.onPartPick?.(k);
-          else this.playPick(this.pick(e));
+          else this.playPick(...this.ndc(e.clientX, e.clientY));
         }
         return;
       }
       if (was && !was.moved) this.idleSpin = false;
+    });
+    // the system took the touch away (a call, a gesture): the stroke so far stays, nothing is clicked
+    el.addEventListener("pointercancel", (e) => {
+      if (down && e.pointerId !== down.id) return;
+      down = null;
+      endStroke();
     });
     el.addEventListener("wheel", (e) => {
       if (this.play?.perch && this.play.view === "third") this.play.orbit.dist = THREE.MathUtils.clamp(this.play.orbit.dist * (1 + e.deltaY * 0.001), 0.6, 3.2);
@@ -758,6 +816,7 @@ export class Room {
   /** Enter the room as your Blendling, at the door, over the shoulder by default (V switches to first person). */
   startPlay(role: Role, look: Look, view: ViewMode = "first") {
     this.endPlay();
+    this.undo = []; // the last body's strokes are not this one's to take back
     const avatar = this.makeAvatar(look);
     this.scene.add(avatar.root);
     this.play = {
@@ -786,6 +845,7 @@ export class Room {
     this.play.avatar.dispose();
     this.avatars.delete(this.play.avatar);
     this.play = null;
+    this.undo = [];
     this.hoverMarker.visible = false;
     for (const q of this.reach) q.visible = false;
     this.setCatchBox(null);
@@ -819,6 +879,67 @@ export class Room {
   }
   highlightPart(part: number) {
     this.play?.avatar.highlight(part);
+  }
+
+  /** Small or full size, while you hide. */
+  setPlayMini(mini: boolean) {
+    this.play?.avatar.setMini(mini);
+  }
+  /** Turn on the spot while you hide (radians, left is positive). */
+  turnPlay(by: number) {
+    const p = this.play;
+    if (!p?.perch || p.hop) return;
+    p.yaw += by;
+    p.avatar.root.quaternion.setFromAxisAngle(UP, p.yaw + Math.PI);
+    p.avatar.skin?.moved();
+  }
+  /** The brush for painting your own body; null puts it away. */
+  setBrush(b: Brush | null) {
+    this.brush = b;
+  }
+  /** Whether brush paint works here (the stand-in mannequin, before the model loads, has none). */
+  get canBrush() {
+    return !!this.play?.avatar.skin;
+  }
+  private brushChanged() {
+    this.onBrush?.(this.play?.avatar.skin?.painted ?? 0, this.undo.length);
+  }
+  undoBrush() {
+    const last = this.undo.pop();
+    if (last) this.play?.avatar.skin?.restore(last);
+    this.brushChanged();
+  }
+  clearBrush() {
+    const skin = this.play?.avatar.skin;
+    if (!skin || !skin.painted) return;
+    this.undo.push(skin.snapshot());
+    skin.clear();
+    this.brushChanged();
+  }
+  /** Brush paint for your body (packed, as it travels with a hide). */
+  async setPlayBrush(data: Uint8Array | null) {
+    await this.play?.avatar.skin?.unpack(data);
+    this.undo = [];
+    this.brushChanged();
+  }
+  /** Everything about how you stand right now that is only for the eye: exact spot, facing, size, brush paint. */
+  async playExtra(): Promise<Extra | null> {
+    const p = this.play;
+    if (!p) return null;
+    const brush = (await p.avatar.skin?.pack()) ?? null;
+    const yaw = Math.atan2(Math.sin(p.yaw + Math.PI), Math.cos(p.yaw + Math.PI));
+    return extraAt(p.pos.x, p.pos.z, p.pos.y, yaw, p.avatar.isMini, brush);
+  }
+
+  /** The ray from the camera through a point on the page. */
+  private rayAt(clientX: number, clientY: number) {
+    this.pointer.set(...this.ndc(clientX, clientY));
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    return this.raycaster.ray;
+  }
+  private ndc(clientX: number, clientY: number): [number, number] {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return [((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1];
   }
 
   /** Touch joystick, -1..1 on both axes (y up = forward). */
@@ -855,7 +976,7 @@ export class Room {
 
   /** Act on whatever is under the crosshair (touch action button, tests). */
   act() {
-    this.playPick(this.pickAt(0, 0));
+    this.playPick(0, 0);
   }
 
   private look(dx: number, dy: number) {
@@ -963,6 +1084,7 @@ export class Room {
     const p = this.play;
     if (!p || p.hop) return;
     if (p.role === "hide" && !p.perch) this.onHideHere?.();
+    if (p.role === "seek") this.onLookHere?.();
   }
 
   private chest() {
@@ -970,20 +1092,41 @@ export class Room {
     return p.avatar.root.position.clone().add(new THREE.Vector3(0, BODY_H * 0.55, 0));
   }
 
-  /** The point under the crosshair, with its distance from your Blendling. */
+  /** What the crosshair is on, with its distance from your Blendling. */
   private aim(): Aim | null {
-    return this.withDist(this.pickAt(0, 0));
+    return this.aimAt(0, 0);
+  }
+  /** Seeking: what is under a screen point: the body of a hidden Blendling if one is in the way, else the room. */
+  private aimAt(nx: number, ny: number): Aim | null {
+    const world = this.pickAt(nx, ny); // leaves the ray in the raycaster
+    const ray = this.raycaster.ray;
+    let best = this.withDist(world);
+    let bestD = world ? world.point.distanceTo(ray.origin) : Infinity;
+    const centre = new THREE.Vector3();
+    for (const c of this.actors.children) {
+      const a = c.userData.avatar as Avatar | undefined;
+      const id = c.userData.hider as number | undefined;
+      if (!a || id === undefined || c.userData.found) continue;
+      centre.copy(c.position).y += a.height * 0.5;
+      if (ray.distanceSqToPoint(centre) > 0.7 * 0.7) continue;
+      const h = a.raycast(ray, 300); // hiders sway a little: aim at where the body is now
+      if (h && h.dist < bestD) {
+        bestD = h.dist;
+        best = { point: h.point.toArray() as V3, normal: h.normal.toArray() as V3, dist: this.play ? h.point.distanceTo(this.chest()) : 0, actor: id };
+      }
+    }
+    return best;
   }
   private withDist(h: Hit | null): Aim | null {
     if (!h) return null;
     return { point: h.point.toArray() as V3, normal: h.normal.toArray() as V3, dist: this.play ? h.point.distanceTo(this.chest()) : 0 };
   }
 
-  private playPick(h: Hit | null) {
+  private playPick(nx: number, ny: number) {
     const p = this.play;
     if (!p || p.hop) return;
     // hiders hide with E or the Hide button: a click is only for looking around
-    if (p.role === "seek") this.onPlayPick?.(this.withDist(h));
+    if (p.role === "seek") this.onPlayPick?.(this.aimAt(nx, ny));
   }
 
   private startHop(toPos: THREE.Vector3, toQ: THREE.Quaternion, done: () => void) {
@@ -1004,6 +1147,20 @@ export class Room {
     const p = this.play;
     if (!p || p.hop || p.climb || !p.grounded) return null;
     return hidePosAt(p.pos.x, p.pos.y, p.pos.z);
+  }
+
+  /** Seeking: the floor region a look would open. The one the crosshair points into (through a door, across the
+   *  garden, up to LOOK_REACH away), else the one under your feet. */
+  lookSpot(aim: Aim | null = this.aim()): number | null {
+    if (aim && aim.dist <= LOOK_REACH) {
+      // a step back from what was hit, so a wall counts for the room it is seen from
+      const from = this.camera.position;
+      _look.set(aim.point[0], aim.point[1], aim.point[2]);
+      _look.addScaledVector(_lookDir.copy(from).sub(_look).normalize(), 0.12);
+      const r = regionAt(_look.x, _look.y, _look.z);
+      if (r) return r.id;
+    }
+    return this.hereSpot()?.region ?? null;
   }
 
   /** Hide where you stand: freeze in a pose and paint yourself against the floor region under you. */
@@ -1031,6 +1188,7 @@ export class Room {
     p.perch = null;
     p.avatar.setCamouflage(null);
     p.avatar.setPose(0);
+    p.avatar.setMini(false);
     this.setCatchBox(null);
     if (p.backToFirst) {
       p.view = "first";
@@ -1050,47 +1208,69 @@ export class Room {
     this.scene.add(this.catchBox);
   }
 
-  /** A paint ball from your Blendling to a point; it stays as a pending splat until the shots are settled. */
-  throwAt(at: V3, normal: V3, label: number) {
+  /** A paint ball from your Blendling to a point, where it splats: gold on a Blendling you found, cream on a miss.
+   *  Returns how long the ball flies (ms). */
+  throwAt(at: V3, normal: V3, kind: "hit" | "miss") {
     const id = ++this.throwId;
     this.throws.push(id);
     const p = this.play;
     const target = v3(at).addScaledVector(v3(normal), 0.03);
-    const from = p ? (p.view === "first" ? this.camera.position.clone().add(new THREE.Vector3(0, -0.12, 0)) : this.chest().add(new THREE.Vector3(0, 0.15, 0))) : this.camera.position.clone();
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xfff4d6, emissiveIntensity: 0.3 }));
+    const from = p ? (p.view === "first" ? this.camera.position.clone().add(new THREE.Vector3(0.05, -0.1, 0)) : this.chest().add(new THREE.Vector3(0, 0.15, 0))) : this.camera.position.clone();
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 10), new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xfff4d6, emissiveIntensity: 0.3 }));
     ball.position.copy(from);
     this.markers.add(ball);
     const start = performance.now();
-    const dur = 220 + from.distanceTo(target) * 70;
+    const dist = from.distanceTo(target);
+    const dur = 90 + dist * 32;
     this.animations.push(() => {
       const k = Math.min(1, (performance.now() - start) / dur);
       ball.position.lerpVectors(from, target, k);
-      ball.position.y += Math.sin(k * Math.PI) * Math.min(0.5, from.distanceTo(target) * 0.08);
+      ball.position.y += Math.sin(k * Math.PI) * Math.min(0.25, dist * 0.03);
       if (k < 1 && !this.dropped.has(id)) return true;
       ball.removeFromParent();
-      if (this.dropped.has(id)) return false; // undone in flight
-      const blob = new THREE.Mesh(splatGeometry(), new THREE.MeshStandardMaterial({ color: 0xfff1cf, roughness: 0.4, transparent: true, opacity: 0.92, depthWrite: false }));
-      this.orientMarker(blob, at, normal, 0.02, SPLAT);
-      const tag = labelSprite(String(label), "#1d2b24", "rgba(255,241,207,0.95)");
-      tag.position.copy(v3(at).addScaledVector(v3(normal), 0.2));
-      tag.scale.setScalar(0.22);
-      // the sure-catch square stays with each pending ball, so you can see which floor your balls already cover
-      const sq = reachSquare(BASE_RADIUS, 0xfff1cf, 0.75, 0.1);
-      placeReach([sq], at);
-      for (const o of [blob, tag, sq]) {
-        o.userData.pending = id;
-        this.markers.add(o);
-      }
+      if (this.dropped.has(id)) return false; // the round ended while it flew
+      const color = kind === "hit" ? 0xff5d73 : 0xfff1cf;
+      const blob = new THREE.Mesh(splatGeometry(), new THREE.MeshStandardMaterial({ color, roughness: 0.4, transparent: true, opacity: 0.92, depthWrite: false }));
+      this.orientMarker(blob, at, normal, 0.02, SPLAT * (kind === "hit" ? 0.3 : 0.55));
+      this.markers.add(blob);
       return false;
     });
+    return dur;
   }
 
-  /** Removes the last pending splat (undo). */
-  dropLastThrow() {
-    const id = this.throws.pop();
-    if (id === undefined) return;
-    this.dropped.add(id);
-    this.markers.children.filter((m) => m.userData.pending === id).forEach((m) => m.removeFromParent());
+  /** A hidden Blendling you hit: its cover is blown. It stops blending in, lights up and waves, with its name over
+   *  its head. */
+  revealActor(id: number, name = "") {
+    for (const c of this.actors.children) {
+      const a = c.userData.avatar as Avatar | undefined;
+      if (!a || c.userData.hider !== id || c.userData.found) continue;
+      c.userData.found = true;
+      a.setCamouflage(null);
+      c.add(glowRing(0xff5d73));
+      if (name) {
+        // a child of the scaled body: undo the scale so the tag reads the same on a mini
+        const tag = nameTag(name);
+        const k = c.scale.x || 1;
+        tag.position.y = (a.height + 0.14) / k;
+        tag.scale.multiplyScalar(1 / k);
+        c.add(tag);
+      }
+      this.popIn(a, 380, 0.6);
+      a.wave();
+      for (let k = 0; k < PARTS.length; k++) a.highlight(k);
+    }
+  }
+
+  private popIn(a: Avatar, ms: number, from = 0.001) {
+    const target = a.root.scale.x;
+    a.root.scale.setScalar(target * from);
+    const start = performance.now();
+    this.animations.push(() => {
+      const k = Math.min(1, (performance.now() - start) / ms);
+      a.root.scale.setScalar(Math.max(0.001, target * (from + (1 - from) * (1 + Math.sin(k * Math.PI) * 0.35) * k)));
+      if (k >= 1) a.skin?.moved();
+      return k < 1;
+    });
   }
 
   private tickPlay(dt: number) {
@@ -1110,6 +1290,12 @@ export class Room {
       }
     } else if (p.climb) this.climbTick(dt);
     else if (!p.perch) this.walk(dt);
+    else {
+      // hiding: A / D (or the stick) turn you on the spot
+      const has = (...ks: string[]) => ks.some((k) => this.keys.has(k));
+      const turn = (has("a", "arrowleft") ? 1 : 0) - (has("d", "arrowright") ? 1 : 0) - this.stick.x;
+      if (turn) this.turnPlay(turn * 2.2 * dt);
+    }
     a.root.visible = p.view === "third";
     this.placeCamera(dt);
     const m = this.hoverMarker.material as THREE.MeshBasicMaterial;
@@ -1117,14 +1303,12 @@ export class Room {
       // where a ball would land
       const aim = this.aim();
       if (aim) {
-        this.orientMarker(this.hoverMarker, aim.point, aim.normal, 0.02, 0.5);
+        this.orientMarker(this.hoverMarker, aim.point, aim.normal, 0.02, 0.2);
         m.color.setHex(0xff5d73);
         m.opacity = 0.9;
-        placeReach(this.reach, aim.point);
       }
       this.hoverMarker.visible = !!aim && !p.hop;
-      for (const q of this.reach) q.visible = this.hoverMarker.visible;
-      this.status(false, aim, null);
+      this.status(false, aim, this.lookSpot(aim));
       return;
     }
     // hiding: a ring at your feet, gold where you can hide
@@ -1276,6 +1460,7 @@ export class Room {
       const old = this.play.avatar;
       const fresh = this.makeAvatar(old.look);
       fresh.setPose(old.look.pose);
+      fresh.setMini(old.isMini);
       if (this.play.perch) fresh.setCamouflage(this.play.perch.surface);
       fresh.root.position.copy(old.root.position);
       fresh.root.quaternion.copy(old.root.quaternion);
@@ -1400,33 +1585,25 @@ export class Room {
   }
 
   /** A Blendling where it hides: yours in the lobby, revealed catches, or bots in x-ray. */
-  addActor(look: Look, at: V3, surface: Patch, opts: { pop?: boolean; glow?: boolean; wave?: boolean; yaw?: number } = {}) {
+  addActor(
+    look: Look,
+    at: V3,
+    surface: Patch,
+    opts: { pop?: boolean; glow?: boolean; wave?: boolean; yaw?: number; mini?: boolean; brush?: Uint8Array | null; id?: number; found?: boolean } = {},
+  ) {
     const a = this.makeAvatar(look);
     a.root.position.set(...at);
     a.root.quaternion.setFromAxisAngle(UP, opts.yaw ?? 0);
     a.setPose(look.pose);
-    a.setCamouflage(surface);
+    a.setMini(!!opts.mini);
+    // someone found no longer blends in
+    a.setCamouflage(opts.found ? null : surface);
+    if (opts.brush) void a.skin?.unpack(opts.brush);
     a.root.userData.avatar = a;
-    if (opts.glow) {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.42, 0.52, 40),
-        new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false }),
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.02;
-      ring.renderOrder = 9;
-      a.root.add(ring);
-    }
-    if (opts.pop) {
-      const target = a.root.scale.x;
-      a.root.scale.setScalar(0.001);
-      const start = performance.now();
-      this.animations.push(() => {
-        const k = Math.min(1, (performance.now() - start) / 600);
-        a.root.scale.setScalar(Math.max(0.001, target * (1 + Math.sin(k * Math.PI) * 0.35) * k));
-        return k < 1;
-      });
-    }
+    a.root.userData.hider = opts.id;
+    a.root.userData.found = opts.found;
+    if (opts.glow) a.root.add(glowRing());
+    if (opts.pop) this.popIn(a, 600);
     if (opts.wave) setTimeout(() => a.wave(), opts.pop ? 500 : 0);
     this.actors.add(a.root);
     return a;
@@ -1576,6 +1753,17 @@ export class Room {
   }
 }
 
+function glowRing(color = 0xffd166) {
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.52, 40),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.02;
+  ring.renderOrder = 9;
+  return ring;
+}
+
 /** The square of a catch box with this radius (in grid steps), flat and centred on its own origin, seen through
  *  everything: a band round the edge and a faint fill. See placeReach. */
 function reachSquare(radius: number, color: number, opacity: number, fill = 0.08) {
@@ -1632,6 +1820,31 @@ function splatGeometry() {
   }
   splatGeo = new THREE.ShapeGeometry(shape);
   return splatGeo;
+}
+
+/** A name on a pill, facing the camera: over the head of a Blendling you found. */
+function nameTag(text: string) {
+  const c = document.createElement("canvas");
+  const g = c.getContext("2d")!;
+  const font = "800 40px Nunito, sans-serif";
+  g.font = font;
+  c.width = Math.ceil(g.measureText(text).width) + 56;
+  c.height = 72;
+  g.font = font;
+  g.fillStyle = "rgba(255,93,115,0.96)";
+  g.beginPath();
+  g.roundRect(0, 0, c.width, c.height, 36);
+  g.fill();
+  g.fillStyle = "#ffffff";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(text, c.width / 2, 39);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false }));
+  s.renderOrder = 12;
+  s.scale.set((0.13 * c.width) / c.height, 0.13, 1);
+  return s;
 }
 
 function labelSprite(text: string, color = "#ffffff", bg = "rgba(0,0,0,0.55)") {

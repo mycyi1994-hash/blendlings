@@ -52,7 +52,7 @@ if (WHICH === "home")
   });
 
 it("a perfect paint job is perfect camouflage everywhere", () => {
-  for (const p of PATCHES) assert.equal(catchRadius(camoError(p, perfectLook(p))), 3);
+  for (const p of PATCHES) assert.equal(catchRadius(camoError(p, perfectLook(p))), 1);
 });
 
 // Explore the map from the spawn with the game's own movement rules. Every area must be reachable on foot (stairs, the
@@ -199,7 +199,7 @@ it("balance: bots catch and escape; good paint keeps you hidden longer", () => {
   const good = survive(false);
   const bad = survive(true);
   console.log(`      you stay hidden ${good.toFixed(0)} beats with perfect paint, ${bad.toFixed(0)} with sloppy paint`);
-  // a perfect paint job has a 1.5 m box and bots rarely spot it; a sloppy one has a 3.5 m box and is easy to spot
+  // bots rarely spot a perfect paint job; a sloppy one is easy to spot
   assert.ok(good > bad * 1.5);
 });
 
