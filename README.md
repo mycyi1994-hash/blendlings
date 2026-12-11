@@ -274,10 +274,10 @@ hide, which is useful for recording demos. `?relaxed` gives five times the time,
 
 | | |
 |---|---|
-| ![Walking in the living room, the ring says you can hide here](docs/screenshots/hide-walk.jpg)<br>Stop anywhere: the gold ring means press E to hide right here | ![The paint dock and the pose cards](docs/screenshots/hide-third.jpg)<br>Paint each part by eye; pick a pose from the cards |
-| ![Back on the title screen, your hidden Blendling](docs/screenshots/lobby.jpg)<br>Hidden, with perfect camouflage | ![What the chain sees: an empty house](docs/screenshots/chain-view.jpg)<br>What the chain sees: an empty house |
-| ![Private scan on the house map](docs/screenshots/scan.jpg)<br>A private scan, then two more: counts only you can read | ![Paint balls on the pool deck, each with its square](docs/screenshots/aim.jpg)<br>Throwing paint balls: the white square is what each ball covers |
-| ![Caught on the pool deck](docs/screenshots/caught.jpg)<br>Caught: the hider pops out where it stood | ![Climbing the garage wall](docs/screenshots/climb.jpg)<br>Climb any wall |
+| ![Walking in the living room, the ring says you can hide here](docs/screenshots/hide-walk.jpg)<br>Stop anywhere: the gold ring means press E to hide right here | ![The paint dock and the pose cards](docs/screenshots/hide-third.jpg)<br>Paint each part by eye or with Pick; the meter shows how well you match; pick a pose from the cards |
+| ![Back on the title screen, your hidden Blendling](docs/screenshots/lobby.jpg)<br>Hidden on the floorboards, with good camouflage | ![What the chain sees: an empty house](docs/screenshots/chain-view.jpg)<br>What the chain sees: an empty house |
+| ![Private scan on the house map](docs/screenshots/scan.jpg)<br>A private scan, then two more: counts only you can read | ![Paint balls on the bedroom carpet, each with its square](docs/screenshots/aim.jpg)<br>Throwing paint balls: the white square is what each ball covers |
+| ![Caught on the bedroom carpet](docs/screenshots/caught.jpg)<br>Caught: the hider pops out where it stood, with the round's balls, finds and seeds | ![Climbing a wall](docs/screenshots/climb.jpg)<br>Climb any wall (furniture is scenery) |
 
 On a phone: ![Title on a phone](docs/screenshots/phone-title.jpg) ![Paint dock on a phone](docs/screenshots/phone-dock.jpg)
 

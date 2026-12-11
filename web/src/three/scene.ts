@@ -1169,7 +1169,7 @@ export class Room {
         if (g > pos.y && g - pos.y <= STEP) pos.y = g;
       }
     }
-    // gravity, jumping and landing on furniture; walking down stairs keeps your feet on them
+    // gravity and a low hop (never high enough to land on furniture); walking down stairs keeps your feet on them
     const ground = groundAt(pos.x, pos.z, pos.y);
     if (p.vy <= 0 && p.grounded && pos.y - ground > 0 && pos.y - ground <= STEP + 0.02) pos.y = ground;
     p.vy -= 9.8 * dt;

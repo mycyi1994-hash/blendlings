@@ -213,7 +213,7 @@ export default function App() {
     };
   }, [screen, status?.perched]);
 
-  /** Hide where you stand (E or the Hide button): any floor, rug, lawn or tabletop you stand on. */
+  /** Hide where you stand (E or the Hide button): any floor, rug, mat, lawn or path you stand on. */
   const hideHere = useCallback(() => {
     const r = room.current;
     if (!r || screen !== "hide" || busy) return;
@@ -443,18 +443,21 @@ export default function App() {
       <header className="topbar">
         {playing || screen === "results" ? (
           <div className={`phase ${screen === "seek" || screen === "results" ? "seek" : "hide"}`}>
-            <Icon name={screen === "hide" ? "brush" : "target"} size={18} />
-            <b>{screen === "hide" ? "Hide" : screen === "seek" ? "Seek" : "Result"}</b>
-            <span>{screen === "hide" ? (perched ? "Paint every part" : "Find a spot") : screen === "seek" ? `${SHOTS - shots.length} balls left` : ""}</span>
+            <b>
+              <Icon name={screen === "hide" ? "brush" : "target"} size={17} />
+              {screen === "hide" ? "Hide" : screen === "seek" ? "Seek" : "Result"}
+            </b>
+            <span>{screen === "hide" ? (perched ? "Paint every part" : "Find a spot") : screen === "seek" ? `${SHOTS - shots.length} of ${SHOTS} balls left` : ""}</span>
           </div>
-        ) : (
+        ) : screen !== "lobby" ? (
           <div className="brand">
             <img src={img("blendling.png")} alt="" />
             <span>Blendlings</span>
           </div>
-        )}
+        ) : null}
         {playing && (
           <div className={`timer ${left <= 15 ? "hurry" : ""} ${busy ? "paused" : ""}`} aria-label={`${left} seconds left`}>
+            <Icon name="clock" size={17} />
             {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
           </div>
         )}
@@ -542,7 +545,11 @@ export default function App() {
         </>
       )}
       {dropperOn && <div className="toast-hint">{touch ? "Tap anything to take its colour" : "Click anything to take its colour · Esc to cancel"}</div>}
-      {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && <div className="prompt">{status?.drag ? "Drag to look around" : "Click to look around"}</div>}
+      {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && !status?.climbing && (
+        <div className="prompt">
+          <Icon name="drag" size={16} /> {status?.drag ? "Drag to look around" : "Click to look around"}
+        </div>
+      )}
       {playing && screen === "hide" && !perched && !status?.hopping && (
         <button className={`here-chip ${here !== null ? "ok" : ""}`} disabled={here === null} onClick={hideHere}>
           {here !== null ? (
@@ -584,7 +591,7 @@ export default function App() {
       {playing && touch && !perched && <Stick onMove={(x, y) => room.current?.setStick(x, y)} />}
       {playing && touch && !perched && (
         <button className="hud-jump" onClick={() => room.current?.jump()} aria-label={perched ? "Step off" : "Jump"}>
-          <Icon name={perched ? "down" : "ball"} size={26} />
+          <Icon name={perched ? "down" : "up"} size={26} />
         </button>
       )}
 
@@ -617,7 +624,7 @@ export default function App() {
 
       {screen === "seek" && playing && !mapOpen && (
         <div className="seekbar">
-          <button className={`btn scan ${scanResult ? "done" : ""}`} onClick={openMap}>
+          <button className={`seek-scan ${scanResult ? "done" : ""}`} onClick={openMap} title="Map and scan (M)">
             <Icon name="radar" />
             {scanResult ? (
               <span className="scan-chips">
@@ -631,6 +638,7 @@ export default function App() {
               <span>Scan</span>
             )}
           </button>
+          <span className="sep" />
           <div className="balls" aria-label={`${SHOTS - shots.length} paint balls left`}>
             {[...Array(SHOTS).keys()].map((i) => (
               <span key={i} className={i < SHOTS - shots.length ? "full" : ""} />
@@ -644,12 +652,13 @@ export default function App() {
                   sfx.unmark();
                 }}
                 aria-label="Take back the last ball"
+                title="Take back the last ball"
               >
-                undo
+                <Icon name="undo" size={16} />
               </button>
             )}
           </div>
-          <button className="btn fire" disabled={!!busy || !shots.length} onClick={fire}>
+          <button className="btn fire" disabled={!!busy || !shots.length} onClick={fire} title={shots.length ? undefined : "Click the floor to place a ball first"}>
             <Icon name="fire" /> Fire
             <span className="cost">
               <Icon name="seed" size={15} /> {SEEK_COST}
@@ -705,8 +714,11 @@ export default function App() {
       {alert && screen === "lobby" && (
         <div className="modal" onClick={() => setAlert(null)}>
           <div className="sheet splash bad" onClick={(e) => e.stopPropagation()}>
+            <div className="splash-medal">
+              <Icon name="target" size={30} />
+            </div>
             <div className="splash-word">Splat!</div>
-            <p>
+            <p className="splash-sub">
               {alert.by} found you on the {where(alert.hider.region)} and took <b>{alert.bounty}</b> seeds.
             </p>
             <button className="btn big" onClick={() => setAlert(null)}>
@@ -752,6 +764,9 @@ function Title(props: {
   return (
     <>
       <section className="title">
+        <span className="eyebrow">
+          <Icon name="lock" size={13} /> Hide-and-seek, encrypted onchain
+        </span>
         <h1 className="logo">
           {"Blendlings".split("").map((ch, i) => (
             <span key={i} style={{ animationDelay: `${i * 60}ms` }}>
@@ -812,20 +827,26 @@ function Title(props: {
               </div>
             ) : (
               <button className="choice hide" disabled={busy || view.roomFull || view.seeds < HIDE_STAKE} onClick={props.onHide}>
-                <Icon name="brush" size={34} />
+                <Icon name="brush" size={26} />
                 <span className="c-title">Hide</span>
                 <span className="c-sub">{view.roomFull ? "The room is full" : "Paint yourself to vanish"}</span>
                 <span className="cost">
                   <Icon name="seed" size={15} /> {HIDE_STAKE}
                 </span>
+                <span className="go-arrow">
+                  <Icon name="arrow" size={20} />
+                </span>
               </button>
             )}
             <button className="choice seek" disabled={busy || view.othersHiding === 0 || view.seeds < SEEK_COST} onClick={props.onSeek}>
-              <Icon name="target" size={34} />
+              <Icon name="target" size={26} />
               <span className="c-title">Seek</span>
-              <span className="c-sub">{view.othersHiding === 0 ? "Nobody is hiding" : `${view.othersHiding} hiding`}</span>
+              <span className="c-sub">{view.othersHiding === 0 ? "Nobody is hiding" : `Find ${view.othersHiding} hidden Blendling${view.othersHiding > 1 ? "s" : ""}`}</span>
               <span className="cost">
                 <Icon name="seed" size={15} /> {SEEK_COST}
+              </span>
+              <span className="go-arrow">
+                <Icon name="arrow" size={20} />
               </span>
             </button>
             {props.mode === "sepolia" && view.othersHiding === 0 && (
@@ -996,6 +1017,17 @@ function ScanSheet(p: {
             <Icon name="close" size={18} />
           </button>
         </div>
+        {p.result && !p.rescan ? (
+          <div className="scan-sum" aria-label="What the scan found">
+            {p.result.zones.map((z, k) => (
+              <span key={z} className={p.result!.counts[k] ? "warm" : "cold"}>
+                <i>{p.result!.counts[k]}</i> {ZONE_NAMES[z]} · {p.result!.counts[k] ? "hiding" : "empty"}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="map-hint">Pick two areas. The chain counts who hides there without seeing where, and only you get the answer.</p>
+        )}
         <RoomMap picked={p.picked} result={p.result} notes={p.notes} me={p.me} onZone={picking ? p.onZone : undefined} />
         {picking ? (
           <button className="btn big scan-go" disabled={p.busy || !p.picked.length || short} onClick={p.onScan}>
@@ -1024,27 +1056,46 @@ function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult }; 
   const total = r.caught.reduce((a, c) => a + c.bounty, 0);
   const rustled = kinds.filter((k) => k === "rustle").length;
   const hit = r.caught.length > 0;
+  // this shot only: the bounties you took minus the fee (scans were paid when you made them)
+  const net = total - SEEK_COST;
   return (
     <div className={`sheet splash ${hit ? "good" : "bad"}`} role="status">
+      <div className="splash-medal">
+        <Icon name={hit ? "target" : "close"} size={30} />
+      </div>
       <div className="splash-word">{hit ? "Caught!" : "Missed"}</div>
-      {hit ? (
-        <>
-          <div className="splash-score">
-            <Icon name="seed" size={22} /> +{total}
-          </div>
-          <ul className="caught">
-            {r.caught.map((c: CaughtInfo, i) => (
-              <li key={i}>
-                <BodyDiagram look={c} size={30} />
-                <span>
-                  <b>{c.name}</b> on the {where(c.region)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : (
-        <p>Your fee went to the hiders. Nobody saw where you aimed.</p>
+      <p className="splash-sub">{hit ? `You splattered ${r.caught.length === 1 ? "a hidden Blendling" : `${r.caught.length} hidden Blendlings`}.` : "No ball landed close enough. Your fee went to the hiders, and nobody saw where you aimed."}</p>
+      <div className="splash-stats">
+        <div>
+          <b>{kinds.length}</b>
+          <span>Balls</span>
+        </div>
+        <div>
+          <b>{r.caught.length}</b>
+          <span>Found</span>
+        </div>
+        <div>
+          <b className={net >= 0 ? "plus" : "minus"}>
+            {net >= 0 ? "+" : "−"}
+            {Math.abs(net)}
+          </b>
+          <span>Seeds</span>
+        </div>
+      </div>
+      {hit && (
+        <ul className="caught">
+          {r.caught.map((c: CaughtInfo, i) => (
+            <li key={i}>
+              <BodyDiagram look={c} size={30} />
+              <span>
+                <b>{c.name}</b> on the {where(c.region)}
+              </span>
+              <span className="cost">
+                <Icon name="seed" size={13} /> +{c.bounty}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
       {rustled > 0 && (
         <p className="rustle">
@@ -1086,7 +1137,7 @@ function Help({ onClose }: { onClose: () => void }) {
             <BodyDiagram look={demo} size={50} />
             <b>Hide anywhere</b>
             <p>
-              Stop on any floor, rug, lawn or tabletop and press <Key k="E" />. Paint each part by eye: legs like the floor, the rest like what's behind you.
+              Stop on any floor, rug, mat or lawn and press <Key k="E" />. Paint each part by eye, or pick a colour off the room: legs like the floor, the rest like what's behind you.
             </p>
           </div>
           <div>

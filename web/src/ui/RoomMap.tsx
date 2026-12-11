@@ -48,12 +48,23 @@ function useTone(picked: number[], result: Props["result"]) {
 function Label({ name, x, y, count, gap, width = Infinity }: { name: string; x: number; y: number; count: number | null; gap: number; width?: number }) {
   // a letter is about half the line gap wide at the map's label size
   const [a1, a2] = twoLines(name, name.length * gap * 0.5 > width);
-  const top = count !== null ? gap * 0.45 : a2 ? -gap * 0.22 : gap * 0.15;
+  // a name still wider than its area (a narrow bathroom) shrinks to fit, so neighbouring names never overlap
+  const fit = Math.max(0.62, Math.min(1, (width * 0.92) / (Math.max(a1.length, a2.length) * gap * 0.5)));
+  const top = a2 ? -gap * 0.22 : gap * 0.15;
+  const scanned = count !== null;
   return (
-    <g className="map-label" transform={`translate(${x} ${y})`} pointerEvents="none">
-      {count !== null && <text className="map-count" y={-gap * 0.95}>{count > 0 ? `${count} hiding` : "empty"}</text>}
-      <text y={top}>{a1}</text>
-      {a2 && <text y={top + gap}>{a2}</text>}
+    <g pointerEvents="none">
+      {scanned && (
+        // what the scan found: a round badge with how many hide there, orange if anyone, blue if empty
+        <g className={`map-badge ${count > 0 ? "warm" : "cold"}`} transform={`translate(${x} ${y - gap * 0.55})`}>
+          <circle r={gap * 0.62} />
+          <text style={{ fontSize: gap * 0.82 }}>{count}</text>
+        </g>
+      )}
+      <g className="map-label" transform={`translate(${x} ${y + (scanned ? gap * 0.75 : 0)}) scale(${fit})`}>
+        <text y={top}>{a1}</text>
+        {a2 && <text y={top + gap}>{a2}</text>}
+      </g>
     </g>
   );
 }

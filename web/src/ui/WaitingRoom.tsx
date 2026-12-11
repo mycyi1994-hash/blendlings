@@ -69,8 +69,8 @@ export function WaitingRoom(props: { load: { k: number; step: string }; title: s
         )}
         <p className="w-tip">{tip}</p>
         {loaded && left > 0 && (
-          <button className="link-btn w-skip" onClick={props.onEnter}>
-            Enter now
+          <button className="w-skip" onClick={props.onEnter}>
+            Enter now <Icon name="arrow" size={16} />
           </button>
         )}
       </div>

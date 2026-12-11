@@ -70,6 +70,7 @@ type DockProps = {
 export function PosePicker({ pose, onPick, onClose }: { pose: number; onPick: (k: number) => void; onClose: () => void }) {
   return (
     <div className="pose-pop" role="dialog" aria-label="Pick a pose">
+      <span className="eyebrow">Pose</span>
       <div className="pose-grid">
         {POSES.map((name, k) => (
           <button
@@ -91,12 +92,12 @@ export function PosePicker({ pose, onPick, onClose }: { pose: number; onPick: (k
   );
 }
 
-const GRADES: Record<number, { label: string; tone: string }> = { 3: { label: "Perfect", tone: "good" }, 5: { label: "Good", tone: "ok" } };
+const GRADES: Record<number, { label: string; tone: string; level: number }> = { 3: { label: "Perfect", tone: "good", level: 3 }, 5: { label: "Good", tone: "ok", level: 2 } };
 
 export function PaintDock(p: DockProps) {
   const { look, part, patch } = p;
   const [posing, setPosing] = useState(false);
-  const grade = GRADES[p.radius] ?? { label: "Sloppy", tone: "warn" };
+  const grade = GRADES[p.radius] ?? { label: "Sloppy", tone: "warn", level: 1 };
   const reach = (p.radius * GRID).toFixed(1);
   const c = look.paints[part];
   const hue = c >> 3;
@@ -116,47 +117,62 @@ export function PaintDock(p: DockProps) {
     <div className="dock" role="region" aria-label="Paint yourself">
       <div className="dock-body">
         <BodyDiagram look={look} part={part} onPart={p.setPart} />
-        <div className="dock-part">{PARTS[part]}</div>
+        <div className="dock-part">
+          {PARTS[part]}
+          <small>Click a part</small>
+        </div>
       </div>
 
       <div className="dock-mix">
-        <div className="targets">
-          {twoTone ? (
-            <>
-              <span className={part === 3 ? "on" : ""}>
-                <b>Legs</b> like the {surface}
+        <div className="dock-head">
+          <div className="targets">
+            <span className="eyebrow">Match</span>
+            {twoTone ? (
+              <>
+                <span className={part === 3 ? "on" : ""}>
+                  <b>Legs</b> · the {surface}
+                </span>
+                <span className={part !== 3 ? "on" : ""}>
+                  <b>Head, torso, arms</b> · the {backdrop}
+                </span>
+              </>
+            ) : (
+              <span className="on">
+                <b>Every part</b> · the {surface}
               </span>
-              <span className={part !== 3 ? "on" : ""}>
-                <b>Head · torso · arms</b> like the {backdrop}
-              </span>
-            </>
-          ) : (
-            <span className="on">
-              <b>Every part</b> like the {surface}
+            )}
+          </div>
+          <div className={`catch-line ${grade.tone}`} title="The red square around you: a paint ball landing inside it finds you">
+            <span className="meter" aria-hidden="true">
+              {[1, 2, 3].map((k) => (
+                <i key={k} className={k <= grade.level ? "on" : ""} />
+              ))}
             </span>
-          )}
-        </div>
-        <div className={`catch-line ${grade.tone}`} title="The red square around you: a paint ball landing inside it finds you">
-          <b>{grade.label}</b> · a ball within {reach} m finds you
+            <b>{grade.label}</b> a ball within {reach} m finds you
+          </div>
         </div>
         <label className="bar">
           <span>Colour</span>
-          <input type="range" min={0} max={HUES - 1} value={hue} style={{ background: hueTrack }} onChange={(e) => set(paintOf(Number(e.target.value), shade))} onPointerUp={p.onPaint} />
+          <input type="range" min={0} max={HUES - 1} value={hue} style={{ background: hueTrack, ["--thumb" as string]: css(c) }} onChange={(e) => set(paintOf(Number(e.target.value), shade))} onPointerUp={p.onPaint} />
         </label>
         <label className="bar">
           <span>Light</span>
-          <input type="range" min={0} max={SHADES - 1} value={shade} style={{ background: shadeTrack }} onChange={(e) => set(paintOf(hue, Number(e.target.value)))} onPointerUp={p.onPaint} />
+          <input type="range" min={0} max={SHADES - 1} value={shade} style={{ background: shadeTrack, ["--thumb" as string]: css(c) }} onChange={(e) => set(paintOf(hue, Number(e.target.value)))} onPointerUp={p.onPaint} />
         </label>
         <div className="dock-row">
           <button className={`chip-btn dropper ${p.dropping ? "on" : ""}`} onClick={p.onDropper} title={`Eyedropper: click the floor, a wall, anything, and your ${PARTS[part].toLowerCase()} take its colour as you see it`} aria-pressed={p.dropping} aria-label="Eyedropper">
             <Icon name="dropper" size={16} /> <span>Pick</span>
           </button>
-          {PATTERNS.map((name, i) => (
-            <button key={name} className={`chip-btn ${look.patterns[part] === i ? "on" : ""}`} onClick={() => (set(c, i), p.onPaint())}>
-              <i className={`pat pat-${i}`} style={{ background: css(c) }} />
-              {name}
-            </button>
-          ))}
+          <span className="sep" />
+          <div className="pat-seg" role="radiogroup" aria-label="Pattern">
+            {PATTERNS.map((name, i) => (
+              <button key={name} className={`chip-btn ${look.patterns[part] === i ? "on" : ""}`} role="radio" aria-checked={look.patterns[part] === i} aria-label={name} title={name} onClick={() => (set(c, i), p.onPaint())}>
+                <i className={`pat pat-${i}`} style={{ background: css(c) }} />
+                <span className="pat-name">{name}</span>
+              </button>
+            ))}
+          </div>
+          <span className="sep" />
           <button
             className="chip-btn ghost"
             title={`Paint every part like the ${PARTS[part].toLowerCase()}`}
@@ -165,7 +181,7 @@ export function PaintDock(p: DockProps) {
               p.onPaint();
             }}
           >
-            <Icon name="all" size={16} /> All
+            <Icon name="all" size={16} /> All<span className="wide"> parts</span>
           </button>
         </div>
       </div>
@@ -173,7 +189,11 @@ export function PaintDock(p: DockProps) {
       <div className="dock-go">
         <button className={`pose-cycle ${posing ? "on" : ""}`} onClick={() => setPosing(!posing)} title="Pick a pose (just for show)" aria-label={`Pose: ${POSES[look.pose]}. Pick a pose`} aria-expanded={posing}>
           <img src={img(`pose-${POSES[look.pose].toLowerCase()}.png`)} alt="" />
-          <span>{POSES[look.pose]}</span>
+          <span>
+            <span className="eyebrow">Pose</span>
+            {POSES[look.pose]}
+          </span>
+          <Icon name="chevron" size={16} />
         </button>
         {posing && <PosePicker pose={look.pose} onPick={p.setPose} onClose={() => setPosing(false)} />}
         <button className="btn big go" disabled={p.busy || p.seeds < p.cost} onClick={p.onHide}>
