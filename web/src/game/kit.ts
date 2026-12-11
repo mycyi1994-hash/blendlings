@@ -25,7 +25,7 @@ export type Patch = {
   facing: V3;
   /** Horizontal surface (stand on it) or vertical (cling to it). */
   flat: boolean;
-  /** Part of a piece of furniture (bots like those a little more). */
+  /** On a piece of furniture or another object: scenery only, never a region. */
   furniture: boolean;
   /** A floor, a lawn or a path: drawn under rugs and furniture. */
   ground?: boolean;
@@ -56,8 +56,8 @@ export type Zone = { name: string; /** [x0, z0, x1, z1] areas, for the map */ re
 export type Level = {
   id: "atelier" | "house" | "home";
   title: string;
-  /** Hiding regions: flat, axis-aligned surfaces (floors, lawns, rugs, furniture tops). You hide wherever you stand;
-   *  the region under your feet sets the colours you paint against. */
+  /** Hiding regions: the floors you walk on (floors, lawns, paths, rugs, mats). You hide wherever you stand; the
+   *  region under your feet sets the colours you paint against. */
   patches: Patch[];
   props: Prop[];
   /** Walls, fences and other big solids (house). */
@@ -88,6 +88,27 @@ export const paintOf = (hue: number, shade: number) => (hue & 31) * 8 + (shade &
 /** HSL for a paint/patch colour. Same function renders both, so matching is fair. */
 export function paintHsl(c: number): [number, number, number] {
   return [((c >> 3) * 360) / HUES, 0.55, 0.22 + (c & 7) * 0.075];
+}
+/** sRGB (0..255) of a paint byte, as the paint bars show it. */
+export function paintRgb(c: number): [number, number, number] {
+  const [h, s, l] = paintHsl(c);
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => {
+    const k = (n + h / 30) % 12;
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return [f(0), f(8), f(4)];
+}
+/** The eyedropper: the paint closest to a colour on screen. */
+export function nearestPaint(rgb: [number, number, number]): number {
+  let best = 0;
+  let bestD = Infinity;
+  for (let c = 0; c < HUES * SHADES; c++) {
+    const q = paintRgb(c);
+    const d = (q[0] - rgb[0]) ** 2 + (q[1] - rgb[1]) ** 2 + (q[2] - rgb[2]) ** 2;
+    if (d < bestD) [best, bestD] = [c, d];
+  }
+  return best;
 }
 /** CSS colour of a paint byte (for furniture bodies that carry a hideable face). */
 export function paintCss(c: number, darken = 0) {

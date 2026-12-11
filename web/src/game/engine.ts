@@ -173,12 +173,11 @@ const randomIn = (rng: Rng, region: number): ShotPos => {
   return { gx: x0 + Math.floor(rng() * (x1 - x0 + 1)), gz: z0 + Math.floor(rng() * (z1 - z0 + 1)) };
 };
 
-/** Where bots like to hide: furniture tops, and (on the big practice map) the house and its garden three times as
- *  often as the streets and the park, like people do. Without it a seeker's two-area scan came back empty two times
- *  in three. */
+/** Where bots like to hide: (on the big practice map) the house and its garden three times as often as the streets
+ *  and the park, like people do. Without it a seeker's two-area scan came back empty two times in three. */
 const HOME_AREAS = new Set(HOME.zones.map((z) => z.name));
 const HOME_WEIGHT = 3;
-const BOT_WEIGHTS = PATCHES.flatMap((p) => Array((p.furniture ? 3 : 1) * (HOME_AREAS.has(ZONE_NAMES[ZONE_OF[p.id]]) ? HOME_WEIGHT : 1)).fill(p.id) as number[]);
+const BOT_WEIGHTS = PATCHES.flatMap((p) => Array(HOME_AREAS.has(ZONE_NAMES[ZONE_OF[p.id]]) ? HOME_WEIGHT : 1).fill(p.id) as number[]);
 
 /** About a third of the bots paint every part well; others are a few steps off, forget the backdrop, or pick a wrong
  *  pattern somewhere. */
@@ -209,7 +208,7 @@ function botHide(w: World, rng: Rng, bot: string) {
 }
 
 function botSeek(w: World, rng: Rng, bot: string) {
-  const weighted = PATCHES.flatMap((p) => (p.furniture ? [p.id, p.id] : [p.id]));
+  const weighted = BOT_WEIGHTS;
   const nz = ZONE_NAMES.length;
   // Scan two areas first when affordable, then aim at the busy one.
   let pool = weighted;

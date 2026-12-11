@@ -1900,6 +1900,7 @@ kbd.key {
   .dock-mix {
     grid-area: mix;
     gap: 7px;
+    min-width: 0;
   }
   .dock-go {
     grid-area: go;
@@ -1942,12 +1943,19 @@ kbd.key {
   }
   .dock-row {
     flex-wrap: nowrap;
-    gap: 6px;
+    gap: 5px;
   }
   .chip-btn {
     font-size: 13px;
     gap: 5px;
-    padding: 4px 9px 4px 4px;
+    padding: 4px 8px 4px 4px;
+  }
+  /* the eyedropper is just its icon on a phone, so the row still fits */
+  .chip-btn.dropper {
+    padding: 4px 8px;
+  }
+  .chip-btn.dropper span {
+    display: none;
   }
   .chip-btn.ghost {
     padding: 4px 9px;
@@ -1971,10 +1979,34 @@ kbd.key {
 
 /* the smallest phones: Fire drops its price tag so scan, balls and Fire share one row */
 @media (max-width: 380px) {
+  .dock {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .dock-go,
+  .dock-mix {
+    min-width: 0;
+  }
+  .dock-go .pose-cycle span {
+    display: none;
+  }
+  .dock .btn.go {
+    font-size: 14px;
+    padding: 9px 8px;
+  }
+  .dock-row {
+    flex-wrap: wrap;
+    row-gap: 5px;
+  }
   .seekbar {
     gap: 6px;
   }
   .seekbar .btn.fire .cost {
     display: none;
   }
+}
+
+/* the eyedropper button in the paint dock, lit while it is on */
+.chip-btn.dropper.on {
+  background: var(--ink);
+  color: #fff;
 }

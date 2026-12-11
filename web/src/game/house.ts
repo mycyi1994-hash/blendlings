@@ -1,11 +1,12 @@
 // The House: a family house and garden, the neighbours' bungalow and pool, the street with an underpass, a park and
 // a corner shop, and a basement under the house. About 100 x 95 m, built 1.5 times the size it is drawn at below
-// (design units; S scales everything at the end), so a small Blendling hides among big furniture. Practice mode
-// only for now; the deployed contract still knows The Atelier.
+// (design units; S scales everything at the end), so a small Blendling hides among big furniture. Practice plays all
+// of it; Sepolia plays the house and garden (home.ts).
 //
-// The areas are the seeker's scan zones; three of them are underground. Every hideable surface is a patch on a
-// wall, a floor or a piece of furniture, as in The Atelier. Tall furniture, hedges, cars, hanging sheets and walls
-// break the line of sight, so where you hide matters as much as how you paint.
+// The areas are the seeker's scan zones; three of them are underground. You hide on the floor where you stand: every
+// floor, lawn, path, rug and mat is a region. Furniture and objects are scenery only (you walk round them), but tall
+// ones, hedges, cars, hanging sheets and walls break the line of sight, so where you hide matters as much as how you
+// paint.
 import { NX, NZ, X, Y, Z, col, paintCss, paintHsl, surfacePaint, type Coarse, type Decor, type Level, type Patch, type Pattern, type Prop, type V3, type Zone } from "./kit.ts";
 
 const H = 3.4; // ceiling height of the house
@@ -670,7 +671,7 @@ for (let k = 0; k < 6; k++) d("sphere", [5 + k * 0.35, 0.12, -17.6 + (k % 2) * 0
   rug("Playhouse floor", -22.4, 9.1, -19.6, 11.9, col(2, 2), 0);
   hedge(-23.8, 13, -23, 23, 1.6, ["px"], "Hedge", col(6, 1), 3);
   const tulips = solid([-16, 0.15, 23.2], [8, 0.3, 0.8], css(col(15, 1), "Tulips"), "soil");
-  face(tulips, "top", "Tulips", col(15, 1), 2, { split: 2, furniture: false });
+  face(tulips, "top", "Tulips", col(15, 1), 2, { split: 2 });
   for (let k = 0; k < 18; k++) d("sphere", [-19.7 + k * 0.43, 0.45, 23.2 + ((k % 3) - 1) * 0.2], [0.16, 0.2, 0.16], ["#e8486b", "#f2c14e", "#e86b3a"][k % 3], "ceramic");
   // swing and goal (looks only)
   for (const x of [-13, -10.5]) for (const z of [9.2, 10.8]) d("cyl", [x, 1.2, z], [0.08, 2.4, 0.08], "#c0583d", "metal");
@@ -684,8 +685,8 @@ for (let k = 0; k < 6; k++) d("sphere", [5 + k * 0.35, 0.12, -17.6 + (k % 2) * 0
 {
   const pond = solid([0, 0.12, 15.5], [6, 0.24, 5], "#7d8a8f", "stone");
   void pond;
-  addPatch("Lily pond", [-1.5, 0.24 + E, 15.5], X, Y, 1.45, 2.3, col(8, 1), 2, false);
-  addPatch("Lily pond", [1.5, 0.24 + E, 15.5], X, Y, 1.45, 2.3, col(8, 1), 2, false);
+  addPatch("Lily pond", [-1.5, 0.24 + E, 15.5], X, Y, 1.45, 2.3, col(8, 1), 2, true);
+  addPatch("Lily pond", [1.5, 0.24 + E, 15.5], X, Y, 1.45, 2.3, col(8, 1), 2, true);
   for (let k = 0; k < 16; k++) {
     const a = (k / 16) * Math.PI * 2;
     d("sphere", [Math.cos(a) * 3.1, 0.2, 15.5 + Math.sin(a) * 2.6], [0.6, 0.35, 0.5], "#9aa3a6", "stone");
@@ -711,7 +712,7 @@ for (let k = 0; k < 6; k++) d("sphere", [5 + k * 0.35, 0.12, -17.6 + (k % 2) * 0
 {
   for (const [x, z] of [[10.5, 11], [14.5, 11], [10.5, 14.5], [14.5, 14.5]] as const) {
     const bed = solid([x, 0.25, z], [3.0, 0.5, 1.2], css(col(2, 1), "Bed boards"), "wood");
-    face(bed, "top", "Vegetable bed", col(2, 0), 2, { furniture: false });
+    face(bed, "top", "Vegetable bed", col(2, 0), 2);
     face(bed, "pz", "Bed boards", col(2, 1), 1);
     for (let k = 0; k < 5; k++) d("sphere", [x - 1.1 + k * 0.55, 0.62, z + ((k % 2) - 0.5) * 0.4], [0.32, 0.26, 0.32], "#6fae4f", "foliage");
   }
@@ -1073,7 +1074,7 @@ const UY = -2.6; // underpass floor
   d("roof", [24, 1.4, 41], [2.5, 0.8, 2.1], css(col(8, 1), "Tent"), "fabric");
   for (const [x, z, l] of [[12, 38.6, 2.6], [21.2, 37.4, 2.2]] as const) {
     const lg = solid([x, 0.3, z], [l, 0.6, 0.6], "#7a5233", "bark");
-    face(lg, "top", "Log", col(2, 0), 1, { furniture: false });
+    face(lg, "top", "Log", col(2, 0), 1);
     face(lg, "nz", "Log", col(2, 0), 1, { furniture: false });
   }
   d("cyl", [21, 0.1, 39.6], [1.0, 0.2, 1.0], "#7d8a8f", "stone");
@@ -1511,12 +1512,11 @@ for (const p of patches) {
 const zoned = patches.map((p) => ({ p, z: zoneAt(p.center[0], p.center[1], p.center[2]) }));
 zoned.sort((a, b) => a.z - b.z || a.p.id - b.p.id);
 zoned.forEach((x, i) => (x.p.id = i));
-// Regions are the flat, axis-aligned surfaces you can stand on; upright ones (walls, panels, fronts) are scenery
-// and backdrops.
+// Regions are the floors you walk on: floors, lawns, paths, rugs and mats. Furniture and other objects (tables, beds,
+// cars, a pond, flower beds) are scenery only: you never stand on them, hide on them or use them. Upright surfaces
+// (walls, panels, fronts) are scenery and backdrops.
 const axisAligned = (p: Patch) => [p.u, p.v].every((a) => Math.abs(a[1]) < 1e-6 && (Math.abs(a[0]) < 1e-6 || Math.abs(a[2]) < 1e-6));
-// Tops too high to hop onto and with nothing to climb up (the playground's slide and climbing frame) are scenery.
-const OUT_OF_REACH = new Set(["Slide platform", "Climbing frame"]);
-const regionsZoned = zoned.filter((x) => x.p.flat && axisAligned(x.p) && !OUT_OF_REACH.has(x.p.name));
+const regionsZoned = zoned.filter((x) => x.p.flat && axisAligned(x.p) && !x.p.furniture);
 regionsZoned.forEach((x, i) => (x.p.id = i));
 const ordered = regionsZoned.map((x) => x.p);
 const upright = zoned.filter((x) => !regionsZoned.includes(x)).map((x) => x.p);

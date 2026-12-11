@@ -61,6 +61,9 @@ type DockProps = {
   onHide: () => void;
   onStepOff: () => void;
   onPaint: () => void;
+  /** The eyedropper is on: the next click on the scene takes that colour for this part. */
+  dropping: boolean;
+  onDropper: () => void;
 };
 
 /** All poses at once: tap one to strike it. */
@@ -145,6 +148,9 @@ export function PaintDock(p: DockProps) {
           <input type="range" min={0} max={SHADES - 1} value={shade} style={{ background: shadeTrack }} onChange={(e) => set(paintOf(hue, Number(e.target.value)))} onPointerUp={p.onPaint} />
         </label>
         <div className="dock-row">
+          <button className={`chip-btn dropper ${p.dropping ? "on" : ""}`} onClick={p.onDropper} title={`Eyedropper: click the floor, a wall, anything, and your ${PARTS[part].toLowerCase()} take its colour as you see it`} aria-pressed={p.dropping} aria-label="Eyedropper">
+            <Icon name="dropper" size={16} /> <span>Pick</span>
+          </button>
           {PATTERNS.map((name, i) => (
             <button key={name} className={`chip-btn ${look.patterns[part] === i ? "on" : ""}`} onClick={() => (set(c, i), p.onPaint())}>
               <i className={`pat pat-${i}`} style={{ background: css(c) }} />

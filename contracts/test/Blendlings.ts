@@ -49,7 +49,7 @@ describe("Blendlings", function () {
     const t = [0, 1, 2, 3].map((k) => targetOf(r, k));
     return { paints: t.map((x) => x.color), patterns: t.map((x) => x.pattern), pose };
   };
-  const twoTone = () => [...Array(128).keys()].filter((r) => surface(r).color !== backdrop(r).color);
+  const twoTone = () => [...Array(128).keys()].filter((r) => regions[r].x0 <= regions[r].x1 && surface(r).color !== backdrop(r).color);
   /** A region whose middle leaves room for a ball 4 steps east in the same rustle tile. */
   const roomy = () => [...Array(128).keys()].find((r) => (mid(r).x & 15) <= 10 && regions[r].x1 >= regions[r].x0)!;
 
@@ -112,10 +112,12 @@ describe("Blendlings", function () {
   }
 
   describe("the house", function () {
-    it("has 128 regions on the grid, each with a surface, a backdrop and an area, many of them two-tone", async function () {
+    it("has room for 128 regions on the grid; the floors use 74, each with a surface, a backdrop and an area", async function () {
       expect(await game.REGIONS()).to.eq(128);
       const used = regions.filter((r) => r.x0 <= r.x1);
-      expect(used.length).to.be.greaterThan(100);
+      expect(used.length).to.eq(74);
+      // the unused entries are empty rectangles: nobody can be inside one
+      for (const r of regions.slice(used.length)) expect(r.x0 > r.x1 && r.z0 > r.z1, JSON.stringify(r)).to.eq(true);
       for (const r of used) {
         expect(r.x0 >= 8 && r.z0 >= 8 && r.x1 <= 247 && r.z1 <= 247, JSON.stringify(r)).to.eq(true);
         expect(r.zone).to.be.lessThan(14);
@@ -160,7 +162,7 @@ describe("Blendlings", function () {
     it("computes the box under encryption exactly like the client rules", async function () {
       let seed = 7;
       const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n);
-      const picks = [0, 5, 17, 30, 63, 64, 77, 96, 111, regions.filter((r) => r.x0 <= r.x1).length - 1];
+      const picks = [0, 5, 17, 30, 41, 52, 63, 70, regions.filter((r) => r.x0 <= r.x1).length - 1];
       for (const r of picks) {
         const base = perfect(r);
         // near misses and outright mistakes on random parts, anywhere in the region (or just outside it)
@@ -312,7 +314,7 @@ describe("Blendlings", function () {
     it("handles a full room: 6 hiders x 5 balls within Sepolia's HCU limits", async function () {
       const signers = (await ethers.getSigners()).slice(4, 10);
       for (const s of signers) await (await game.connect(s).join()).wait();
-      const picks = [0, 10, 20, 33, 63, 90];
+      const picks = [0, 10, 20, 33, 63, 70];
       for (let i = 0; i < 6; i++) await hide(signers[i], picks[i], perfect(picks[i]));
       await expect(hide(carol, 1, flat(1, 1))).to.be.revertedWithCustomError(game, "RoomFull");
       // balls on the first three hiders (2 steps off), and two far from everyone

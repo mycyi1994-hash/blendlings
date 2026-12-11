@@ -37,6 +37,15 @@ it("regions are flat rectangles with valid colours and patterns", () => {
   }
 });
 
+it("the eyedropper: every paint maps back to itself, and a slightly lit colour to the paint next to it", () => {
+  for (let c = 0; c < 256; c++) assert.equal(R.nearestPaint(R.paintRgb(c)), c);
+  const c = R.paintOf(5, 3);
+  const lit = R.paintRgb(c).map((v) => Math.min(255, v + 12)) as [number, number, number];
+  const got = R.nearestPaint(lit);
+  assert.equal(got >> 3, 5);
+  assert.ok((got & 7) - 3 <= 1 && (got & 7) >= 3);
+});
+
 it("the grid: 0.5 m steps, world and grid convert both ways, underground gets its own rows", () => {
   for (const x of [-30, -0.26, 0, 12.3, 60]) assert.ok(Math.abs(worldX(GRID_MAP, gridX(GRID_MAP, x)) - x) <= 0.25);
   for (const z of [-20, 0.1, 30]) {
@@ -56,9 +65,10 @@ it("you hide on whatever region you stand on: a rug over the floor, the floor ne
   const off = hidePosAt(rx0 - 0.4, y - 0.02, rz0 + 0.5)!;
   assert.equal(PATCHES[off.region].ground, true);
   assert.notEqual(off.region, rug.id);
-  // standing on the sofa seat, you hide on the sofa seat
-  const seat = named("Sofa seat");
-  assert.equal(hidePosAt(seat.center[0], seat.center[1], seat.center[2])!.region, seat.id);
+  // furniture is scenery: the sofa seat is no region, and up on it (if you got there) you can't hide
+  assert.equal(PATCHES.some((p) => p.name === "Sofa seat"), false);
+  const seat = R.LEVEL.scenery!.find((p) => p.name === "Sofa seat")!;
+  assert.equal(hidePosAt(seat.center[0], seat.center[1], seat.center[2]), null);
   // nothing under you (out of the map): you can't hide
   assert.equal(hidePosAt(-500, 0, -500), null);
 });
@@ -121,8 +131,8 @@ it("a full round: hide, a rustle in the same 8 m square, get found; bounty and f
 
 it("a scan counts other hiders per area and pays the hiders", () => {
   const w = newWorld(mulberry32(9), 0);
-  const sofa = named("Sofa seat");
-  const bed = named("Duvet");
+  const sofa = named("Living room rug");
+  const bed = named("Bedroom rug");
   hide(w, "Pip", { ...middle(sofa.id), ...plain() });
   hide(w, "Fern", { ...middle(bed.id), ...plain() });
   hide(w, ME, { ...middle(sofa.id), ...plain() });

@@ -17,7 +17,7 @@ This is Blendlings. You paint yourself to vanish, and even the contract can't se
 **0:20 – 1:10 · Hide (wallet A)**
 
 Click Hide. "Two minutes to hide. I'm a little mannequin, and the whole house is the board: the living room, the
-kitchen, the bedrooms, the basement, the garden. I can climb anything." Walk in through the front door (you play
+kitchen, the bedrooms, the basement, the garden. I can climb any wall; furniture is just scenery." Walk in through the front door (you play
 over the shoulder; V looks through your own eyes).
 
 Stop in the middle of the living room floor. "No hiding spots to find: I hide wherever I stand. The gold ring says
@@ -26,7 +26,8 @@ this floor counts." Press E (or tap *Hide on the floorboards*): the paint dock o
 "Each part has to match what's around me: my legs the floor, the rest what's behind me." Click your torso, mix its
 colour and light by eye, pick *Stripes*, then *All* copies it to every part. Watch the red square on the floor shrink
 as the paint gets better: "This square is my catch box. A ball landing inside it finds me. Sloppy paint, 3.5 metres.
-Perfect paint, 1.5." Orbit around yourself to check.
+Perfect paint, 1.5." Orbit around yourself to check. Then show the shortcut: press *Pick* and click the floor
+under you. "The eyedropper takes the colour as I see it, light and shade included."
 
 Open the pose button: six cards at once. Pick *Crouch*. "Poses are just for show." Click *Hide here*. "Where I stand,
 my four paints and my pose are encrypted in the browser. The contract works out how big my catch box is without ever
@@ -44,7 +45,7 @@ the chain sees*: "This is all anyone else gets."
 "Now I'm a seeker, with five paint balls." Open the map (M), tap two areas, Scan. "The contract counts who is hiding
 there without seeing anyone, and only I can read the answer: one in the living room, none in the kitchen." (Both
 empty? Press **Scan two more areas**, 10 more seeds.) Walk over,
-climb something for a better angle, and aim at the floor. "The white square is what a ball covers: anyone in it is
+climb a wall for a better angle, and aim at the floor. "The white square is what a ball covers: anyone in it is
 found, however well they painted. The red one is how far a sloppy painter is found." Spread five balls so the squares
 cover the room. "My throws are encrypted too. Nobody learns where I aimed." Fire.
 

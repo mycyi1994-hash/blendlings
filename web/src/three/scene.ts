@@ -47,6 +47,8 @@ const WALK = 3.5;
 const RUN = 6;
 /** Climbing a wall: up (Space held) and sideways (A/D), m/s. Let go of Space and you hang where you are. */
 const CLIMB = 2.6;
+/** Take-off speed of a jump (m/s): 0.22 m high. */
+const JUMP = 2.1;
 const CLIMB_SIDE = 1.6;
 
 // ---------------------------------------------------------------- collision with furniture
@@ -101,7 +103,9 @@ function blockedAt(x: number, z: number, y: number) {
   );
 }
 // ---------------------------------------------------------------- climbing
-/** What you can climb: furniture and walls, plus the Atelier's own walls. */
+/** What you can climb: walls, fences and buildings, never furniture or other objects (those are scenery you walk
+ *  round). The Atelier keeps its own walls. */
+const WALL_BOXES = new Set<Box>(IS_ATELIER ? [] : SOLIDS.slice(0, LEVEL.walls.length));
 const CLIMBABLE: Box[] = IS_ATELIER
   ? [
       ...SOLIDS,
@@ -117,25 +121,8 @@ const CLIMBABLE: Box[] = IS_ATELIER
 function solidAt(x: number, y: number, z: number) {
   let best: Box | null = null;
   for (const b of IS_ATELIER ? CLIMBABLE : near(x, z))
-    if (x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z && y > b.min.y && y < b.max.y && (!best || b.max.y > best.max.y)) best = b;
+    if ((IS_ATELIER || WALL_BOXES.has(b)) && x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z && y > b.min.y && y < b.max.y && (!best || b.max.y > best.max.y)) best = b;
   return best;
-}
-/** The highest top you can hop onto from the floor (Space, facing it): tables, beds, benches, workbenches. */
-const LEDGE = 1.5;
-/** A top right in front of you that you can hop onto: higher than a step, at most LEDGE above your feet, with room
- *  to stand on it and nothing taller in between. */
-function ledgeAhead(pos: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 | null {
-  for (const ahead of [0.15, 0.3, 0.45]) {
-    const x = pos.x + dir.x * (RADIUS + ahead);
-    const z = pos.z + dir.z * (RADIUS + ahead);
-    const top = groundAt(x, z, pos.y + LEDGE);
-    if (top <= pos.y + STEP + 0.02 || top > pos.y + LEDGE) continue;
-    if (blockedAt(x, z, top) || ceilingAt(x, z, top) - top < BODY_H + 0.05) continue;
-    let clear = true;
-    for (let d = 0.05; d < RADIUS + ahead && clear; d += 0.08) clear = !blockedAt(pos.x + dir.x * d, pos.z + dir.z * d, top);
-    if (clear) return new THREE.Vector3(x, top, z);
-  }
-  return null;
 }
 type Wall = { n: THREE.Vector3; face: number };
 /** A wall right in front of you (feet at pos, facing dir): its outward normal and where its face is. */
@@ -241,6 +228,13 @@ export class Room {
   onPlayStatus?: (s: PlayStatus) => void;
   /** A click on your own Blendling while it sits on a spot: the part (0 head, 1 torso, 2 arms, 3 legs). */
   onPartPick?: (part: number) => void;
+  /** The eyedropper: while it is on, a click as you paint takes the colour under it (see sampleColor). */
+  onSample?: (rgb: [number, number, number]) => void;
+  private dropper = false;
+  setDropper(on: boolean) {
+    this.dropper = on;
+    this.renderer.domElement.style.cursor = on ? "crosshair" : "";
+  }
 
   constructor(readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -314,6 +308,11 @@ export class Room {
       if (this.play) {
         if (this.isLocked()) this.playPick(this.pickAt(0, 0));
         else if (was && !was.moved) {
+          if (this.dropper && this.play.perch) {
+            const rgb = this.sampleColor(e.clientX, e.clientY);
+            if (rgb) this.onSample?.(rgb);
+            return;
+          }
           // sitting on a spot: a click on your own body picks that part to paint
           const k = this.play.perch && !this.play.hop ? this.pickOwnPart(e) : -1;
           if (k >= 0) this.onPartPick?.(k);
@@ -877,20 +876,11 @@ export class Room {
     if (!p || p.hop) return;
     if (p.perch) return this.leavePerch();
     if (p.climb) return;
-    // facing a table, a bed or a bench: hop onto it
-    const ledge = p.grounded ? ledgeAhead(p.pos, forward(p.yaw)) : null;
-    if (ledge) {
-      const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
-      this.startHop(ledge, q, () => {
-        p.pos.copy(ledge);
-        p.vy = 0;
-        p.grounded = true;
-      });
-      return;
-    }
     const w = wallAhead(p.pos, forward(p.yaw));
     if (w) return this.grab(w);
-    if (p.pos.y - groundAt(p.pos.x, p.pos.z, p.pos.y) < 0.01 && Math.abs(p.vy) < 0.01) p.vy = 3.5;
+    // a small hop (about 0.22 m): with the step-up allowance it never lands you on the lowest piece of furniture
+    // (0.38 m), which is scenery
+    if (p.pos.y - groundAt(p.pos.x, p.pos.z, p.pos.y) < 0.01 && Math.abs(p.vy) < 0.01) p.vy = JUMP;
   }
 
   private grab(w: Wall) {
@@ -968,16 +958,11 @@ export class Room {
     a.quaternion.setFromAxisAngle(UP, Math.atan2(-w.n.x, -w.n.z));
   }
 
-  /** E: hiders settle where they stand; seekers hop onto the flat top under the crosshair, for a better view. */
+  /** E: hiders settle where they stand. */
   private useKey() {
     const p = this.play;
     if (!p || p.hop) return;
-    if (p.role === "hide") {
-      if (!p.perch) this.onHideHere?.();
-      return;
-    }
-    const aim = this.aim();
-    if (aim && aim.dist <= REACH && aim.normal[1] > 0.7) this.standOn(aim.point);
+    if (p.role === "hide" && !p.perch) this.onHideHere?.();
   }
 
   private chest() {
@@ -1037,19 +1022,6 @@ export class Room {
       p.backToFirst = true;
     }
     this.status(true);
-  }
-
-  /** Hop onto a flat surface and keep walking from there (seekers). */
-  standOn(at: V3) {
-    const p = this.play;
-    if (!p) return;
-    const pos = v3(at);
-    const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
-    this.startHop(pos, q, () => {
-      p.pos.copy(pos);
-      p.vy = 0;
-      p.grounded = true;
-    });
   }
 
   /** Stand up and walk again. */
@@ -1343,6 +1315,31 @@ export class Room {
       return { point: h.point.clone(), normal };
     }
     return null;
+  }
+
+  /** Eyedropper: the colour on screen under a point, as seen (in sun or in shade), with your own Blendling and every
+   *  marker out of the way. The average of a 5 x 5 pixel patch, sRGB 0..255. */
+  sampleColor(clientX: number, clientY: number): [number, number, number] | null {
+    const el = this.renderer.domElement;
+    const box = el.getBoundingClientRect();
+    if (!box.width || clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom) return null;
+    const pr = el.width / box.width;
+    const n = 2;
+    const x = THREE.MathUtils.clamp(Math.round((clientX - box.left) * pr), n, el.width - 1 - n);
+    const y = THREE.MathUtils.clamp(Math.round((box.bottom - clientY) * pr), n, el.height - 1 - n);
+    const away = [this.play?.avatar.root, this.hoverMarker, this.catchBox, this.markers, this.actors, this.notes, ...this.reach].filter((o): o is THREE.Object3D => !!o);
+    const was = away.map((o) => o.visible);
+    away.forEach((o) => (o.visible = false));
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.scene, this.camera);
+    const gl = this.renderer.getContext();
+    const w = 2 * n + 1;
+    const buf = new Uint8Array(w * w * 4);
+    gl.readPixels(x - n, y - n, w, w, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    away.forEach((o, i) => (o.visible = was[i]));
+    const sum = [0, 0, 0];
+    for (let i = 0; i < w * w; i++) for (let k = 0; k < 3; k++) sum[k] += buf[i * 4 + k];
+    return sum.map((v) => Math.round(v / (w * w))) as [number, number, number];
   }
 
   /** Lays a flat marker on a face: a ring, a splat. size is its width in metres. */

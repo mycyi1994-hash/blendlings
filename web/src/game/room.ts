@@ -50,7 +50,8 @@ export function regionAt(x: number, y: number, z: number): Patch | null {
 /** Hiding where you stand: the region and the grid step under your feet. */
 export function hidePosAt(x: number, y: number, z: number): (HidePos & { y: number }) | null {
   const r = regionAt(x, y, z);
-  if (!r) return null;
+  // only on the floor itself: up on a piece of furniture you are not on any region
+  if (!r || y - r.center[1] > 0.3) return null;
   const gx = gridX(GRID_MAP, x);
   const gz = gridZ(GRID_MAP, z, r.center[1]);
   return inRegion(GRID_MAP, r, gx, gz) ? { region: r.id, gx, gz, y: r.center[1] } : null;

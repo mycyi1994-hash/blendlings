@@ -3,7 +3,7 @@
 **A 3D paint-yourself hide-and-seek where your hiding place is encrypted onchain.**
 
 You walk into a house and its garden as a Blendling, a chubby, smooth, faceless little mannequin, in first or third
-person. You have 120 seconds to stop wherever you like (a rug, the kitchen floor, the lawn, a tabletop), press **E**,
+person. You have 120 seconds to stop wherever you like (a rug, the kitchen floor, the lawn, the garden path), press **E**,
 strike a pose and paint your head, torso, arms and legs to vanish: legs like the floor under you, the rest like
 what's behind you. Seekers walk the same house with five paint balls they can throw anywhere. The contract checks every
 encrypted shot against every encrypted position. How well you painted yourself is computed under encryption and
@@ -16,7 +16,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 | | |
 |---|---|
 | Live demo | https://web-brown-pi-3qwqk5kg78.vercel.app/ (Practice right away; Sepolia with `?live` once the v3 contract is deployed) |
-| Contract (Sepolia) | `TODO: v3 address` (the House: 128 floor regions, positions on a 0.5 m grid) |
+| Contract (Sepolia) | `TODO: v3 address` (the House: 74 floor regions, positions on a 0.5 m grid) |
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 
@@ -66,13 +66,13 @@ Nobody, including the deployer, ever sees where an uncaught Blendling is. Hiders
 ## How to play
 
 **Walk.** Both roles start outside the front door as a Blendling. WASD and the mouse (or the joystick on a phone),
-Space to jump or to hop onto a table, a bed or a bench in front of you (up to 1.5 m), hold Space against a wall to
-climb it (let go to hang, S to drop), **V** to switch between first and third person.
+Space to jump, hold Space against a wall to climb it (let go to hang, S to drop), **V** to switch between first and
+third person. Furniture and other objects are scenery: you walk round them, never onto them.
 
 **Hide (120 s): stop anywhere → paint & pose → hide.**
 1. Walk wherever you like in the 14 areas: the living room, the kitchen, the bedrooms, the garage, the patio, the
-   lawn, the pond, the vegetable patch, the basement, the wine cellar. Every floor, rug, lawn and tabletop you can
-   stand on is a hiding place (128 floor regions on Sepolia). A gold ring under your feet and a **Hide on the
+   lawn, the pond, the vegetable patch, the basement, the wine cellar. Every floor, rug, mat, path and lawn is a hiding
+   place (74 floor regions on Sepolia); no piece of furniture is. A gold ring under your feet and a **Hide on the
    floorboards** button tell you what you are standing on. Press **E** (or tap the button) and you freeze right there.
    You never pick an object to hide in: you hide where you stand.
 2. Click a part of your own body (or the little body diagram) and paint it **by eye** with a colour bar (32 hues) and
@@ -80,7 +80,9 @@ climb it (let go to hang, S to drop), **V** to switch between first and third pe
    torso and arms** must match the **backdrop** behind you: on the floorboards by the green wall that means wood legs
    and a green striped body. Orbit around yourself in third person to compare (once you settle, your skin takes the
    floor's light, so a perfect match vanishes). There is no swatch that equals a surface: colours sit between slider
-   stops, so matching is a skill.
+   stops, so matching is a skill. Or press **Pick** (the eyedropper) and click anything, the floor, a wall, a rug: the
+   part takes that colour **as you see it** on screen, light and shade included, snapped to the nearest paint. It
+   usually lands within a step (Good or Perfect), and the pattern is still yours to choose.
 3. Pick a pose from the six cards (stand, crouch, sit, star, curl, lie). Poses are cosmetic: they show at the
    reveal, never in the maths.
 4. Stake 40 seeds and hide. The **worst-painted part** sets your catch box, drawn in red on the floor around you
@@ -91,15 +93,15 @@ climb it (let go to hang, S to drop), **V** to switch between first and third pe
    Blendlings hide in each, and only you can decrypt the numbers. Nobody learns which areas you scanned. Scanned
    floors glow warm or cold. Both empty? **Scan two more** for another 10 seeds, as often as your seeds allow.
 2. **Throw** up to five paint balls by clicking anything: a floor, a rug, a wall, the top of a table. A ball lands
-   where it hits (on the same 0.5 m grid). Climb furniture for a better angle (E hops onto the top you aim at).
+   where it hits (on the same 0.5 m grid).
 3. **Fire** (25 seeds) to send all five, encrypted. A hider is caught when a ball lands inside its catch box, a square
    around where it stands:
    - near-perfect paint on every part (0–1 steps off) → within **1.5 m**,
    - a part 2–3 steps off → within **2.5 m**,
    - a sloppy part or a wrong pattern → within **3.5 m**.
 
-Boxes are measured on the floor plan (x, z), so a ball on a tabletop catches a Blendling right under it, and there is
-nowhere a ball can't reach. The basement and the cellar have their own floor plan, so balls upstairs never catch
+Boxes are measured on the floor plan (x, z), so a ball that lands on a tabletop still catches a Blendling hiding on the
+floor next to it, and there is nowhere a ball can't reach. The basement and the cellar have their own floor plan, so balls upstairs never catch
 anyone downstairs. Catches take the whole bounty and pop the hider out in its paint and pose. A ball that misses but
 lands in the same 8 × 8 m square as a hider gives you a private **rustle**. Your rustles (the square is outlined) and
 misses stay marked in the room, on your screen only.
@@ -137,7 +139,7 @@ The timer pauses while the chain is working, so waiting for a block never costs 
 
 | Criterion | Evidence |
 |---|---|
-| Gameplay and UX | A full-screen game: title screen over the live 3D house, first or third person, hide wherever you stand with one key (no object to pick), a paint dock where you click your own body to pick a part and mix its colour by eye against the floor and the backdrop, your catch box drawn around you as you paint, six pose cards, paint balls you can throw at anything with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones. Sepolia plays the house, its basement and its garden (14 areas, 128 floor regions); practice adds the neighbours' bungalow and pool, a street with an underpass and a park with a corner shop (about 100 × 95 m, 22 areas, 226 regions). Hop onto tables and beds, climb any wall. A 20-second waiting room loads the map before the round |
+| Gameplay and UX | A full-screen game: title screen over the live 3D house, first or third person, hide wherever you stand with one key (no object to pick), a paint dock where you click your own body to pick a part and mix its colour by eye against the floor and the backdrop, your catch box drawn around you as you paint, six pose cards, paint balls you can throw at anything with a crosshair, a top-down map to scan two areas privately, a catch splash with the hider popping out. Practice mode with bots that also scan; no wallet needed; touch controls on phones. Sepolia plays the house, its basement and its garden (14 areas, 74 floor regions); practice adds the neighbours' bungalow and pool, a street with an underpass and a park with a corner shop (about 100 × 95 m, 22 areas, 143 regions). Furniture is scenery only; climb any wall. A 20-second waiting room loads the map before the round |
 | Confidentiality design | The table above. "Show what the chain sees" (room panel) turns the room into what an observer gets. Make the state public and the game is over |
 | Fairness | **No chance involved:** there are no dice, draws or shuffles, so there is no randomness to trust. Every outcome follows from what the players chose (position, paint, pose, shots). Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public map data, so nobody can claim a better paint job than they have. A position outside the region it claims gets the whole map as its catch box, so lying about where you stand only gets you caught. Boxes are on the floor plan, so no hiding place is out of a ball's reach; tests check that every walkable point has a region under it and every region can be stood on |
 | Functionality | The deploy page (`/deploy.html`) deploys the contract from your wallet and hands the game its address. `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide, 5-shot seek, public decrypt, settle) |
@@ -154,8 +156,8 @@ blendlings/
     ├── scripts/gen-room.ts   generates the contract's room constants from room.ts
     └── src/
         ├── game/room.ts      picks the level: the Sepolia house (?live) or the full practice map
-        ├── game/house.ts     The House: house, garden, street, park and underground, 22 areas, 226 floor regions
-        ├── game/home.ts      the Sepolia map: the house, basement and garden, 128 regions (matches the contract)
+        ├── game/house.ts     The House: house, garden, street, park and underground, 22 areas, 143 floor regions
+        ├── game/home.ts      the Sepolia map: the house, basement and garden, 74 regions (matches the contract)
         ├── game/kit.ts       the rules the contract mirrors: grid, regions, paint error, catch box
         ├── game/atelier.ts   The Atelier, the first one-room map (?atelier, practice only)
         ├── game/engine.ts    practice mode: same rules as the contract, with bots
@@ -168,8 +170,8 @@ blendlings/
 
 ### Encrypted computation
 
-The map is a grid of 0.5 m steps, one byte per axis (the basement and cellar get their own rows), and 128 floor
-regions: rectangles on that grid with a surface colour, a backdrop colour, their patterns and an area. The table
+The map is a grid of 0.5 m steps, one byte per axis (the basement and cellar get their own rows), and up to 128
+floor regions (74 in the house and garden): rectangles on that grid with a surface colour, a backdrop colour, their patterns and an area. The table
 (`REGION_TABLE`, 128 × 8 public bytes) is generated from the level data and checked against it by the tests.
 
 **hide([region, x, z, head, torso, arms, legs, patterns, pose])**, nine encrypted bytes under one proof
@@ -197,18 +199,19 @@ only.
 **Measured on the FHEVM mock:** `hide` 14.7 M HCU (depth 1.9 M), `seek` with 6 hiders × 5 balls 14.0 M HCU (depth
 0.5 M), `scan` 0.3 M HCU. All under the 20 M per-transaction and 5 M depth limits.
 
-**Why 128 regions on Sepolia.** An encrypted lookup over N public entries costs N − 1 selects at 55 k HCU each: 7 M for
-128 regions, leaving room for the paint maths. The practice map's 226 regions would need about 20.1 M HCU in all, over
-the 20 M limit, so Sepolia plays the house, its basement and its garden, and the rest of the neighbourhood is drawn
-around it as scenery.
+**Why the house and garden on Sepolia.** The region number is a 7-bit encrypted index into a public table of 128
+entries: a lookup over N entries costs N − 1 selects at 55 k HCU each, 7 M for 128, leaving room for the paint maths.
+The house, its basement and its garden use 74 of them (the rest are empty: nobody can be inside one). The practice
+map's street, park and neighbours take it to 143, past the 7-bit index, so on Sepolia they are drawn around the garden
+as scenery.
 
 ## Art
 
 **The House is built from its level data**, procedurally: `web/src/game/house.ts` describes it and
 `web/src/three/house.ts` draws it. 406 wall pieces, 222 solid props (furniture, cars, hedges, trees: they stop you
 and paint balls) and 1,075 decor shapes (books, toys, tools, lamps, pots, garden clutter: looks only), merged per
-material and per 24 m tile so whatever is behind the camera is skipped. Its floor regions (floors, rugs, lawns,
-decks, tabletops) are the only thing that matters for hiding; every object is scenery, so what you see never changes
+material and per 24 m tile so whatever is behind the camera is skipped. Its floor regions (floors, rugs, mats, lawns,
+paths, decks) are the only thing that matters for hiding; every object is scenery, so what you see never changes
 where you can hide.
 
 **Blender scripts make the Blendling and the surface textures.** Every asset is generated by a script:
@@ -260,7 +263,7 @@ cd web && npm install && npm test && npm run dev
 ```
 
 Practice mode works offline and plays the full map. Sepolia mode (`?live`) plays the house, its basement and its
-garden, the 128 regions the contract is compiled for (the site checks the contract's `REGION_TABLE` before playing). For Sepolia, deploy from `/deploy.html` with your wallet (or see
+garden, the 74 regions the contract is compiled for (the site checks the contract's `REGION_TABLE` before playing). For Sepolia, deploy from `/deploy.html` with your wallet (or see
 `contracts/README.md`). Its Play button opens the game with `?contract=<address>`, which wins over the build's
 address. To make it the default, set `VITE_CONTRACT_ADDRESS` and `VITE_DEPLOY_BLOCK` in `web/.env.production`.
 

@@ -112,7 +112,7 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     await hiderGame.join(step);
     await seekerGame.join(step);
     const { ZONE_OF } = await esm(web("game/room.ts"));
-    const couch = PATCHES.find((p) => p.name === "Sofa seat")!;
+    const couch = PATCHES.find((p) => p.name === "Living room rug")!;
     const [cx, , cz] = regionBox(GRID_MAP, couch);
     await hiderGame.hide({ region: couch.id, gx: cx + 1, gz: cz + 1, ...flat }, step);
     const z = ZONE_OF[couch.id];

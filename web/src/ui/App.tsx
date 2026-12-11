@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HIDE_SECONDS, HIDE_STAKE, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type CaughtInfo, type SeekResult, type Shot } from "../game/engine.ts";
-import { HUES, LEVEL, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, camoError, catchRadius, hideWorld, paintOf, shotPosAt, tileOf, wasHit, type HidePos, type Look, type V3 } from "../game/room.ts";
+import { HUES, LEVEL, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, camoError, catchRadius, hideWorld, nearestPaint, paintOf, shotPosAt, tileOf, wasHit, type HidePos, type Look, type V3 } from "../game/room.ts";
 import { CONTRACT, hasContract } from "../chain/browser.ts";
 import { askWallets, rememberWallet, watchWallets, type Wallet } from "../chain/wallets.ts";
 import { Room, type Aim, type PlayStatus } from "../three/scene.ts";
@@ -68,6 +68,9 @@ export default function App() {
   const [spot, setSpot] = useState<Spot | null>(null);
   const [look, setLook] = useState<Look>(randomLook);
   const [part, setPart] = useState(1);
+  const [dropping, setDropping] = useState(false);
+  /** What the eyedropper does with a colour: always the current part and look (the scene keeps one callback). */
+  const onSample = useRef<(rgb: [number, number, number]) => void>(() => {});
   // seek
   const [mapOpen, setMapOpen] = useState(false);
   const [scanPick, setScanPick] = useState<number[]>([]);
@@ -115,6 +118,7 @@ export default function App() {
       setStatus(s);
       if (!s.perched && !s.hopping) setSpot(null);
     };
+    r.onSample = (rgb) => onSample.current(rgb);
     r.onPartPick = (k) => {
       setPart(k);
       r.highlightPart(k);
@@ -401,6 +405,25 @@ export default function App() {
   const needsWallet = mode === "sepolia" && !view.ready;
   const playing = (screen === "hide" || screen === "seek") && !!status;
   const perched = !!status?.perched;
+  onSample.current = (rgb) => {
+    const paints = [...look.paints];
+    paints[part] = nearestPaint(rgb);
+    setLook({ ...look, paints });
+    setDropping(false);
+    sfx.paint();
+  };
+  // the eyedropper only lives while you paint; Esc puts it down
+  const dropperOn = dropping && screen === "hide" && perched;
+  useEffect(() => {
+    room.current?.setDropper(dropperOn);
+    if (!dropperOn) {
+      if (dropping) setDropping(false);
+      return;
+    }
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setDropping(false);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [dropperOn]);
   const aim = status?.aim ?? null;
   // seekers aim with a crosshair; hiders just walk and settle where they stand
   const showCross = playing && screen === "seek" && !mapOpen;
@@ -518,6 +541,7 @@ export default function App() {
           <div className={`crosshair ${screen} ${aim ? "live" : ""}`} />
         </>
       )}
+      {dropperOn && <div className="toast-hint">{touch ? "Tap anything to take its colour" : "Click anything to take its colour · Esc to cancel"}</div>}
       {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && <div className="prompt">{status?.drag ? "Drag to look around" : "Click to look around"}</div>}
       {playing && screen === "hide" && !perched && !status?.hopping && (
         <button className={`here-chip ${here !== null ? "ok" : ""}`} disabled={here === null} onClick={hideHere}>
@@ -586,6 +610,8 @@ export default function App() {
           onHide={lockIn}
           onStepOff={() => room.current?.leavePerch()}
           onPaint={() => sfx.paint()}
+          dropping={dropping}
+          onDropper={() => setDropping(!dropping)}
         />
       )}
 

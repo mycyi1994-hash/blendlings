@@ -27,7 +27,7 @@ const from = AREAS.map((name) => HOUSE.zones.findIndex((z) => z.name === name));
 if (from.some((k) => k < 0)) throw new Error("an onchain area is missing from The House");
 
 // Every floor and lawn is a region (you can hide anywhere you can stand); the rest of the budget goes to rugs and
-// furniture tops, shared out by how many each area has.
+// mats, shared out by how many each area has. Furniture is never a region.
 const pools = from.map((z) => HOUSE.patches.filter((p) => HOUSE.zoneOf[p.id] === z));
 const floors = pools.map((pool) => pool.filter((p) => p.ground));
 const tops = pools.map((pool) => pool.filter((p) => !p.ground).sort((a, b) => b.hu * b.hv - a.hu * a.hv || a.id - b.id));
