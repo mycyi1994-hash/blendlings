@@ -56,8 +56,8 @@ const WALK = 3.5;
 const RUN = 6;
 /** Climbing a wall: up (Space held) and sideways (A/D), m/s. Let go of Space and you hang where you are. */
 const CLIMB = 2.6;
-/** Take-off speed of a jump (m/s): 0.22 m high. */
-const JUMP = 2.1;
+/** Take-off speed of a jump (m/s): about 0.6 m high. */
+const JUMP = 3.5;
 const CLIMB_SIDE = 1.6;
 
 // ---------------------------------------------------------------- collision with furniture
@@ -132,6 +132,23 @@ function solidAt(x: number, y: number, z: number) {
   for (const b of IS_ATELIER ? CLIMBABLE : near(x, z))
     if ((IS_ATELIER || WALL_BOXES.has(b)) && x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z && y > b.min.y && y < b.max.y && (!best || b.max.y > best.max.y)) best = b;
   return best;
+}
+/** The highest top you can hop onto from the floor (Space, facing it): tables, beds, benches, workbenches. */
+const LEDGE = 1.5;
+/** A top right in front of you that you can hop onto: higher than a step, at most LEDGE above your feet, with room
+ *  to stand on it and nothing taller in between. Standing up there is only for the view: hiding is on floors. */
+function ledgeAhead(pos: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 | null {
+  for (const ahead of [0.15, 0.3, 0.45]) {
+    const x = pos.x + dir.x * (RADIUS + ahead);
+    const z = pos.z + dir.z * (RADIUS + ahead);
+    const top = groundAt(x, z, pos.y + LEDGE);
+    if (top <= pos.y + STEP + 0.02 || top > pos.y + LEDGE) continue;
+    if (blockedAt(x, z, top) || ceilingAt(x, z, top) - top < BODY_H + 0.05) continue;
+    let clear = true;
+    for (let d = 0.05; d < RADIUS + ahead && clear; d += 0.08) clear = !blockedAt(pos.x + dir.x * d, pos.z + dir.z * d, top);
+    if (clear) return new THREE.Vector3(x, top, z);
+  }
+  return null;
 }
 type Wall = { n: THREE.Vector3; face: number };
 /** A wall right in front of you (feet at pos, facing dir): its outward normal and where its face is. */
@@ -423,7 +440,15 @@ export class Room {
     const MOVE_KEYS = ["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", "q", "e", "shift", " "];
     const onKey = (e: KeyboardEvent, isDown: boolean) => {
       const k = e.key.toLowerCase();
-      if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "BUTTON" && k === " ") return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      // A button clicked during play (the view switch, the guide's close) keeps the focus: Space would press it again
+      // instead of jumping. While playing, Space is always the jump key.
+      if (tag === "BUTTON" && k === " ") {
+        if (!this.play) return;
+        e.preventDefault();
+        (e.target as HTMLElement).blur();
+      }
       if (isDown && this.play && k === "v" && !e.repeat) this.setView(this.play.view === "first" ? "third" : "first");
       if (isDown && this.play && k === " " && !e.repeat) {
         e.preventDefault();
@@ -1018,16 +1043,25 @@ export class Room {
     p.pitch = THREE.MathUtils.clamp(p.pitch - dy * 0.0022, -1.4, 1.4);
   }
 
-  /** Space: step off a spot, grab the wall in front of you, or jump. Holding it climbs (see climbTick). */
+  /** Space: step off a spot, hop onto the furniture in front of you, grab the wall in front of you, or jump. Holding it climbs (see climbTick). */
   jump() {
     const p = this.play;
     if (!p || p.hop) return;
     if (p.perch) return this.leavePerch();
     if (p.climb) return;
+    // facing a table, a bed or a bench: hop up onto it (E still hides only on a floor)
+    const ledge = p.grounded ? ledgeAhead(p.pos, forward(p.yaw)) : null;
+    if (ledge) {
+      const q = new THREE.Quaternion().setFromAxisAngle(UP, p.yaw + Math.PI);
+      this.startHop(ledge, q, () => {
+        p.pos.copy(ledge);
+        p.vy = 0;
+        p.grounded = true;
+      });
+      return;
+    }
     const w = wallAhead(p.pos, forward(p.yaw));
     if (w) return this.grab(w);
-    // a small hop (about 0.22 m): with the step-up allowance it never lands you on the lowest piece of furniture
-    // (0.38 m), which is scenery
     if (p.pos.y - groundAt(p.pos.x, p.pos.z, p.pos.y) < 0.01 && Math.abs(p.vy) < 0.01) p.vy = JUMP;
   }
 

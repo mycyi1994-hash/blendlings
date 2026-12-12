@@ -9,7 +9,7 @@ const WHICH = process.argv[2] === "home" ? "home" : "house";
 process.env.BLENDLINGS_LEVEL = WHICH;
 const R = await import("./room.ts");
 const E = await import("./engine.ts");
-const { walker, STEP } = await import("./walk.ts");
+const { walker } = await import("./walk.ts");
 const S = await import("./spots.ts");
 const { LEVEL, PATCHES, ZONE_OF, ZONE_NAMES, GRID_MAP, camoError, catchRadius, hidePosAt, perfectLook, regionBox } = R;
 
@@ -59,7 +59,7 @@ it("a perfect paint job is perfect camouflage everywhere", () => {
 
 // Explore the map from the spawn with the game's own movement rules. Every area must be reachable on foot (stairs, the
 // pool and the underground included); every spot must be in reach of somewhere you can stand or climb to.
-const { groundAt, explore } = walker(LEVEL);
+const { explore } = walker(LEVEL);
 const reach = explore();
 
 it("every area can be walked into from the spawn, the underground ones down the stairs", () => {
@@ -77,18 +77,6 @@ it("wherever you can walk, there is a floor region under you to hide on (stairs 
   const share = bare.length / reach.length;
   console.log(`      ${reach.length} walkable grid points, ${bare.length} (${(share * 100).toFixed(1)}%) with no region (stairs, ramps)`);
   assert.ok(share < 0.01, `too much of the map has nothing to hide on: ${bare.slice(0, 5).map((p) => p.map((v) => v.toFixed(2)).join(","))}`);
-});
-
-it("furniture is out of reach: the game's jump (0.22 m, plus the 0.12 m step) lands on no piece of it", () => {
-  const JUMP_TOP = 2.1 ** 2 / (2 * 9.8) + STEP;
-  const low: string[] = [];
-  for (const b of LEVEL.props) {
-    const top = b.center[1] + b.size[1] / 2;
-    const under = groundAt(b.center[0], b.center[2], b.center[1] - b.size[1] / 2 + 0.01);
-    const h = top - (under < -30 ? 0 : under);
-    if (h > STEP && h <= JUMP_TOP) low.push(`${b.mat ?? "prop"} ${h.toFixed(2)} m @ ${b.center[0].toFixed(1)},${b.center[2].toFixed(1)}`);
-  }
-  assert.deepEqual(low, []);
 });
 
 it("every region is a floor you walk onto: no furniture, no hopping or climbing to reach it", () => {

@@ -108,7 +108,7 @@ right place.
 
 **Walk.** Both roles start outside the front door as a Blendling. WASD and the mouse (or the joystick on a phone),
 Space to jump, hold Space against a wall to climb it (let go to hang, S to drop), **V** to switch between first and
-third person. Furniture and other objects are scenery: you walk round them, never onto them.
+third person. Space hops you onto a table or a bed for a better view, but you hide only on a floor.
 
 **Hide (3 min): stop anywhere → paint, brush & pose → hide.**
 1. Walk wherever you like in the 14 areas: the living room, the kitchen, the bedrooms, the garage, the patio, the
@@ -219,7 +219,7 @@ is anyone in another area: each takes another look.
 - **Two skills, one per role.** Hiders paint (a base coat per body part judged onchain, then a brush, bucket, spray
   and line straight on the 3D body that only fools the eye); seekers choose which rooms to pay for, then have to
   actually spot a painted body against a busy room, with five balls.
-- **Hide wherever you stand.** One key, no hiding spots to find, no object to pick; furniture is scenery.
+- **Hide wherever you stand.** One key, no hiding spots to find, no object to pick: you hide on the floor you stand on.
 - **Something happens on both sides.** Seekers hear the hiders squeak every 20 seconds, from where they stand; hiders
   see every look that paid them and every round of balls that missed them, as it happens.
 - **Readable at a glance.** A live meter (Sloppy, Good, Perfect) and the catch distance while you paint; three steps
@@ -487,7 +487,7 @@ hide on the title screen, which is useful for recording demos. `?relaxed` gives 
 | ![Back on the title screen, your hidden Blendling](docs/screenshots/lobby.jpg)<br>Hidden on the floorboards, with good camouflage | ![What the chain sees: an empty house](docs/screenshots/chain-view.jpg)<br>What the chain sees: an empty house |
 | ![Private scan on the house map](docs/screenshots/scan.jpg)<br>A private scan, then two more: counts only you can read | ![The driveway before a look: nobody in sight, and a Look button](docs/screenshots/look.jpg)<br>Seeking: the house is dark until you pay to look into the room you point at (E, 15 seeds) |
 | ![The same view after the look: a Blendling in driveway colours, arms out](docs/screenshots/aim.jpg)<br>The same spot after the look: someone was standing right there, painted like the driveway | ![A hit: the Blendling lights up with its name](docs/screenshots/found.jpg)<br>A hit: the cover is blown, with the hider's name |
-| ![The result card with two finds](docs/screenshots/caught.jpg)<br>The contract's verdict: balls, finds and seeds | ![Climbing a wall](docs/screenshots/climb.jpg)<br>Climb any wall (furniture is scenery) |
+| ![The result card with two finds](docs/screenshots/caught.jpg)<br>The contract's verdict: balls, finds and seeds | ![Climbing a wall](docs/screenshots/climb.jpg)<br>Climb any wall |
 
 On a phone: ![Title on a phone](docs/screenshots/phone-title.jpg) ![Paint dock on a phone](docs/screenshots/phone-dock.jpg)
 

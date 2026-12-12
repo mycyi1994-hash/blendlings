@@ -53,6 +53,10 @@ body,
   height: 100%;
   margin: 0;
 }
+/* the overlays scale with the window (main.tsx sets --ui); the 3D view itself is never zoomed */
+.app > :not(.stage) {
+  zoom: var(--ui, 1);
+}
 body {
   background: #1a1326;
   overflow: hidden;
@@ -421,15 +425,15 @@ kbd.key {
 /* ------------------------------------------------------------------ title screen */
 .title {
   position: absolute;
-  left: max(4vw, 24px);
+  left: max(calc(4vw / var(--ui, 1)), 24px);
   top: 50%;
   transform: translateY(-48%);
-  width: min(480px, calc(100vw - 48px));
+  width: min(480px, calc(calc(100vw / var(--ui, 1)) - 48px));
   z-index: 5;
   color: #fff;
 }
 .logo {
-  font: 800 clamp(58px, 7.5vw, 96px) / 0.95 "Baloo 2", sans-serif;
+  font: 800 clamp(58px, calc(7.5vw / var(--ui, 1)), 96px) / 0.95 "Baloo 2", sans-serif;
   margin: 0;
   letter-spacing: -0.01em;
 }
@@ -815,7 +819,7 @@ kbd.key {
   top: 74px;
   right: 14px;
   bottom: 74px;
-  width: min(340px, calc(100vw - 28px));
+  width: min(340px, calc(calc(100vw / var(--ui, 1)) - 28px));
   z-index: 12;
   overflow-y: auto;
   background: var(--panel);
@@ -1012,7 +1016,7 @@ kbd.key {
   white-space: normal;
   text-align: center;
   width: max-content;
-  max-width: min(500px, 92vw);
+  max-width: min(500px, calc(92vw / var(--ui, 1)));
   border-radius: 16px;
   padding: 9px 16px;
   line-height: 1.4;
@@ -1434,7 +1438,7 @@ kbd.key {
   right: 0;
   bottom: calc(100% + 14px);
   width: 330px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(calc(100vw / var(--ui, 1)) - 32px);
   background: var(--panel-solid);
   border-radius: 18px;
   padding: 12px;
@@ -1692,7 +1696,7 @@ kbd.key {
 }
 .map-sheet {
   width: min(620px, 100%);
-  max-height: calc(100vh - 32px);
+  max-height: calc(calc(100vh / var(--ui, 1)) - 32px);
   overflow-y: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1879,7 +1883,7 @@ kbd.key {
 .splash {
   position: absolute;
   top: 50%;
-  left: max(4vw, 24px);
+  left: max(calc(4vw / var(--ui, 1)), 24px);
   transform: translateY(-50%);
   width: min(400px, calc(100% - 28px));
   text-align: center;
@@ -2033,7 +2037,7 @@ kbd.key {
   padding: 12px 20px;
   font-weight: 700;
   box-shadow: var(--shadow);
-  max-width: calc(100vw - 28px);
+  max-width: calc(calc(100vw / var(--ui, 1)) - 28px);
 }
 .spinner {
   width: 20px;
@@ -2061,7 +2065,7 @@ kbd.key {
   border-radius: 14px;
   padding: 10px 16px;
   font-weight: 700;
-  max-width: calc(100vw - 28px);
+  max-width: calc(calc(100vw / var(--ui, 1)) - 28px);
   cursor: pointer;
   box-shadow: var(--shadow);
   display: flex;
@@ -2075,7 +2079,7 @@ kbd.key {
 /* ------------------------------------------------------------------ help */
 .help {
   width: min(660px, 100%);
-  max-height: calc(100vh - 32px);
+  max-height: calc(calc(100vh / var(--ui, 1)) - 32px);
   overflow-y: auto;
 }
 .help-cards {
@@ -2307,7 +2311,7 @@ a.btn {
   color: #fff;
 }
 .room-map.house {
-  max-height: calc(100vh - 190px);
+  max-height: calc(calc(100vh / var(--ui, 1)) - 190px);
   width: auto;
   max-width: 100%;
   margin: 0 auto;
@@ -2372,7 +2376,7 @@ a.btn {
   text-align: center;
 }
 .w-logo {
-  font: 800 clamp(44px, 9vw, 68px) / 1 "Baloo 2", sans-serif;
+  font: 800 clamp(44px, calc(9vw / var(--ui, 1)), 68px) / 1 "Baloo 2", sans-serif;
   margin: 0;
   color: var(--sun);
   text-shadow: 0 5px 0 rgba(0, 0, 0, 0.28);
@@ -2389,7 +2393,7 @@ a.btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(12px, 5vw, 40px);
+  gap: clamp(12px, calc(5vw / var(--ui, 1)), 40px);
 }
 .w-clock {
   position: relative;
@@ -2424,7 +2428,7 @@ a.btn {
   margin-top: 2px;
 }
 .w-body {
-  width: clamp(110px, 26vw, 170px);
+  width: clamp(110px, calc(26vw / var(--ui, 1)), 170px);
   height: auto;
   -webkit-mask-image: radial-gradient(closest-side, #000 72%, transparent);
   mask-image: radial-gradient(closest-side, #000 72%, transparent);
@@ -3238,7 +3242,7 @@ a.btn {
   align-items: center;
   gap: 6px;
   width: max-content;
-  max-width: min(520px, 92vw);
+  max-width: min(520px, calc(92vw / var(--ui, 1)));
 }
 .notice {
   display: flex;
