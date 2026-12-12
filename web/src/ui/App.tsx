@@ -83,11 +83,7 @@ export default function App() {
   }, [mode, view.ready]);
   /** The link a friend opens to play in this same room (the same contract). */
   const invite = async () => {
-    const q = new URLSearchParams(location.search);
-    const u = new URL(location.origin + location.pathname);
-    u.searchParams.set("live", "");
-    for (const k of ["contract", "block"]) if (q.get(k)) u.searchParams.set(k, q.get(k)!);
-    const url = u.toString().replace("live=", "live");
+    const url = roomLink();
     try {
       if (touch && navigator.share) return void (await navigator.share({ title: "Blendlings", url }));
       await navigator.clipboard.writeText(url);
@@ -990,7 +986,7 @@ export default function App() {
           onClose={() => setDrawer(false)}
         />
       )}
-      {cipher && screen === "lobby" && <div className="cipher-note">{L("What the chain sees: an empty room. Positions, paint, poses, scans and shots are ciphertext; a seeker who pays to look sees only who hides in the area they look into.", "체인이 보는 화면: 빈 방이에요. 위치, 색칠, 포즈, 스캔, 쏜 볼은 모두 암호문이고, 돈을 내고 들여다본 술래도 그 구역에 숨은 사람만 볼 수 있어요.")}</div>}
+      {cipher && screen === "lobby" && <div className="cipher-note">{L("What the chain sees: an empty room. Positions, paint, poses, scans and shots are ciphertext; a seeker who pays to look sees only who hides in the area they look into.", "체인이 보는 화면: 빈 방이에요. 위치, 색칠, 포즈, 스캔, 쏜 볼은 모두 암호문이고, 씨앗을 내고 들여다본 술래도 그 구역에 숨은 사람만 볼 수 있어요.")}</div>}
 
       {/* ---------------- system layers */}
       {busy && <BusyPill label={busy.label} />}
@@ -1091,7 +1087,7 @@ function Title(props: {
               <p className="muted">
                 {L(
                   <>
-                    No contract yet. <a href={`${import.meta.env.BASE_URL}deploy.html`}>Deploy one with your wallet</a> or play Practice.
+                    No contract yet. <a href={`${import.meta.env.BASE_URL}deploy.html`}>Deploy one with your wallet</a> or play the bot match.
                   </>,
                   <>
                     아직 컨트랙트가 없어요. <a href={`${import.meta.env.BASE_URL}deploy.html`}>내 지갑으로 배포</a>하거나 봇전으로 플레이하세요.
@@ -1167,7 +1163,7 @@ function Title(props: {
               <p className="solo-hint">
                 {L("You can't seek yourself. Hide here, then seek from a second wallet in another browser, or", "자기 자신은 찾을 수 없어요. 여기서 숨은 뒤 다른 브라우저의 두 번째 지갑으로 찾거나,")}{" "}
                 <button className="link-btn" onClick={() => props.setMode("practice")}>
-                  {L("play Practice", "봇전으로 플레이하세요")}
+                  {L("play the bot match", "봇전으로 플레이하세요")}
                 </button>
               </p>
             )}
@@ -1212,6 +1208,41 @@ function Title(props: {
 
 /** One button per wallet the browser has, so players with several extensions pick theirs. The list fills in live:
  *  on this heavy page a wallet's script can load a few seconds after the game. */
+/** The link to this room in Online mode: this page with ?live, keeping a contract given in the address. */
+function roomLink(): string {
+  const q = new URLSearchParams(location.search);
+  const u = new URL(location.origin + location.pathname);
+  u.searchParams.set("live", "");
+  for (const k of ["contract", "block"]) if (q.get(k)) u.searchParams.set(k, q.get(k)!);
+  return u.toString().replace("live=", "live");
+}
+
+/** A phone browser has no wallet extension: the way in is the browser inside a wallet app. */
+function PhoneWallet() {
+  const [copied, setCopied] = useState(false);
+  const url = roomLink();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      window.prompt(L("Copy this link and open it in your wallet app's browser", "이 링크를 복사해서 지갑 앱의 브라우저에서 여세요"), url);
+    }
+  };
+  return (
+    <div className="wallets">
+      <p className="muted">{L("A phone browser has no wallet. Open this page in the browser inside your wallet app (MetaMask, OKX Wallet), or play the bot match.", "폰 브라우저에는 지갑이 없어요. 지갑 앱(MetaMask, OKX Wallet) 안에 있는 브라우저로 이 페이지를 열거나, 봇전으로 플레이하세요.")}</p>
+      <a className="btn big ghost wallet" href={`https://metamask.app.link/dapp/${url.replace(/^https?:\/\//, "")}`}>
+        <Icon name="wallet" /> {L("Open in the MetaMask app", "MetaMask 앱에서 열기")}
+      </a>
+      <button className="btn ghost wallet" onClick={copy}>
+        <Icon name={copied ? "check" : "chain"} /> {copied ? L("Link copied", "링크를 복사했어요") : L("Copy this page's link", "이 페이지 링크 복사")}
+      </button>
+    </div>
+  );
+}
+
 function WalletPicker({ busy, onPick }: { busy: boolean; onPick: (w: Wallet) => void }) {
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [waited, setWaited] = useState(false);
@@ -1223,8 +1254,11 @@ function WalletPicker({ busy, onPick }: { busy: boolean; onPick: (w: Wallet) => 
       clearTimeout(t);
     };
   }, []);
-  if (!wallets.length)
-    return <p className="muted">{waited ? L("No browser wallet found. Install OKX Wallet, MetaMask or Rabby, or play Practice.", "브라우저 지갑을 찾지 못했어요. OKX Wallet, MetaMask, Rabby 중 하나를 설치하거나 봇전으로 플레이하세요.") : L("Looking for your wallets…", "지갑을 찾는 중…")}</p>;
+  if (!wallets.length) {
+    if (!waited) return <p className="muted">{L("Looking for your wallets…", "지갑을 찾는 중…")}</p>;
+    if (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches) return <PhoneWallet />;
+    return <p className="muted">{L("No browser wallet found. Install OKX Wallet, MetaMask or Rabby, or play the bot match.", "브라우저 지갑을 찾지 못했어요. OKX Wallet, MetaMask, Rabby 중 하나를 설치하거나 봇전으로 플레이하세요.")}</p>;
+  }
   return (
     <div className="wallets">
       <p className="muted small">{wallets.length > 1 ? L("Pick the wallet you use:", "쓰는 지갑을 고르세요:") : L("Wallet found:", "찾은 지갑:")}</p>
@@ -1511,40 +1545,71 @@ function Help({ onClose }: { onClose: () => void }) {
         </div>
         <div className="help-cards">
           <div>
-            <img src={img("pose-stand.png")} alt="" />
-            <b>{L("Walk in", "걸어 들어가기")}</b>
-            <p>
-              <Key k="W" />
-              <Key k="A" />
-              <Key k="S" />
-              <Key k="D" /> {L("and the mouse.", "와 마우스.")} <Key k="V" /> {L("first / third person.", "1인칭 / 3인칭.")}
-            </p>
+            <h4>
+              <img src={img("pose-stand.png")} alt="" /> {L("Move", "움직이기")}
+            </h4>
+            {touchHelp ? (
+              <ul>
+                <li>{L("Walk with the stick, drag the screen to look around.", "스틱으로 걷고, 화면을 끌어서 둘러봐요.")}</li>
+                <li>{L("The arrow button jumps. Hold it at a wall to climb.", "화살표 버튼은 점프예요. 벽 앞에서 누르고 있으면 벽을 타요.")}</li>
+                <li>{L("The camera button switches first and third person.", "카메라 버튼으로 1인칭과 3인칭을 바꿔요.")}</li>
+              </ul>
+            ) : (
+              <ul>
+                <li>
+                  <Key k="W" />
+                  <Key k="A" />
+                  <Key k="S" />
+                  <Key k="D" /> {L("to walk, the mouse to look around.", "로 걷고, 마우스로 둘러봐요.")}
+                </li>
+                <li>
+                  <Key k="Space" /> {L("jumps. Hold it at a wall to climb.", "는 점프예요. 벽 앞에서 누르고 있으면 벽을 타요.")}
+                </li>
+                <li>
+                  <Key k="V" /> {L("switches first and third person.", "로 1인칭과 3인칭을 바꿔요.")}
+                </li>
+              </ul>
+            )}
           </div>
           <div>
-            <BodyDiagram look={demo} size={50} />
-            <b>{L("Hide anywhere", "어디든 숨기")}</b>
-            <p>
-              {L(
-                <>
-                  Stop on any floor, rug, mat or lawn and press <Key k="E" />. Give each part a base coat, then take the brush, the bucket or the spray and paint what is behind you onto your body. Turn, pose, shrink.
-                </>,
-                <>
-                  바닥, 러그, 매트, 잔디 어디든 멈춰서 <Key k="E" />를 누르세요. 부위마다 밑칠을 하고, 붓·페인트통·스프레이로 뒤에 보이는 배경을 몸에 그려 넣으세요. 돌고, 포즈를 잡고, 작아지세요.
-                </>,
-              )}
-            </p>
+            <h4>
+              <BodyDiagram look={demo} size={34} /> {L("Hide", "숨기")}
+            </h4>
+            <ul>
+              <li>
+                {touchHelp ? (
+                  L("Stop on any floor, rug or lawn and tap the button at the bottom.", "바닥, 러그, 잔디 어디든 멈춰서 아래 버튼을 눌러요.")
+                ) : (
+                  L(
+                    <>
+                      Stop on any floor, rug or lawn and press <Key k="E" />.
+                    </>,
+                    <>
+                      바닥, 러그, 잔디 어디든 멈춰서 <Key k="E" />를 눌러요.
+                    </>,
+                  )
+                )}
+              </li>
+              <li>{L("Give each part a base coat, then draw what is behind you with the brush, bucket or spray.", "부위마다 밑칠을 하고, 붓·페인트통·스프레이로 뒤에 보이는 배경을 몸에 그려요.")}</li>
+              <li>{L("Turn, strike a pose, shrink.", "돌고, 포즈를 잡고, 작아질 수 있어요.")}</li>
+            </ul>
           </div>
           <div>
-            <img src={img("pose-crouch.png")} alt="" />
-            <b>{L("Seek", "찾기")}</b>
-            <p>{L(`The house is dark until you pay to look into a room (${touchHelp ? "the Look button" : "E"}, ${SEEK_COST} seeds; up to ${MAX_LOOKS} rooms at once on the map): whoever hides there shows up, painted like the room. Five paint balls. Hit one and they are found. A near miss still splashes a sloppy painter.`, `돈을 내고 방을 들여다보기 전에는 집 안에 아무도 안 보여요 (${touchHelp ? "들여다보기 버튼" : "E 키"}, 씨앗 ${SEEK_COST}개. 지도에서는 한 번에 ${MAX_LOOKS}곳까지). 거기 숨은 사람이 방처럼 칠한 모습으로 나타나요. 페인트 볼은 다섯 개. 맞히면 찾은 거예요. 엉성하게 칠한 사람은 근처에만 떨어져도 맞아요.`)}</p>
+            <h4>
+              <img src={img("pose-crouch.png")} alt="" /> {L("Seek", "찾기")}
+            </h4>
+            <ul>
+              <li>{L(`Look into a room (${touchHelp ? "the Look button" : "E"}, ${SEEK_COST} seeds) and whoever hides there shows up. The map opens up to ${MAX_LOOKS} rooms at once.`, `방을 들여다보면(${touchHelp ? "들여다보기 버튼" : "E 키"}, 씨앗 ${SEEK_COST}개) 거기 숨은 사람이 나타나요. 지도에서는 한 번에 ${MAX_LOOKS}곳까지 열어요.`)}</li>
+              <li>{L("Five paint balls. Hit someone and they are found.", "페인트 볼은 다섯 개. 맞히면 찾은 거예요.")}</li>
+              <li>{L("A sloppy painter is caught by a near miss too.", "엉성하게 칠한 사람은 근처에만 떨어져도 맞아요.")}</li>
+            </ul>
           </div>
         </div>
         <p className="muted small">
           <Icon name="lock" size={14} />{" "}
           {L(
             "Positions, paint, poses, scans and shots are encrypted in your browser. The contract judges ciphertexts with Zama FHEVM: the chain and everyone watching it see nothing. A seeker who pays to look into a room gets only the hiders of that room decrypted, for their eyes only, and only a catch is revealed to all, with a proof.",
-            "위치, 색칠, 포즈, 스캔, 쏜 볼은 브라우저에서 암호화돼요. 컨트랙트는 Zama FHEVM으로 암호문 그대로 판정해서, 체인과 체인을 지켜보는 누구도 아무것도 못 봐요. 돈을 내고 방을 들여다본 술래만 그 방에 숨은 사람을 자기 눈으로만 볼 수 있고, 잡힌 경우에만 증명과 함께 모두에게 공개돼요.",
+            "위치, 색칠, 포즈, 스캔, 쏜 볼은 브라우저에서 암호화돼요. 컨트랙트는 Zama FHEVM으로 암호문 그대로 판정해서, 체인과 체인을 지켜보는 누구도 아무것도 못 봐요. 씨앗을 내고 방을 들여다본 술래만 그 방에 숨은 사람을 자기 눈으로만 볼 수 있고, 잡힌 경우에만 증명과 함께 모두에게 공개돼요.",
           )}
         </p>
         <p className="muted small">{L("Not audited, endorsed or operated by Zama. Use at your own risk.", "Zama가 감사, 보증, 운영하지 않아요. 사용에 따른 책임은 본인에게 있어요.")}</p>

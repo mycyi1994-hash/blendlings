@@ -68,15 +68,15 @@ export class LiveGame {
     const at = await this.game.getAddress();
     const where = `${at.slice(0, 6)}…${at.slice(-4)}`;
     if ((await this.provider.getCode(at)) === "0x")
-      throw new Error(`There is no contract at ${where} on Sepolia. Check the link, deploy one from the deploy page, or play Practice.`);
+      throw new Error(`There is no contract at ${where} on Sepolia. Check the link, deploy one from the deploy page, or play the bot match.`);
     const table = await this.game.REGION_TABLE().catch(() => null);
-    if (table === null) throw new Error(`${where} is not a Blendlings contract. Check the link, deploy one from the deploy page, or play Practice.`);
+    if (table === null) throw new Error(`${where} is not a Blendlings contract. Check the link, deploy one from the deploy page, or play the bot match.`);
     if (String(table).toLowerCase() !== "0x" + regionTable())
-      throw new Error("This contract was built for another version of the map. Deploy a fresh one from the deploy page, or play Practice.");
+      throw new Error("This contract was built for another version of the map. Deploy a fresh one from the deploy page, or play the bot match.");
     // same map, older rules: a contract from before seekers could look into the room has no hide counter
     // (or from before one look could open several rooms: no MAX_LOOKS)
     if ((await this.game.hides().catch(() => null)) === null || (await this.game.MAX_LOOKS().catch(() => null)) === null)
-      throw new Error("This contract is an older version of the game. Deploy a fresh one from the deploy page, or play Practice.");
+      throw new Error("This contract is an older version of the game. Deploy a fresh one from the deploy page, or play the bot match.");
   }
 
   async load(): Promise<LiveState> {
