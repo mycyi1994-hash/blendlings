@@ -5,6 +5,19 @@
 **A 3D paint-yourself hide-and-seek where your hiding place is encrypted onchain, and a seeker sees only the room they
 pay to look into.**
 
+**In 30 seconds**
+
+- **Hide.** Stop anywhere in a 3D house, paint your own body to match the floor and the wall behind you, and hide.
+  Your spot, your paint and your pose go onchain as ciphertext.
+- **Seek.** The house looks empty. Pay 15 seeds (to the hiders) to look into a room, and the contract decrypts, for you
+  alone, only who stands in it. Spot them with your own eyes; you have five paint balls.
+- **Settle.** The contract tests the encrypted balls against every encrypted catch box. The only thing ever made
+  public is who was caught, with a KMS decryption proof that anyone can check.
+- **Why FHE.** Make the state public and the game is over before it starts. No server holds the positions: the
+  contract sells sight one room at a time.
+- **Try it.** [Live demo](https://web-brown-pi-3qwqk5kg78.vercel.app/): the **Bots** tab plays at once with no wallet;
+  **Online · Sepolia** plays the contract below ([a full round in about 10 minutes](#judge-a-full-round-on-sepolia-about-10-minutes)).
+
 You walk into a house and its garden as a Blendling, a chubby, smooth, faceless little mannequin, in first or third
 person. You have 120 seconds to stop wherever you like (a rug, the kitchen floor, the lawn, the garden path), press **E**,
 strike a pose, turn, shrink if you like, and paint yourself to vanish: a base coat per body part, then a brush,
@@ -189,14 +202,71 @@ is anyone in another area: each takes another look.
 
 ## Judging criteria, and where to check them
 
-| Criterion | Evidence |
-|---|---|
-| Gameplay and UX | A full-screen game: title screen over the live 3D house, first or third person, hide wherever you stand with one key (no object to pick), a paint dock where you click your own body to pick a part and mix its base coat by eye against the floor and the backdrop, a free-hand brush that paints straight onto the 3D body (brush, paint bucket, spray and line tools, three sizes, eraser, undo), turning, a Mini size, six pose cards; seekers open the house room by room (E: pay, and whoever hides in that area appears in their paint), then shoot what they spot with a crosshair, hits light up with the hider's name, a top-down map to scan two areas privately, a result card with every find. A bot match (the first tab) with bots that also scan; no wallet needed; touch controls on phones. Sepolia plays the house, its basement and its garden (14 areas, 74 floor regions); practice adds the neighbours' bungalow and pool, a street with an underpass and a park with a corner shop (about 100 × 95 m, 22 areas, 143 regions). Furniture is scenery only; climb any wall. A waiting room shows the players while the map loads and opens the round as soon as it is ready. Online, a wallet with no Sepolia ETH is told so in the lobby, with its address to copy and two faucets, before any transaction can fail; the note leaves by itself when the ETH arrives. The Online lobby also says whether the Zama relayer is answering, so nobody starts a move that would only wait |
-| Confidentiality design | The table above. "Show what the chain sees" (room panel) turns the room into what an observer gets. Sight is something the contract computes and sells room by room: `lookIn(encrypted area)` pays the hiders and writes, with `FHE.select`, only the hiders of that area into a view that this seeker alone may decrypt; a paying seeker never holds a handle to the rest of the house. Make the state public and nobody needs to pay, or to look |
-| Fairness | **No chance involved:** there are no dice, draws or shuffles, so there is no randomness to trust. Every outcome follows from what the players chose (position, paint, pose, shots). Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public map data, so nobody can claim a better paint job than they have. The hit a seeker sees on screen is a preview by the same public rules; the contract's verdict on the encrypted shots is what moves seeds. Five balls per paid look, enforced onchain. A position outside the region it claims gets the whole map as its catch box, so lying about where you stand only gets you caught. Boxes are on the floor plan, so no hiding place is out of a ball's reach; tests check that every walkable point has a region under it and every region can be stood on |
-| Functionality | Real rounds are on the contract above: `web/scripts/sepolia-round.ts` drives the website's own Sepolia class and the Zama SDK with ten test wallets (hide, scan, look into one room and into three at once, hits and misses, public decrypt, settle, slip away), checking every private read against what was hidden. Its run on 2026-12-12 left 33 transactions there (`Joined` 10, `Hid` 7, `Looked` 5, `Sought` 4, `SeekResolved` 4, `Caught` 2, `Scanned` 2, `SlippedAway` 1) and four hiders in the room; its `keep` command tops the room up to three hiders whenever visitors have caught them, leaving two places free. The deploy page (`/deploy.html`) deploys the contract from your wallet and hands the game its address. `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide with a skin, look into the wrong area and see nothing, look into the right one, 5-shot seek, public decrypt, settle) |
-| Code quality | 34 contract tests on the FHEVM mock including per-part camouflage parity, box catches at the exact edge, a claimed region you are not in, a look that shows one area and leaves the rest dark, who can and cannot decrypt a hider before and after a look, look tickets, the sealed skin, HCU budgets, the scanner, the 7-bit region lookup and the minimum hiding time; 4 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) against the mock: full rounds (hide with brush paint, look into the wrong area and the right one, decrypt the hider as the seeker, shoot, settle, reveal), the map check, and the public history kept between visits (a second visit reads only the new blocks and decrypts nothing again; a node that refuses a long log range is asked for halves, then a backup node); 14 rule tests; 3 tests of the sealed skin; 17 level tests for the Sepolia map and the practice map (map–contract parity, every area walkable from the spawn, stairs and underground included, a region under every walkable point, every region standable, paint quality matters to the bots); checks of the backup order across public Sepolia nodes, of the relayer status line, and of what an anonymous error report may carry; typed frontend, one file per screen. CI (`.github/workflows/ci.yml`) runs all of it, the type check and the build on every push |
-| Demo quality | The 3-minute video in the table at the top |
+### Gameplay and UX
+
+- **Two skills, one per role.** Hiders paint (a base coat per body part judged onchain, then a brush, bucket, spray
+  and line straight on the 3D body that only fools the eye); seekers choose which rooms to pay for, then have to
+  actually spot a painted body against a busy room, with five balls.
+- **Hide wherever you stand.** One key, no hiding spots to find, no object to pick; furniture is scenery.
+- **Readable at a glance.** A live meter (Sloppy, Good, Perfect) and the catch distance while you paint; three steps
+  at the top left on your first round; a result card with every find and **Seek again**.
+- **No wallet needed to try it.** The **Bots** tab plays the same rules against bots that also scan, on a bigger
+  map (house, neighbours, street and park).
+- **Plays on a phone.** Joystick, touch buttons, a paint dock that folds away. English and Korean.
+- **Online, nothing fails silently.** A wallet with no Sepolia ETH is told so before any transaction, with two
+  faucets; the lobby says whether the Zama relayer is answering; the timer pauses while the chain works.
+
+### Confidentiality design ("Would the game break if the state were public?")
+
+- **Yes, at once.** A public position is a found hider. See [What stays secret](#what-stays-secret).
+- **Sight is computed and sold by the contract.** `lookIn(encrypted area)` pays the hiders and writes, with
+  `FHE.select`, only the hiders of that area into a copy that this seeker alone may decrypt. A seeker never holds a
+  handle to the rest of the house, and the chain never learns which room was looked into.
+- **Scoring is blind.** Camouflage (paint vs floor and backdrop), the catch box, the hits and the scan counts are all
+  computed on ciphertext.
+- **One public bit per hider.** Only the caught-mask is decrypted for everyone; a hider who slips away is never
+  revealed.
+- **See it yourself.** *Show what the chain sees* in the room panel turns the house into what an observer gets.
+
+### Fairness ("Is randomness generated onchain, and can players verify the outcome?")
+
+- **Randomness: none, on purpose.** There are no dice, draws or shuffles, so there is no seed to trust or bias. Every
+  outcome follows from what the players chose: where to stand, how to paint, where to throw.
+- **Every outcome is verifiable.** A catch settles only through `FHE.checkSignatures` on the KMS proof; a forged
+  result reverts (tested). Anyone can settle a seek, and every step is an event on Etherscan.
+- **Nobody can claim better paint than they have.** Camouflage is computed onchain from the public map table.
+- **Lying about your spot backfires.** A position outside the region it claims gets the whole map as its catch box.
+- **Nowhere a ball can't reach.** Boxes are on the floor plan; tests check that every walkable point has a region
+  under it and every region can be stood on.
+- **The screen is a preview, the contract is the referee.** Seeds move only on its verdict. Five balls per paid look,
+  enforced onchain.
+
+### Functionality ("Can a full round be played and verified?")
+
+- **Real rounds on Sepolia.** `web/scripts/sepolia-round.ts` drives the website's own Sepolia class and the Zama SDK
+  with ten test wallets: hide, scan, look into one room and into three at once, hits and misses, public decrypt,
+  settle, slip away, checking every private read against what was hidden. Its run on 2026-12-12 left 33 transactions
+  (`Joined` 10, `Hid` 7, `Looked` 5, `Sought` 4, `SeekResolved` 4, `Caught` 2, `Scanned` 2, `SlippedAway` 1).
+- **A room with people in it.** Test wallets hide in the room, so a judge with one wallet can usually seek straight
+  away; the title screen and the room panel show who hides before you connect.
+- **Source verified** (exact match) on Etherscan, Sourcify and Blockscout; `/deploy.html` deploys it from your wallet.
+- `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia from the command line.
+
+### Code quality
+
+- **38 contract tests on the FHEVM mock.** 34 on the rules (camouflage parity per part, catches at the exact edge, a
+  claimed region you are not in, who can and cannot decrypt a hider before and after a look, look tickets, the sealed
+  skin, the scanner, the 7-bit region lookup, the minimum hiding time, a forged proof, HCU budgets for a full room)
+  and 4 that drive the website's own Sepolia class (`web/src/chain/live.ts`) through whole rounds and the kept history.
+- **Website checks.** 14 rule tests, 3 for the sealed skin, 17 level tests (the map matches the contract's table,
+  every area is walkable, every region standable, paint quality matters), plus the backup node order, the relayer
+  status and what an error report may carry.
+- **CI** runs all of it, the type check and the build on every push. Typed frontend, one file per screen.
+- **Limits written down.** See [Threat model and limits](#threat-model-and-limits).
+
+### Demo quality
+
+The 3-minute video in the table at the top.
 
 ## Architecture
 

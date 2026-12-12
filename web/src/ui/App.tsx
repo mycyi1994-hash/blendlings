@@ -976,6 +976,7 @@ export default function App() {
       {screen === "lobby" && drawer && (
         <Drawer
           view={view}
+          early={needsWallet ? peek : null}
           cipher={cipher}
           setCipher={setCipher}
           onClose={() => setDrawer(false)}
