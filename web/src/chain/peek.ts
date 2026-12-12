@@ -3,6 +3,7 @@
 // read: addresses and bounties.
 import { Contract, ZeroAddress } from "ethers";
 import abi from "./abi.json" with { type: "json" };
+import { isHouse } from "./live.ts";
 import { readSepolia } from "./rpc.ts";
 
 export type Peek = { owner: string; name: string; bounty: number }[];
@@ -12,7 +13,7 @@ export async function peekRoom(contract: string): Promise<Peek> {
   const out: Peek = [];
   for (let i = 0; i < raw.owners.length; i++) {
     const owner = String(raw.owners[i]);
-    if (owner !== ZeroAddress) out.push({ owner, name: `${owner.slice(0, 6)}…${owner.slice(-4)}`, bounty: Number(raw.bounties[i]) });
+    if (owner !== ZeroAddress) out.push({ owner, name: isHouse(owner) ? "The house" : `${owner.slice(0, 6)}…${owner.slice(-4)}`, bounty: Number(raw.bounties[i]) });
   }
   return out;
 }

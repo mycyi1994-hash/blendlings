@@ -1,7 +1,9 @@
 // The deploy page: puts Blendlings on Sepolia from the player's own wallet, then hands the address to the game.
 import { BrowserProvider, Contract, ContractFactory, formatEther, isAddress, type Signer } from "ethers";
-import abi from "./chain/abi.json" with { type: "json" };
-import code from "./chain/bytecode.json" with { type: "json" };
+import multiAbi from "./chain/abi.json" with { type: "json" };
+import multiCode from "./chain/bytecode.json" with { type: "json" };
+import soloAbi from "./chain/solo-abi.json" with { type: "json" };
+import soloCode from "./chain/solo-bytecode.json" with { type: "json" };
 import { saveContract } from "./chain/browser.ts";
 import { askWallets, rememberWallet, switchToSepolia, watchWallets, type Wallet } from "./chain/wallets.ts";
 
@@ -18,6 +20,13 @@ const errText = (e: any) => {
   if (/insufficient funds/i.test(m)) return "Not enough Sepolia ETH in this account.";
   return m.length > 220 ? m.slice(0, 220) + "…" : m;
 };
+
+// Two rooms: Blendlings (online, players against each other) and BlendlingsSolo (the house hides too). ?solo picks
+// the solo one first.
+const radios = () => [...document.querySelectorAll<HTMLInputElement>('input[name="room"]')];
+if (new URLSearchParams(location.search).has("solo")) radios().forEach((r) => (r.checked = r.value === "solo"));
+const isSolo = () => radios().some((r) => r.checked && r.value === "solo");
+const room = () => (isSolo() ? { abi: soloAbi, code: soloCode, name: "BlendlingsSolo" } : { abi: multiAbi, code: multiCode, name: "Blendlings" });
 
 let signer: Signer | null = null;
 let provider: BrowserProvider | null = null;
@@ -51,21 +60,28 @@ async function connect(w: Wallet) {
 
 /** Confirms that an address holds this game's contract before the game uses it. */
 async function check(address: string) {
-  const c = new Contract(address, abi, provider!);
+  const c = new Contract(address, soloAbi, provider!);
   // hides(): the counter the current rules added, so an older deployment is told apart
   const ok = await Promise.all([c.REGIONS(), c.REGION_TABLE(), c.hides()]).then(
     ([regions, table]) => Number(regions) === 128 && (table as string).length === 2 + 128 * 16,
     () => false,
   );
   if (!ok) throw new Error("That address is not a Blendlings contract (or an older version of it).");
+  // only the solo room has the house's spots
+  const solo = await c.SPOT_TABLE().then(
+    () => true,
+    () => false,
+  );
+  if (solo !== isSolo()) throw new Error(solo ? "That is a solo room. Pick Solo room above and try again." : "That is an online room, not a solo one. Pick Online room above and try again.");
 }
 
 function done(address: string, block: number) {
-  saveContract(address, block);
+  const solo = isSolo();
+  saveContract(address, block, solo);
   $("addr").textContent = address;
   $("block").textContent = String(block);
-  ($("share") as HTMLInputElement).value = `VITE_CONTRACT_ADDRESS=${address}\nVITE_DEPLOY_BLOCK=${block}`.replace("\n", "  ");
-  ($("play") as HTMLAnchorElement).href = `./?live&contract=${address}&block=${block}`;
+  ($("share") as HTMLInputElement).value = solo ? `VITE_SOLO_ADDRESS=${address}  VITE_SOLO_BLOCK=${block}` : `VITE_CONTRACT_ADDRESS=${address}  VITE_DEPLOY_BLOCK=${block}`;
+  ($("play") as HTMLAnchorElement).href = `./?live${solo ? "&solo" : ""}&contract=${address}&block=${block}`;
   $("step2").classList.add("done");
   $("step3").classList.remove("off");
   $("step3").scrollIntoView({ behavior: "smooth" });
@@ -76,7 +92,8 @@ async function deploy() {
   const btn = $("deploy") as HTMLButtonElement;
   btn.disabled = true;
   try {
-    const factory = new ContractFactory(abi, code.bytecode, signer);
+    const r = room();
+    const factory = new ContractFactory(r.abi, r.code.bytecode, signer);
     say("s2", "Estimating the cost…");
     const tx = await factory.getDeployTransaction();
     const gas = await provider.estimateGas({ ...tx, from: await signer.getAddress() });
@@ -89,7 +106,7 @@ async function deploy() {
     const receipt = await sent.wait();
     const address = await contract.getAddress();
     await check(address);
-    say("s2", `Deployed at ${address}.`, "ok");
+    say("s2", `${r.name} deployed at ${address}.`, "ok");
     const link = document.createElement("a");
     link.href = `https://sepolia.etherscan.io/address/${address}`;
     link.target = "_blank";

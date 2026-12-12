@@ -10,8 +10,9 @@ export function roomLink(): string {
   const q = new URLSearchParams(location.search);
   const u = new URL(location.origin + location.pathname);
   u.searchParams.set("live", "");
+  if (q.has("solo")) u.searchParams.set("solo", "");
   for (const k of ["contract", "block"]) if (q.get(k)) u.searchParams.set(k, q.get(k)!);
-  return u.toString().replace("live=", "live");
+  return u.toString().replace("live=", "live").replace("solo=", "solo");
 }
 
 /** A phone browser has no wallet extension: the way in is the browser inside a wallet app. */

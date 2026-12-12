@@ -49,6 +49,8 @@
       .wallet-list img { width: 24px; height: 24px; border-radius: 6px; }
       details { margin-top: 10px; }
       summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+      .rooms { display: grid; gap: 8px; margin: 0 0 12px; font-size: 14px; }
+      .rooms label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
     </style>
   </head>
   <body>
@@ -71,6 +73,10 @@
       <section class="card off" id="step2">
         <h2><span class="num">2</span> Deploy the contract</h2>
         <p class="note">One transaction. MetaMask shows the gas; it is test ETH with no value.</p>
+        <div class="rooms" role="radiogroup" aria-label="Which room">
+          <label><input type="radio" name="room" value="multi" checked /> <b>Online room</b> (Blendlings): players hide and seek each other</label>
+          <label><input type="radio" name="room" value="solo" /> <b>Solo room</b> (BlendlingsSolo): the same game, plus a house that hides at a spot drawn with onchain randomness</label>
+        </div>
         <button id="deploy">Deploy</button>
         <div class="status" id="s2"></div>
         <details>
@@ -89,7 +95,7 @@
           <dt>Block</dt><dd id="block">–</dd>
         </dl>
         <a class="big" id="play" href="./">Open the game on Sepolia</a>
-        <p class="note">Send these two lines to whoever builds the public site (they go into <code>VITE_CONTRACT_ADDRESS</code> and <code>VITE_DEPLOY_BLOCK</code>):</p>
+        <p class="note" id="share-note">Send these two lines to whoever builds the public site (they go into <code>VITE_CONTRACT_ADDRESS</code> and <code>VITE_DEPLOY_BLOCK</code>; for a solo room, <code>VITE_SOLO_ADDRESS</code> and <code>VITE_SOLO_BLOCK</code>):</p>
         <div class="copy">
           <input id="share" readonly />
           <button id="copy">Copy</button>

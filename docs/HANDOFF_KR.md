@@ -84,10 +84,24 @@
 - 컨트랙트 쪽의 `@zama-fhe/relayer-sdk`는 지우면 안 돼요. `@fhevm/mock-utils`가 요구하는 패키지예요(브라우저는 새 `@zama-fhe/sdk`를 써요).
 - 컨트랙트 소스나 컴파일 설정을 바꾸면 바이트코드가 달라져서 다시 배포하고 다시 검증해야 해요. 마감 전에는 건드리지 않아요.
 
+## 4-1. 혼자 모드 (2026-12-12에 넣은 것)
+
+- **새 컨트랙트 `contracts/contracts/BlendlingsSolo.sol`**: `Blendlings.sol`을 그대로 복사하고 `houseHide()` 하나를 더했어요. 기존 컨트랙트(`0x0fd4…8984`)는 건드리지 않았어요.
+  - `houseHide()`: 참가한 사람이면 누구나 무료로 불러요. 컨트랙트가 `FHE.randEuint8(128)`로 `SPOT_TABLE`의 128자리 중 하나를 뽑고, 암호문 그대로 표에서 꺼내요. 부른 사람, 배포한 사람, 체인을 읽는 누구도 자리를 몰라요. 집은 그 바닥에 맞게 완벽하게 칠하고 빠져나가지 않아요. 한 번에 최대 3명(`MAX_HOUSE`).
+  - 자리 주인 주소는 `HOUSE = 0x…484F555345`. 사이트는 "The house"로 보여 줘요.
+  - 128자리는 `web/src/game/spots.ts`가 만들어요. 걸어서 갈 수 있고 둘레 0.3 m가 비어 있는 바닥 칸만 고르고, 14개 구역에 넓이대로 나눠요. `web/scripts/sync-contract.py`가 두 컨트랙트의 표를 같이 맞춰요.
+- **사이트**: 위쪽 탭이 봇전 · 온라인 · 혼자 세 개예요. 혼자 탭은 `?live&solo`이고, 컨트랙트 주소는 `VITE_SOLO_ADDRESS`/`VITE_SOLO_BLOCK`(없으면 `?contract=` 링크나 이 브라우저가 배포한 주소). 숨기 버튼 자리에 "집이 숨기" 버튼이 있어요.
+- **배포 페이지**: `deploy.html?solo` 또는 2단계에서 "Solo room"을 고르면 `BlendlingsSolo`를 배포해요.
+- **검증용 입력**: `contracts/verify-standard-input-solo.json`(배포 페이지의 바이트코드와 똑같이 나오는 것을 확인했어요).
+- **시험**: 컨트랙트 47개(Blendlings 34, Solo 8, 사이트 클래스 5) 통과. `houseHide` 1회 8.7M HCU(한도 20M), 가스 약 430만.
+- **아직 안 된 것**: Sepolia 배포(사용자가 직접), `.env.production`에 주소 넣기, 소스 검증, 실제 지갑으로 한 판.
+
 ## 5. 남은 일
 
 ### 사용자가 직접
 
+0. **혼자 방 배포**: 사이트의 `/deploy.html?solo`에서 지갑으로 배포 → 나오는 두 줄(`VITE_SOLO_ADDRESS`, `VITE_SOLO_BLOCK`)을 Claude에게 전달. Claude가 `web/.env.production`과 README에 넣고, 사용자 승인 뒤 커밋·push.
+   소스 검증은 Sourcify에 `contracts/verify-standard-input-solo.json`을 올려요(기존 컨트랙트와 같은 방법).
 1. **3분 영상**: 본인 목소리로(AI 음성·영상은 심사에서 빠져요). X, YouTube, Loom 중 한 곳에. 대본은 `docs/DEMO_SCRIPT.md`.
 2. **X 글**: `@zama` 태그와 `#ZamaDeveloperProgram`. 초안은 `docs/SUBMISSION_FORM_KR.md`.
 3. **폼 제출**(한 번만). 칸별 답은 `docs/SUBMISSION_FORM_KR.md`.

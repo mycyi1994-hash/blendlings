@@ -25,10 +25,10 @@
 3D hide-and-seek where you paint yourself to vanish. Your spot and paint stay encrypted onchain; a seeker pays to look into one room at a time.
 ```
 
-길게 들어가면 (378자):
+길게 들어가면 (426자):
 
 ```
-A 3D paint-yourself hide-and-seek on Sepolia. Where you stand, your paint and your pose are stored as ciphertext. A seeker pays the hiders to look into one room: the contract fills in, under FHE, only the hiders standing there, for that seeker's eyes only, then judges five encrypted paint balls blind. Only a catch is made public, with a KMS proof. A bot match needs no wallet.
+A 3D paint-yourself hide-and-seek on Sepolia. Where you stand, your paint and your pose are stored as ciphertext. A seeker pays the hiders to look into one room: the contract fills in, under FHE, only the hiders standing there, for that seeker's eyes only, then judges five encrypted paint balls blind. Only a catch is made public, with a KMS proof. Solo: the contract hides itself at a spot drawn with onchain FHE randomness.
 ```
 
 ## X 게시물
@@ -73,7 +73,7 @@ What worked well: the Hardhat template with the FHEVM mock let us test whole rou
 
 What was confusing: the program page links the new Zama SDK (@zama-fhe/sdk), while the Hardhat template still depends on @zama-fhe/relayer-sdk, which npm marks as deprecated. We moved the browser to the new SDK two days before the deadline. Its README covers tokens only; for a custom game contract we had to read the type definitions to find sdk.encrypt, sdk.permits.grantPermit and sdk.decryption.decryptValues. A short "custom contract" guide would have saved hours.
 
-What we missed: (1) Making an input proof takes about 7.5 seconds in the browser on one thread, and threads need cross-origin isolation headers that we did not dare to enable next to wallet extensions; a tested header recipe would help. (2) With Vite's dev server the bundled encrypt worker did not start, so we serve encrypt.worker.js ourselves (offloadWorker); a Vite note in the docs would help. (3) Looking up a public table with an encrypted index costs a tree of FHE.select (128 entries is about 7M HCU for us); a native encrypted-index lookup would open up bigger maps. We did not use onchain randomness (the game has no chance in it), so we have no feedback on that part.
+What we missed: (1) Making an input proof takes about 7.5 seconds in the browser on one thread, and threads need cross-origin isolation headers that we did not dare to enable next to wallet extensions; a tested header recipe would help. (2) With Vite's dev server the bundled encrypt worker did not start, so we serve encrypt.worker.js ourselves (offloadWorker); a Vite note in the docs would help. (3) Looking up a public table with an encrypted index costs a tree of FHE.select (128 entries is about 7M HCU for us); a native encrypted-index lookup would open up bigger maps. (4) FHE.randEuint8 (used for the solo room's hiding spot) worked first time on the mock; an upper bound that is not a power of two would save the modulo step.
 ```
 
 한국어 요지: 잘 된 점(Hardhat 템플릿과 mock, 주소별 복호화 권한, 공개 복호화 증명, 키 없이 되는 테스트넷 릴레이어), 헷갈린 점(안내는 새 SDK인데 템플릿은 사용 중단된 옛 SDK, 새 SDK 문서가 토큰 위주), 아쉬운 점(브라우저 증명 생성 약 7.5초와 스레드 헤더, Vite에서 워커, 암호화된 번호로 표 찾기 비용). 난수는 안 써서 의견 없음.

@@ -106,6 +106,13 @@ export function Help({ onClose }: { onClose: () => void }) {
           )}
         </p>
         <p className="muted small">
+          <Icon name="dice" size={14} />{" "}
+          {L(
+            "Solo: the contract plays the hider. Press The house hides: it draws a spot with onchain FHE randomness and paints itself perfectly for that floor. Nobody learns where, not the player and not us. Then seek it like anyone else.",
+            "혼자 하기: 컨트랙트가 숨는 쪽을 맡아요. 집이 숨기를 누르면 체인 위 FHE 난수로 자리를 뽑고, 그 바닥에 맞게 몸을 완벽하게 칠해요. 어디인지는 플레이어도, 만든 우리도 몰라요. 그다음 다른 사람을 찾듯이 찾으면 돼요.",
+          )}
+        </p>
+        <p className="muted small">
           {L(
             "Not audited, endorsed or operated by Zama. Use at your own risk. If a move fails, this site sends itself a short anonymous error note: the message, never your wallet address.",
             "Zama가 감사, 보증, 운영하지 않아요. 사용에 따른 책임은 본인에게 있어요. 동작이 실패하면 이 사이트가 짧은 익명 오류 기록을 스스로에게 보내요. 오류 문구만 담기고, 지갑 주소는 담기지 않아요.",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HIDE_SECONDS, HIDE_STAKE, MAX_LOOKS, SEEK_COST, SEEK_SECONDS, SHOTS, SQUEAK_SECONDS, type Hider, type SeekResult, type Shot, type Target } from "../game/engine.ts";
 import { HUES, LEVEL, PATCHES, SCAN_ZONES, ZONE_NAMES, ZONE_OF, camoError, catchRadius, hideWorld, isCaught, nearestPaint, paintOf, shotPosAt, tileOf, wasHit, type HidePos, type Look, type V3 } from "../game/room.ts";
-import { CONTRACT, hasContract } from "../chain/browser.ts";
+import { CONTRACT, SOLO, hasContract } from "../chain/browser.ts";
 import { peekRoom, type Peek } from "../chain/peek.ts";
 import { rememberWallet } from "../chain/wallets.ts";
 import { Room, type Aim, type PlayStatus } from "../three/scene.ts";
@@ -51,11 +51,20 @@ export default function App() {
   const [drawer, setDrawer] = useState(false);
   const [cipher, setCipher] = useState(false);
   const { view, actions, busy, error, setError, alert, setAlert, xray, notices, dropNotice, hiders } = useGame(mode, screen === "seek");
-  const setMode = (m: Mode) => {
-    if (m === mode) return;
+  /** The three ways to play: the bot match, Online (the multiplayer contract), Solo (the room where the house
+   *  hides). Online and Solo are both Sepolia, each with its own contract. */
+  const setMode = (m: Mode, solo = false) => {
+    if (m === mode && solo === SOLO) return;
     const q = new URLSearchParams(location.search);
     if (m === "sepolia") q.set("live", "");
     else q.delete("live");
+    if (m === "sepolia" && solo) q.set("solo", "");
+    else q.delete("solo");
+    // a ?contract= link belongs to one room
+    if (solo !== SOLO) {
+      q.delete("contract");
+      q.delete("block");
+    }
     location.search = q.toString();
   };
   const room = useRef<Room | null>(null);
@@ -722,9 +731,13 @@ export default function App() {
               <Icon name="users" size={15} /> {L("Bots", "봇전")}
               <span className="wide">{L(" · practice", "")}</span>
             </button>
-            <button className={mode === "sepolia" ? "on" : ""} role="tab" aria-selected={mode === "sepolia"} onClick={() => setMode("sepolia")} title={L("Play with other people, encrypted on Sepolia. Needs a wallet", "다른 사람들과 플레이 (Sepolia, 암호화 온체인). 지갑이 필요해요")}>
+            <button className={mode === "sepolia" && !SOLO ? "on" : ""} role="tab" aria-selected={mode === "sepolia" && !SOLO} onClick={() => setMode("sepolia")} title={L("Play with other people, encrypted on Sepolia. Needs a wallet", "다른 사람들과 플레이 (Sepolia, 암호화 온체인). 지갑이 필요해요")}>
               <Icon name="chain" size={15} /> {L("Online", "온라인")}
               <span className="wide"> · Sepolia</span>
+            </button>
+            <button className={mode === "sepolia" && SOLO ? "on" : ""} role="tab" aria-selected={mode === "sepolia" && SOLO} onClick={() => setMode("sepolia", true)} title={L("Just you against the contract: it hides at a spot drawn with onchain randomness. Sepolia, needs a wallet", "나 혼자 컨트랙트와: 체인 위 난수로 뽑은 자리에 컨트랙트가 숨어요. Sepolia, 지갑이 필요해요")}>
+              <Icon name="lock" size={15} /> {L("Solo", "혼자")}
+              <span className="wide">{L(" · vs the house", " · 집과 대결")}</span>
             </button>
           </div>
         )}
@@ -795,6 +808,7 @@ export default function App() {
           onJoin={() => actions.join().catch(() => {})}
           onHide={startHide}
           onSeek={startSeek}
+          onHouseHide={() => actions.houseHide().catch(() => {})}
           onSlip={() => {
             const m = view.mine;
             actions

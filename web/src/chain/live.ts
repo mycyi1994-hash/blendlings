@@ -3,6 +3,7 @@
 // same class against the FHEVM mock to check every call the website makes.
 import { Contract, Interface, getBytes, type EventLog, type Log, type Provider, type Signer } from "ethers";
 import abi from "./abi.json" with { type: "json" };
+import soloAbi from "./solo-abi.json" with { type: "json" };
 import type { CaughtInfo, FeedItem, Hider, SeekResult, Shot, Target } from "../game/engine.ts";
 import { SHOTS } from "../game/engine.ts";
 import { GRID_MAP, PATCHES, WORST, camoError, catchRadius, inRegion, packPatterns, regionTable, unpackPatterns, type Extra } from "../game/room.ts";
@@ -16,7 +17,10 @@ export type FheAdapter = {
   userDecrypt(contract: string, user: string, handles: string[]): Promise<Record<string, bigint | boolean | string>>;
 };
 
-const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+/** Who owns a slot the house hides in (BlendlingsSolo's HOUSE). */
+export const HOUSE = "0x000000000000000000000000000000484f555345";
+export const isHouse = (a: string) => a.toLowerCase() === HOUSE;
+const short = (a: string) => (isHouse(a) ? "The house" : `${a.slice(0, 6)}…${a.slice(-4)}`);
 /** Seconds a hider must stay hidden before slipping away counts (the contract's MIN_HIDE). */
 export const MIN_HIDE = 120;
 /** What a look shows in place of a hider who is not in the area looked into (the contract's NOT_HERE). */
@@ -39,6 +43,8 @@ export type LiveState = {
   gas: Gas;
   slots: ({ owner: string; label: string; bounty: number; mine: boolean } | null)[];
   pendingSeeks: number;
+  /** Solo: how many Blendlings the house is hiding now. */
+  house: number;
   feed: FeedItem[];
   reveals: Reveal[];
   leaders: Leader[];
@@ -132,8 +138,10 @@ export class LiveGame {
   private backup?: Backup;
   readonly account: string;
   readonly contract: string;
+  /** BlendlingsSolo: the same game, plus a house that hides. */
+  readonly solo: boolean;
 
-  constructor(provider: Provider, signer: Signer, account: string, contract: string, fhe: FheAdapter, deployBlock = 0, keep: { store?: Store; backup?: Backup } = {}) {
+  constructor(provider: Provider, signer: Signer, account: string, contract: string, fhe: FheAdapter, deployBlock = 0, keep: { store?: Store; backup?: Backup; solo?: boolean } = {}) {
     this.provider = provider;
     this.account = account;
     this.contract = contract;
@@ -141,7 +149,8 @@ export class LiveGame {
     this.deployBlock = deployBlock;
     this.store = keep.store;
     this.backup = keep.backup;
-    this.game = new Contract(contract, abi, signer);
+    this.solo = !!keep.solo;
+    this.game = new Contract(contract, this.solo ? soloAbi : abi, signer);
   }
 
   /** The contract must hold the same map as this website (an older deployment has another one, or none). */
@@ -158,6 +167,8 @@ export class LiveGame {
     // (or from before one look could open several rooms: no MAX_LOOKS)
     if ((await this.game.hides().catch(() => null)) === null || (await this.game.MAX_LOOKS().catch(() => null)) === null)
       throw new Error("This contract is an older version of the game. Deploy a fresh one from the deploy page, or play the bot match.");
+    if (this.solo && (await this.game.SPOT_TABLE().catch(() => null)) === null)
+      throw new Error(`${where} is the multiplayer room, not the solo one. Deploy a solo room from the deploy page, or play online.`);
   }
 
   /** Every move is a transaction, so a wallet with no test ETH cannot even join: the lobby says so before a wallet
@@ -205,6 +216,7 @@ export class LiveGame {
       gas,
       slots,
       pendingSeeks: Number(pending),
+      house: (slotsRaw.owners as string[]).filter((o) => isHouse(String(o))).length,
       feed,
       reveals,
       leaders,
@@ -380,6 +392,8 @@ export class LiveGame {
   join = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.join(), step));
   refill = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.refill(), step));
   slipAway = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.slipAway(), step));
+  /** Solo: the house hides a Blendling at a spot the contract draws with onchain FHE randomness. Free. */
+  houseHide = (step: Step) => (step("Confirm in your wallet…"), this.send(this.game.houseHide(), step, "The house is hiding… nobody learns where"));
 
   async hide(h: Hider, step: Step) {
     step("Encrypting where you stand, your paint and pose in the browser…");
@@ -536,8 +550,10 @@ const FRIENDLY: Record<string, string> = {
   BadShots: "Those shots are not valid.",
   BadLook: "That paint job is not valid.",
   TooSoon: "Stay hidden a little longer before slipping away.",
+  HouseFull: "The house already hides three. Find them first.",
 };
-const errors = new Interface(abi);
+// the solo contract's errors are Blendlings' own plus HouseFull
+const errors = new Interface(soloAbi);
 
 /** Turns a contract revert, a wallet refusal or an SDK failure into a sentence a player can act on, or null when it
  *  is something else. */

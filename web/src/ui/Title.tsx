@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { HIDE_STAKE, SEEK_COST } from "../game/engine.ts";
 import { POSES } from "../game/room.ts";
-import { CONTRACT, hasContract } from "../chain/browser.ts";
+import { CONTRACT, SOLO, hasContract } from "../chain/browser.ts";
 import { type Peek } from "../chain/peek.ts";
 import { relayerHealth, type Health } from "../chain/status.ts";
 import { type Wallet } from "../chain/wallets.ts";
@@ -30,6 +30,9 @@ function useRelayer(on: boolean): Health | null {
   return on ? health : null;
 }
 
+/** The most Blendlings the house hides at once (BlendlingsSolo's MAX_HOUSE). */
+const MAX_HOUSE = 3;
+
 export function Title(props: {
   mode: Mode;
   setMode: (m: Mode) => void;
@@ -40,6 +43,8 @@ export function Title(props: {
   onJoin: () => void;
   onHide: () => void;
   onSeek: () => void;
+  /** Solo: ask the house to hide a Blendling. */
+  onHouseHide: () => void;
   onSlip: () => void;
   onResolve: () => void;
   onShowMine: () => void;
@@ -61,6 +66,7 @@ export function Title(props: {
   }, [m?.escapeAt]);
   const wait = m?.escapeAt ? Math.max(0, Math.ceil(m.escapeAt + 3 - now)) : 0;
   const g = m ? grade(m.radius) : null;
+  const solo = props.mode === "sepolia" && SOLO;
   const relayer = useRelayer(props.mode === "sepolia" && hasContract());
   // before a wallet is connected the room is read from a public node, so the count is real from the first second
   const early = props.needsWallet && props.peek ? props.peek : null;
@@ -70,7 +76,8 @@ export function Title(props: {
     <>
       <section className="title">
         <span className="eyebrow">
-          <Icon name={props.mode === "practice" ? "users" : "lock"} size={13} /> {props.mode === "practice" ? L("Bot match · practice, no chain", "봇전 · 체인 없이 연습") : L("Hide-and-seek, encrypted onchain", "온체인 암호화 숨바꼭질")}
+          <Icon name={props.mode === "practice" ? "users" : "lock"} size={13} />{" "}
+          {props.mode === "practice" ? L("Bot match · practice, no chain", "봇전 · 체인 없이 연습") : solo ? L("Solo · the contract hides, you seek", "혼자 · 컨트랙트가 숨고, 내가 찾기") : L("Hide-and-seek, encrypted onchain", "온체인 암호화 숨바꼭질")}
         </span>
         <h1 className="logo">
           {"Blendlings".split("").map((ch, i) => (
@@ -79,7 +86,13 @@ export function Title(props: {
             </span>
           ))}
         </h1>
-        <p className="tagline">{props.mode === "practice" ? L("Paint yourself. Vanish. The bots come looking.", "몸을 칠하고, 사라지세요. 봇들이 찾으러 와요.") : L("Paint yourself. Vanish. Even the chain can't see you.", "몸을 칠하고, 사라지세요. 체인조차 당신을 못 봐요.")}</p>
+        <p className="tagline">
+          {props.mode === "practice"
+            ? L("Paint yourself. Vanish. The bots come looking.", "몸을 칠하고, 사라지세요. 봇들이 찾으러 와요.")
+            : solo
+              ? L("The house hides where onchain randomness says. Nobody knows where. Not even us.", "체인 위 난수가 정한 곳에 집이 숨어요. 어디인지 아무도 몰라요. 만든 우리도요.")
+              : L("Paint yourself. Vanish. Even the chain can't see you.", "몸을 칠하고, 사라지세요. 체인조차 당신을 못 봐요.")}
+        </p>
 
         {props.needsWallet ? (
           <div className="sheet">
@@ -90,10 +103,10 @@ export function Title(props: {
               <p className="muted">
                 {L(
                   <>
-                    No contract yet. <a href={`${import.meta.env.BASE_URL}deploy.html`}>Deploy one with your wallet</a> or play the bot match.
+                    No contract yet. <a href={`${import.meta.env.BASE_URL}deploy.html${SOLO ? "?solo" : ""}`}>Deploy one with your wallet</a> or play the bot match.
                   </>,
                   <>
-                    아직 컨트랙트가 없어요. <a href={`${import.meta.env.BASE_URL}deploy.html`}>내 지갑으로 배포</a>하거나 봇전으로 플레이하세요.
+                    아직 컨트랙트가 없어요. <a href={`${import.meta.env.BASE_URL}deploy.html${SOLO ? "?solo" : ""}`}>내 지갑으로 배포</a>하거나 봇전으로 플레이하세요.
                   </>,
                 )}
               </p>
@@ -139,6 +152,20 @@ export function Title(props: {
                   </button>
                 )}
               </div>
+            ) : solo ? (
+              <button className="choice hide house" disabled={busy || view.roomFull || view.house >= MAX_HOUSE} onClick={props.onHouseHide}>
+                <Icon name="dice" size={26} />
+                <span className="c-title">{L("The house hides", "집이 숨기")}</span>
+                <span className="c-sub">
+                  {view.house >= MAX_HOUSE
+                    ? L(`The house hides ${MAX_HOUSE} already. Find them`, `집이 이미 ${MAX_HOUSE}명 숨겼어요. 찾아보세요`)
+                    : L("The contract draws a spot with onchain randomness and paints itself to match", "컨트랙트가 체인 위 난수로 자리를 뽑고, 그 자리에 맞게 몸을 칠해요")}
+                </span>
+                <span className="cost">{L("free", "무료")}</span>
+                <span className="go-arrow">
+                  <Icon name="arrow" size={20} />
+                </span>
+              </button>
             ) : (
               <button className="choice hide" disabled={busy || view.roomFull || view.seeds < HIDE_STAKE} onClick={props.onHide}>
                 <Icon name="brush" size={26} />
@@ -171,7 +198,10 @@ export function Title(props: {
                 <Icon name="arrow" size={20} />
               </span>
             </button>
-            {props.mode === "sepolia" && view.othersHiding === 0 && (
+            {solo && view.othersHiding === 0 && (
+              <p className="solo-hint">{L("Nobody is hiding. Press The house hides first, then Seek.", "아무도 숨어 있지 않아요. 먼저 집이 숨기를 누르고, 찾기를 누르세요.")}</p>
+            )}
+            {props.mode === "sepolia" && !solo && view.othersHiding === 0 && (
               // You can't find yourself, so a lone player needs a second wallet (or the bots) to play a round.
               <p className="solo-hint">
                 {L("You can't seek yourself. Hide here, then seek from a second wallet in another browser, or", "자기 자신은 찾을 수 없어요. 여기서 숨은 뒤 다른 브라우저의 두 번째 지갑으로 찾거나,")}{" "}

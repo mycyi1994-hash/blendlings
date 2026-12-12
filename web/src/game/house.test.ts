@@ -9,6 +9,8 @@ const WHICH = process.argv[2] === "home" ? "home" : "house";
 process.env.BLENDLINGS_LEVEL = WHICH;
 const R = await import("./room.ts");
 const E = await import("./engine.ts");
+const { walker, STEP } = await import("./walk.ts");
+const S = await import("./spots.ts");
 const { LEVEL, PATCHES, ZONE_OF, ZONE_NAMES, GRID_MAP, camoError, catchRadius, hidePosAt, perfectLook, regionBox } = R;
 
 let passed = 0;
@@ -57,79 +59,7 @@ it("a perfect paint job is perfect camouflage everywhere", () => {
 
 // Explore the map from the spawn with the game's own movement rules. Every area must be reachable on foot (stairs, the
 // pool and the underground included); every spot must be in reach of somewhere you can stand or climb to.
-const RADIUS = 0.13;
-const BODY_H = 0.63;
-const STEP = 0.12;
-type Box = { x0: number; x1: number; y0: number; y1: number; z0: number; z1: number };
-const solids: Box[] = [...LEVEL.walls, ...LEVEL.props].map((b) => ({
-  x0: b.center[0] - b.size[0] / 2,
-  x1: b.center[0] + b.size[0] / 2,
-  y0: b.center[1] - b.size[1] / 2,
-  y1: b.center[1] + b.size[1] / 2,
-  z0: b.center[2] - b.size[2] / 2,
-  z1: b.center[2] + b.size[2] / 2,
-}));
-// bucket the boxes on a 2 m grid so each check looks at a handful
-const CELL = 2;
-const buckets = new Map<string, Box[]>();
-for (const b of solids)
-  for (let i = Math.floor((b.x0 - 0.5) / CELL); i <= Math.floor((b.x1 + 0.5) / CELL); i++)
-    for (let j = Math.floor((b.z0 - 0.5) / CELL); j <= Math.floor((b.z1 + 0.5) / CELL); j++) {
-      const k = `${i},${j}`;
-      if (!buckets.has(k)) buckets.set(k, []);
-      buckets.get(k)!.push(b);
-    }
-const near = (x: number, z: number) => buckets.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`) ?? [];
-const B = LEVEL.bounds;
-const groundAt = (x: number, z: number, y: number) => {
-  let g = -40;
-  for (const b of near(x, z)) if (x > b.x0 - 0.05 && x < b.x1 + 0.05 && z > b.z0 - 0.05 && z < b.z1 + 0.05 && b.y1 <= y + STEP) g = Math.max(g, b.y1);
-  return g;
-};
-const blocked = (x: number, z: number, y: number) =>
-  x < B.x0 + 0.25 || x > B.x1 - 0.25 || z < B.z0 + 0.25 || z > B.z1 - 0.25 ||
-  near(x, z).some((b) => x > b.x0 - RADIUS && x < b.x1 + RADIUS && z > b.z0 - RADIUS && z < b.z1 + RADIUS && b.y1 > y + STEP && b.y0 < y + BODY_H);
-const G = 0.25;
-const ceilingAt = (x: number, z: number, y: number) => {
-  let h = 200;
-  for (const c of LEVEL.ceilings) if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1 && c.h > y + 0.3 && c.h < h) h = c.h;
-  return h;
-};
-type Pt = [number, number, number]; // x, y, z
-// Breadth-first over a G grid from the spawn with the game's walking: step up at most STEP, drop down any height,
-// take steps in halves like the game's substeps. No hopping onto furniture, no climbing.
-function explore() {
-  const seen = new Set<string>();
-  const out: Pt[] = [];
-  const x0 = +(Math.round(LEVEL.spawn.x / G) * G).toFixed(3);
-  const z0 = +(Math.round(LEVEL.spawn.z / G) * G).toFixed(3);
-  const q: Pt[] = [[x0, groundAt(x0, z0, 0.3), z0]];
-  assert.ok(!blocked(x0, z0, q[0][1]), "the spawn is free");
-  const add = ([x, y, z]: Pt) => {
-    const k = `${x.toFixed(3)},${z.toFixed(3)},${Math.round(y * 50)}`;
-    if (seen.has(k)) return;
-    seen.add(k);
-    q.push([x, y, z]);
-  };
-  add(q.pop()!);
-  while (q.length) {
-    const [x, y, z] = q.pop()!;
-    out.push([x, y, z]);
-    for (const [dx, dz] of [[G, 0], [-G, 0], [0, G], [0, -G]]) {
-      let yy = y;
-      let ok = true;
-      for (const f of [0.5, 1]) {
-        if (blocked(x + dx * f, z + dz * f, yy)) {
-          ok = false;
-          break;
-        }
-        yy = groundAt(x + dx * f, z + dz * f, yy);
-      }
-      if (ok) add([+(x + dx).toFixed(3), yy, +(z + dz).toFixed(3)]);
-    }
-  }
-  return out;
-}
+const { groundAt, explore } = walker(LEVEL);
 const reach = explore();
 
 it("every area can be walked into from the spawn, the underground ones down the stairs", () => {
@@ -202,5 +132,22 @@ it("balance: bots catch and escape; good paint keeps you hidden longer", () => {
   // bots rarely spot a perfect paint job; a sloppy one is easy to spot
   assert.ok(good > bad * 1.5);
 });
+
+if (WHICH === "home")
+  it("solo: the house's spots match BlendlingsSolo, each a clear floor step in its region, every area covered", () => {
+    const sol = readFileSync(new URL("../../../contracts/contracts/BlendlingsSolo.sol", import.meta.url), "utf8");
+    assert.equal(sol.match(/REGION_TABLE = hex"([0-9a-f]+)"/)![1], R.regionTable());
+    const spots = S.houseSpots(S.standable(reach));
+    assert.equal(sol.match(/SPOT_TABLE = hex"([0-9a-f]+)"/)![1], S.spotTable(spots));
+    assert.equal(new Set(spots.map((s) => `${s.gx},${s.gz}`)).size, S.SPOTS, "no spot twice");
+    for (const s of spots) {
+      const p = PATCHES[s.region];
+      assert.ok(R.inRegion(GRID_MAP, p, s.gx, s.gz), `${s.gx},${s.gz} on ${p.name}`);
+      const look = perfectLook(p);
+      assert.equal(catchRadius(camoError(p, { paints: [s.upper, s.upper, s.upper, s.legs], patterns: R.unpackPatterns(s.patterns) })), 1);
+      assert.deepEqual(look.paints, [s.upper, s.upper, s.upper, s.legs]);
+    }
+    for (let z = 0; z < ZONE_NAMES.length; z++) assert.ok(spots.filter((s) => s.zone === z).length >= 4, ZONE_NAMES[z]);
+  });
 
 console.log(`\n${passed} passing (the ${WHICH})`);

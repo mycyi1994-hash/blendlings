@@ -15,6 +15,9 @@ pay to look into.**
   public is who was caught, with a KMS decryption proof that anyone can check.
 - **Why FHE.** Make the state public and the game is over before it starts. No server holds the positions: the
   contract sells sight one room at a time.
+- **Solo.** No one to play with? The **Solo** tab is a second contract where the house hides itself: it draws a spot
+  with onchain FHE randomness (`FHE.randEuint8`) and reads it out of a table under encryption, so nobody knows where
+  it stands, not the player and not us. One wallet plays a whole round.
 - **Try it.** [Live demo](https://web-brown-pi-3qwqk5kg78.vercel.app/): the **Bots** tab plays at once with no wallet;
   **Online · Sepolia** plays the contract below ([a full round in about 10 minutes](#judge-a-full-round-on-sepolia-about-10-minutes)).
 
@@ -39,6 +42,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 |---|---|
 | Live demo | https://web-brown-pi-3qwqk5kg78.vercel.app/ (the bot match right away; **Online · Sepolia** at the top of the title screen plays the contract below) |
 | Contract (Sepolia) | [`0x0fd4c07756b7d1D535646F0990905893C5188984`](https://sepolia.etherscan.io/address/0x0fd4c07756b7d1D535646F0990905893C5188984), deployed in block 12320305 (the House: 74 floor regions, positions on a 0.5 m grid). Source verified, exact match: [Etherscan](https://sepolia.etherscan.io/address/0x0fd4c07756b7d1D535646F0990905893C5188984#code), [Sourcify](https://repo.sourcify.dev/11155111/0x0fd4c07756b7d1D535646F0990905893C5188984), [Blockscout](https://eth-sepolia.blockscout.com/address/0x0fd4c07756b7d1D535646F0990905893C5188984?tab=contract) |
+| Solo contract (Sepolia) | `TODO: deploy from /deploy.html?solo` ([`BlendlingsSolo.sol`](contracts/contracts/BlendlingsSolo.sol): the same game plus `houseHide()`; verify with `contracts/verify-standard-input-solo.json`) |
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 
@@ -221,6 +225,8 @@ is anyone in another area: each takes another look.
 - **Readable at a glance.** A live meter (Sloppy, Good, Perfect) and the catch distance while you paint; three steps
   at the top left on your first round; a first-visit pointer to the shortest way into a round (seek: one wallet is
   enough); a result card that replays every find, with **Share on X** and **Seek again**.
+- **One wallet is a whole round.** On the **Solo** tab, **The house hides** puts a Blendling at a random spot (free,
+  up to three at a time); then seek it like anyone else.
 - **No wallet needed to try it.** The **Bots** tab plays the same rules against bots that also scan, on a bigger
   map (house, neighbours, street and park).
 - **Plays on a phone.** Joystick, touch buttons, a paint dock that folds away. English and Korean.
@@ -241,8 +247,11 @@ is anyone in another area: each takes another look.
 
 ### Fairness ("Is randomness generated onchain, and can players verify the outcome?")
 
-- **Randomness: none, on purpose.** There are no dice, draws or shuffles, so there is no seed to trust or bias. Every
-  outcome follows from what the players chose: where to stand, how to paint, where to throw.
+- **Randomness: only where the house hides, and it is onchain.** In the Online room there are no dice, draws or
+  shuffles: every outcome follows from what the players chose (where to stand, how to paint, where to throw). In the
+  Solo room the house's spot is drawn with `FHE.randEuint8` inside the transaction and stays encrypted, so neither the
+  caller, the deployer nor a validator can pick or see it. It is one of 128 spots in the public `SPOT_TABLE` (every one
+  a clear floor step someone can walk to, spread over all 14 areas, checked by tests), and a catch reveals it.
 - **Every outcome is verifiable.** A catch settles only through `FHE.checkSignatures` on the KMS proof; a forged
   result reverts (tested). Anyone can settle a seek, and every step is an event on Etherscan.
 - **Nobody can claim better paint than they have.** Camouflage is computed onchain from the public map table.
@@ -265,11 +274,13 @@ is anyone in another area: each takes another look.
 
 ### Code quality
 
-- **38 contract tests on the FHEVM mock.** 34 on the rules (camouflage parity per part, catches at the exact edge, a
+- **47 contract tests on the FHEVM mock.** 34 on the rules (camouflage parity per part, catches at the exact edge, a
   claimed region you are not in, who can and cannot decrypt a hider before and after a look, look tickets, the sealed
   skin, the scanner, the 7-bit region lookup, the minimum hiding time, a forged proof, HCU budgets for a full room)
-  and 4 that drive the website's own Sepolia class (`web/src/chain/live.ts`) through whole rounds and the kept history.
-- **Website checks.** 15 rule tests, 3 for the sealed skin, 17 level tests (the map matches the contract's table,
+  8 on the solo room (the house's spot is unreadable by everyone, the table matches the map, a catch on
+  the house, the HCU budget of `houseHide`), and 5 that drive the website's own Sepolia class (`web/src/chain/live.ts`)
+  through whole rounds (a solo one included) and the kept history.
+- **Website checks.** 15 rule tests, 3 for the sealed skin, 18 level tests (the map and the house's spots match the contracts' tables,
   every area is walkable, every region standable, paint quality matters), plus the backup node order, the relayer
   status and what an error report may carry.
 - **CI** runs all of it, the type check and the build on every push. Typed frontend, one file per screen.

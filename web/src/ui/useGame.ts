@@ -32,6 +32,8 @@ export type View = {
   othersHiding: number;
   roomFull: boolean;
   leaders: Leader[];
+  /** Solo (Sepolia): Blendlings the house hides now; it hides MAX_HOUSE at most. */
+  house: number;
 };
 
 export type Actions = {
@@ -47,6 +49,8 @@ export type Actions = {
   scan: (zones: number[]) => Promise<number[]>;
   slipAway: () => Promise<void>;
   resolvePending: () => Promise<void>;
+  /** Solo: ask the house to hide a Blendling (the contract draws the spot with onchain randomness). */
+  houseHide: () => Promise<void>;
 };
 
 export type Busy = { label: string } | null;
@@ -196,6 +200,7 @@ export function useGame(mode: Mode, paused = false) {
         .map(([k, p]) => ({ name: p.name, catches: p.catches, escapes: p.escapes, earned: p.seeds - E.START_SEEDS, me: k === E.ME }))
         .sort((a, b) => b.catches * 3 + b.escapes - (a.catches * 3 + a.escapes) || b.earned - a.earned)
         .slice(0, 6),
+      house: 0,
     };
   } else {
     const l = liveState;
@@ -220,6 +225,7 @@ export function useGame(mode: Mode, paused = false) {
       othersHiding: slots.filter((x) => x && !x.mine).length,
       roomFull: slots.every(Boolean),
       leaders: l?.leaders ?? [],
+      house: l?.house ?? 0,
     };
   }
 
@@ -265,6 +271,7 @@ export function useGame(mode: Mode, paused = false) {
         scan: (zones) => practice("Scanning", ["Encrypting the areas…", "Counting hiders under encryption…"], () => E.scan(w(), E.ME, zones)),
         slipAway: () => practice("Slipping away", ["Sneaking out…"], () => void E.slipAway(w(), E.ME)),
         resolvePending: async () => {},
+        houseHide: async () => {},
       };
 
     return {
@@ -287,6 +294,7 @@ export function useGame(mode: Mode, paused = false) {
       scan: (zones) => chain("Scan", (g, s) => g.scan(zones, s)),
       slipAway: () => chain("Slip away", (g, s) => g.slipAway(s)),
       resolvePending: () => chain("Settle", (g, s) => g.resolvePending(s)),
+      houseHide: () => chain("The house hides", (g, s) => g.houseHide(s)),
     };
   }, [mode, run]);
 

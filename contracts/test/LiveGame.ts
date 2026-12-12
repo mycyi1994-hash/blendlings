@@ -247,4 +247,45 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     await visit(node(() => true), {}).catch(() => (refused = true));
     expect(refused).to.eq(true);
   });
+
+  it("solo: the house hides, one player finds it and settles the catch, the way the website does", async function () {
+    const [, , seeker] = await ethers.getSigners();
+    const c = await (await ethers.getContractFactory("BlendlingsSolo")).deploy();
+    const addr = await c.getAddress();
+    const solo = new LiveGame(ethers.provider, seeker, seeker.address, addr, adapter(seeker), 0, { solo: true });
+    await solo.checkMap();
+    // the multiplayer room is told apart
+    await expect(new LiveGame(ethers.provider, seeker, seeker.address, hiderGame.contract, adapter(seeker), 0, { solo: true }).checkMap()).to.be.rejectedWith(/not the solo one/);
+    await solo.join(step);
+    await solo.houseHide(step);
+    let s = await solo.load();
+    expect(s.house).to.eq(1);
+    expect(s.slots[0]!.label).to.eq("The house");
+    expect(s.feed[0].text).to.match(/The house vanished/);
+
+    // look into every area, three at a time, until the house shows up
+    let found: any[] = [];
+    for (let a = 0; a < ZONE_NAMES.length && !found.length; a += 3) {
+      found = await solo.look([a, a + 1, a + 2].filter((z) => z < ZONE_NAMES.length), step);
+      if (!found.length) {
+        // an empty look still buys a ticket; spend it so the next look starts clean
+        await solo.seek([], step);
+      }
+    }
+    expect(found).to.have.length(1);
+    const t = found[0];
+    expect(t.name).to.eq("The house");
+    expect(t.inside).to.eq(true);
+    expect(t.radius).to.eq(1);
+    expect(t.paints).to.deep.eq(perfectLook(PATCHES[t.region]).paints);
+
+    const r = await solo.seek([{ gx: t.gx, gz: t.gz }], step);
+    expect(r.caught).to.have.length(1);
+    expect(r.caught[0].name).to.eq("The house");
+    expect(r.caught[0]).to.deep.include({ region: t.region, gx: t.gx, gz: t.gz });
+    s = await solo.load();
+    expect(s.house).to.eq(0);
+    expect(s.catches).to.eq(1);
+    expect(s.feed[0].text).to.match(/splattered The house's Blendling/);
+  });
 });

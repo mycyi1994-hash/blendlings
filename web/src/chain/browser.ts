@@ -5,12 +5,14 @@ import { LiveGame, type FheAdapter, type Store } from "./live.ts";
 import { readSepolia } from "./rpc.ts";
 import { switchToSepolia } from "./wallets.ts";
 
-const KEY = "blendlings:contract";
+/** Solo (?live&solo): the BlendlingsSolo room, where the house hides and one player is enough. */
+export const SOLO = typeof location !== "undefined" && new URLSearchParams(location.search).has("solo");
+const KEY = SOLO ? "blendlings:solo" : "blendlings:contract";
 
 /** Remembers a contract deployed from this browser (deploy page or a ?contract= link). */
-export function saveContract(address: string, block: number) {
+export function saveContract(address: string, block: number, solo = SOLO) {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ address, block }));
+    localStorage.setItem(solo ? "blendlings:solo" : "blendlings:contract", JSON.stringify({ address, block }));
   } catch {
     /* private mode: the ?contract= link still works */
   }
@@ -41,11 +43,10 @@ function savedContract(): Picked | null {
 }
 
 // A ?contract= link wins, so a fresh deployment plays before the build knows it. Then the build's address
-// (VITE_CONTRACT_ADDRESS), then whatever this browser deployed.
-const ENV_CONTRACT = (import.meta.env.VITE_CONTRACT_ADDRESS as string | undefined) ?? "";
-const picked: Picked | null =
-  linkContract() ??
-  (isAddress(ENV_CONTRACT) ? { address: ENV_CONTRACT, block: Number(import.meta.env.VITE_DEPLOY_BLOCK || 0) } : savedContract());
+// (VITE_CONTRACT_ADDRESS; solo: VITE_SOLO_ADDRESS), then whatever this browser deployed.
+const ENV_CONTRACT = ((SOLO ? import.meta.env.VITE_SOLO_ADDRESS : import.meta.env.VITE_CONTRACT_ADDRESS) as string | undefined) ?? "";
+const ENV_BLOCK = Number((SOLO ? import.meta.env.VITE_SOLO_BLOCK : import.meta.env.VITE_DEPLOY_BLOCK) || 0);
+const picked: Picked | null = linkContract() ?? (isAddress(ENV_CONTRACT) ? { address: ENV_CONTRACT, block: ENV_BLOCK } : savedContract());
 export const CONTRACT = picked?.address ?? "";
 const DEPLOY_BLOCK = picked?.block ?? 0;
 const SEPOLIA = 11155111n;
@@ -87,5 +88,5 @@ export async function connectLiveGame(eth: any): Promise<LiveGame> {
   warmFhe(eth); // in the background, while the player reads the room
   // The public event history is kept in this browser, so a second visit reads only the blocks since the first; and
   // a wallet whose node refuses the log query gets it from a public node instead (a long first read gets more time).
-  return new LiveGame(provider, signer, account, CONTRACT, fhe, DEPLOY_BLOCK, { store: browserStore, backup: (read) => readSepolia(read, 15_000) });
+  return new LiveGame(provider, signer, account, CONTRACT, fhe, DEPLOY_BLOCK, { store: browserStore, backup: (read) => readSepolia(read, 15_000), solo: SOLO });
 }
