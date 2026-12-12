@@ -42,7 +42,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 |---|---|
 | Live demo | https://web-brown-pi-3qwqk5kg78.vercel.app/ (the bot match right away; **Online · Sepolia** at the top of the title screen plays the contract below) |
 | Contract (Sepolia) | [`0x0fd4c07756b7d1D535646F0990905893C5188984`](https://sepolia.etherscan.io/address/0x0fd4c07756b7d1D535646F0990905893C5188984), deployed in block 12320305 (the House: 74 floor regions, positions on a 0.5 m grid). Source verified, exact match: [Etherscan](https://sepolia.etherscan.io/address/0x0fd4c07756b7d1D535646F0990905893C5188984#code), [Sourcify](https://repo.sourcify.dev/11155111/0x0fd4c07756b7d1D535646F0990905893C5188984), [Blockscout](https://eth-sepolia.blockscout.com/address/0x0fd4c07756b7d1D535646F0990905893C5188984?tab=contract) |
-| Solo contract (Sepolia) | `TODO: deploy from /deploy.html?solo` ([`BlendlingsSolo.sol`](contracts/contracts/BlendlingsSolo.sol): the same game plus `houseHide()`; verify with `contracts/verify-standard-input-solo.json`) |
+| Solo contract (Sepolia) | [`0x4f17C5eE91733F1de168Ed6Da2b0C90613F6d98b`](https://sepolia.etherscan.io/address/0x4f17C5eE91733F1de168Ed6Da2b0C90613F6d98b), deployed in block 12323711 ([`BlendlingsSolo.sol`](contracts/contracts/BlendlingsSolo.sol): the same game plus `houseHide()`; verify with `contracts/verify-standard-input-solo.json`) |
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 

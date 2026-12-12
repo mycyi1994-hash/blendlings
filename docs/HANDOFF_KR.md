@@ -100,7 +100,7 @@
 
 ### 사용자가 직접
 
-0. **혼자 방 배포**: 사이트의 `/deploy.html?solo`에서 지갑으로 배포 → 나오는 두 줄(`VITE_SOLO_ADDRESS`, `VITE_SOLO_BLOCK`)을 Claude에게 전달. Claude가 `web/.env.production`과 README에 넣고, 사용자 승인 뒤 커밋·push.
+0. **혼자 방 배포**: 끝남 — `0x4f17C5eE91733F1de168Ed6Da2b0C90613F6d98b`(블록 12323711), `web/.env.production`과 README에 들어감. 남은 일: Sourcify에서 `contracts/verify-standard-input-solo.json`으로 소스 검증.
    소스 검증은 Sourcify에 `contracts/verify-standard-input-solo.json`을 올려요(기존 컨트랙트와 같은 방법).
 1. **3분 영상**: 본인 목소리로(AI 음성·영상은 심사에서 빠져요). X, YouTube, Loom 중 한 곳에. 대본은 `docs/DEMO_SCRIPT.md`.
 2. **X 글**: `@zama` 태그와 `#ZamaDeveloperProgram`. 초안은 `docs/SUBMISSION_FORM_KR.md`.
