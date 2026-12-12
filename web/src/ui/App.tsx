@@ -161,7 +161,7 @@ export default function App() {
   const busySince = useRef<number | null>(null);
   const [muted, setMutedState] = useState(isMuted());
   const [assets, setAssets] = useState(false);
-  // the waiting room: the map loads behind it (?nowait skips the countdown once the map is ready, for tests)
+  // the waiting room: the map loads behind it and lets you in as soon as it is ready (?nowait: with no pause at all, for tests)
   const [load, setLoad] = useState({ k: 0, step: L("Opening the door", "문 여는 중") });
   const [entered, setEntered] = useState(false);
   const noWait = typeof location !== "undefined" && new URLSearchParams(location.search).has("nowait");
@@ -317,7 +317,7 @@ export default function App() {
   /** Look into the area the crosshair points into (E or the Look button): pays the fee to everyone hiding, and
    *  whoever hides in that area shows up, painted as they painted themselves. The rest of the house stays dark. */
   const lookInto = useCallback(
-    async (zones: number[]) => {
+    async (zones: number[], quiet = false) => {
       const r = room.current;
       if (!r || screen !== "seek" || busy || settling.current || !zones.length) return false;
       if (view.seeds < SEEK_COST * zones.length) {
@@ -340,7 +340,8 @@ export default function App() {
       if (n) sfx.rustle(0);
       else sfx.miss();
       const where = zones.length === 1 ? L(`the ${ZONE_NAMES[zones[0]].toLowerCase()}`, tr(ZONE_NAMES[zones[0]])) : L(zones.length === 2 ? "those two rooms" : "those rooms", `그 ${zones.length}곳`);
-      flash(n ? L(`${n} hiding in ${where}. Find ${n > 1 ? "them" : "it"}!`, `${where}에 ${n}명 숨어 있어요. 찾아보세요!`) : L(`Nobody is hiding in ${where}`, `${where}에는 아무도 없어요`));
+      // the room you point at answers in its own chip; rooms opened from the map are somewhere else, so say it
+      if (!quiet) flash(n ? L(`${n} hiding in ${where}. Find ${n > 1 ? "them" : "it"}!`, `${where}에 ${n}명 숨어 있어요. 찾아보세요!`) : L(`Nobody is hiding in ${where}`, `${where}에는 아무도 없어요`));
       return true;
     },
     [screen, busy, targets, found, view.seeds, mode],
@@ -353,7 +354,7 @@ export default function App() {
     const zone = ZONE_OF[region];
     const name = L(ZONE_NAMES[zone].toLowerCase(), tr(ZONE_NAMES[zone]));
     if (opened[zone] !== undefined) return flash(opened[zone] ? L(`You are already looking at the ${name}`, `${name}: 이미 들여다보고 있어요`) : L(`Nobody was hiding in the ${name}`, `${name}에는 아무도 없었어요`));
-    void lookInto([zone]);
+    void lookInto([zone], true);
   }, [screen, busy, opened, lookInto]);
 
   /** The round is over once the last ball is out: settle it (set below). */
@@ -626,6 +627,8 @@ export default function App() {
   const here = status?.here ?? null;
   /** Seeking: the area the crosshair points into (else the one underfoot): a look opens this one. */
   const hereZone = here !== null ? (ZONE_OF[here] ?? null) : null;
+  /** Hiders in the room you point at whom you have not hit yet (only meaningful once you looked into it). */
+  const leftHere = hereZone === null ? 0 : targets.filter((t) => ZONE_OF[t.region] === hereZone && !found.includes(t.id)).length;
   const toggleMute = () => {
     setMuted(!muted);
     setMutedState(!muted);
@@ -645,6 +648,7 @@ export default function App() {
               <Icon name={screen === "hide" ? "brush" : "target"} size={17} />
               {screen === "hide" ? L("Hide", "숨기") : screen === "seek" ? L("Seek", "찾기") : L("Result", "결과")}
             </b>
+            {screen === "seek" && targets.length > 0 && <i className="phase-n">{found.length}/{targets.length}</i>}
             <span>{screen === "hide" ? (perched ? L("Paint yourself to blend in", "배경에 녹아들게 몸을 칠하세요") : L("Find a spot", "숨을 자리를 찾으세요")) : screen === "seek" ? (targets.length ? L(`${found.length} of ${targets.length} in sight found`, `보이는 ${targets.length}명 중 ${found.length}명 찾음`) : L("Look into a room", "방을 들여다보세요")) : ""}</span>
           </div>
         ) : screen !== "lobby" ? (
@@ -753,7 +757,6 @@ export default function App() {
         <Guide
           steps={[touch ? L("Look into a room", "방 들여다보기") : L("Look into a room (E)", "방 들여다보기 (E)"), L("Spot them", "눈으로 찾기"), L("Shoot, then Done", "쏘고 끝내기")]}
           at={!Object.keys(opened).length ? 0 : shots.length ? 2 : 1}
-          low={targets.length > 0}
           onClose={() => endGuide("seek")}
         />
       )}
@@ -764,13 +767,6 @@ export default function App() {
         </>
       )}
       {dropperOn && <div className="toast-hint">{touch ? L("Tap anything to take its colour", "아무 데나 누르면 그 색을 가져와요") : L("Click anything to take its colour · Esc to cancel", "아무 데나 클릭하면 그 색을 가져와요 · Esc로 취소")}</div>}
-      {screen === "seek" && playing && !mapOpen && !busy && targets.length > 0 && (
-        <div className="found-row" aria-label={L(`${found.length} of ${targets.length} hidden Blendlings found`, `숨은 블렌들링 ${targets.length}명 중 ${found.length}명 찾음`)}>
-          {targets.map((t) => (
-            <i key={t.id} className={found.includes(t.id) ? "got" : ""} />
-          ))}
-        </div>
-      )}
       {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && !status?.climbing && (
         <div className="prompt">
           <Icon name="drag" size={16} /> {screen === "seek" && !Object.keys(opened).length && !view.ticket ? (status?.drag ? L("Point at a room and press E to see who hides there", "방을 겨냥하고 E를 누르면 누가 숨었는지 보여요") : L("Click to take the mouse, then point at a room and press E", "클릭해서 마우스를 잡고, 방을 겨냥해 E를 누르세요")) : status?.drag ? L("Drag to look around", "드래그해서 둘러보기") : screen === "seek" ? L("Click to take the mouse, then click to shoot", "클릭해서 마우스를 잡고, 다시 클릭해 쏘세요") : L("Click to look around", "클릭해서 둘러보기")}
@@ -796,12 +792,12 @@ export default function App() {
         </button>
       )}
       {playing && screen === "seek" && !mapOpen && !busy && !status?.hopping && (
-        <button className={`here-chip look ${hereZone !== null && opened[hereZone] === undefined ? "ok" : ""}`} disabled={hereZone === null || opened[hereZone] !== undefined} onClick={lookHere}>
+        <button className={`here-chip look ${hereZone !== null && opened[hereZone] === undefined ? "ok" : ""} ${hereZone !== null && opened[hereZone] !== undefined ? (leftHere ? "told some" : "told") : ""}`} disabled={hereZone === null || opened[hereZone] !== undefined} onClick={lookHere}>
           {hereZone === null ? (
             L("Point at a room to look into it", "방을 겨냥하면 들여다볼 수 있어요")
           ) : opened[hereZone] !== undefined ? (
             <>
-              <Icon name="eye" size={18} /> {tr(ZONE_NAMES[hereZone])}: {opened[hereZone] ? L(`${opened[hereZone]} hiding here`, `${opened[hereZone]}명 숨어 있음`) : L("nobody here", "아무도 없음")}
+              <Icon name="eye" size={18} /> {tr(ZONE_NAMES[hereZone])}: {leftHere ? L(`${leftHere} hiding here. Find ${leftHere > 1 ? "them" : "it"}!`, `${leftHere}명 숨어 있어요. 찾아보세요!`) : opened[hereZone] ? L("everyone here is found", "여기는 다 찾았어요") : L("nobody here", "아무도 없음")}
             </>
           ) : (
             <>
@@ -1075,7 +1071,7 @@ function Title(props: {
     <>
       <section className="title">
         <span className="eyebrow">
-          <Icon name="lock" size={13} /> {L("Hide-and-seek, encrypted onchain", "온체인 암호화 숨바꼭질")}
+          <Icon name={props.mode === "practice" ? "users" : "lock"} size={13} /> {props.mode === "practice" ? L("Bot match · practice, no chain", "봇전 · 체인 없이 연습") : L("Hide-and-seek, encrypted onchain", "온체인 암호화 숨바꼭질")}
         </span>
         <h1 className="logo">
           {"Blendlings".split("").map((ch, i) => (
@@ -1084,7 +1080,7 @@ function Title(props: {
             </span>
           ))}
         </h1>
-        <p className="tagline">{L("Paint yourself. Vanish. Even the chain can't see you.", "몸을 칠하고, 사라지세요. 체인조차 당신을 못 봐요.")}</p>
+        <p className="tagline">{props.mode === "practice" ? L("Paint yourself. Vanish. The bots come looking.", "몸을 칠하고, 사라지세요. 봇들이 찾으러 와요.") : L("Paint yourself. Vanish. Even the chain can't see you.", "몸을 칠하고, 사라지세요. 체인조차 당신을 못 봐요.")}</p>
 
         {props.needsWallet ? (
           <div className="sheet">
@@ -1400,10 +1396,10 @@ function ScanSheet(p: {
 
 // ------------------------------------------------------------------ results
 
-/** The first round's three steps, the current one lit. low: sits under the row of found dots. */
-function Guide({ steps, at, low = false, onClose }: { steps: string[]; at: number; low?: boolean; onClose: () => void }) {
+/** The first round's three steps, the current one lit. */
+function Guide({ steps, at, onClose }: { steps: string[]; at: number; onClose: () => void }) {
   return (
-    <div className={`guide ${low ? "low" : ""}`} role="status" aria-label={L("How this round goes", "이번 판 순서")}>
+    <div className="guide" role="status" aria-label={L("How this round goes", "이번 판 순서")}>
       {steps.map((s, k) => (
         <span key={k} className={k === at ? "on" : k < at ? "done" : ""}>
           <i>{k < at ? <Icon name="check" size={12} /> : k + 1}</i>

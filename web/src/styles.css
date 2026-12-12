@@ -1564,30 +1564,6 @@ kbd.key {
   padding: 0 10px 0 18px;
   font-size: 17px;
 }
-/* who is left to find: a dot per hider you can see, filled once you hit them */
-.found-row {
-  position: absolute;
-  top: 70px;
-  left: 18px;
-  display: flex;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 99px;
-  background: rgba(20, 14, 36, 0.45);
-  z-index: 5;
-  pointer-events: none;
-}
-.found-row i {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.92);
-  transition: background 0.2s, transform 0.2s;
-}
-.found-row i.got {
-  background: var(--bad);
-  transform: scale(1.15);
-}
 .seekbar .btn.fire.done {
   padding: 0 18px 0 14px;
 }
@@ -2432,25 +2408,6 @@ kbd.key {
   color: #fff;
   opacity: 0.9;
 }
-.w-skip {
-  margin-top: 14px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 40px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
-  color: #fff;
-  font-weight: 800;
-  font-size: 14px;
-  transition: background 0.15s;
-}
-.w-skip:hover {
-  background: rgba(255, 255, 255, 0.18);
-}
 
 /* the pose button: what you are striking now; opens the cards above it */
 .pose-cycle {
@@ -2862,10 +2819,12 @@ kbd.key {
   left: 14px;
   z-index: 6;
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 4px 4px 6px;
-  border-radius: 99px;
+  /* desktop: the steps stack at the left edge, clear of the hints in the middle of the screen */
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 34px 6px 6px;
+  border-radius: 18px;
   background: rgba(20, 14, 36, 0.55);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
@@ -2873,9 +2832,6 @@ kbd.key {
   font-weight: 800;
   font-size: 12.5px;
   max-width: calc(100% - 28px);
-}
-.guide.low {
-  top: 112px;
 }
 .guide span {
   display: inline-flex;
@@ -2909,6 +2865,9 @@ kbd.key {
   color: #fff;
 }
 .guide button {
+  position: absolute;
+  top: 5px;
+  right: 5px;
   display: grid;
   place-items: center;
   width: 26px;
@@ -2923,10 +2882,18 @@ kbd.key {
   background: rgba(255, 255, 255, 0.16);
 }
 @media (max-width: 760px) {
+  /* phones: one short row, only the current step spelled out */
   .guide {
     left: 8px;
     font-size: 11.5px;
     gap: 2px;
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 4px 4px 6px;
+    border-radius: 99px;
+  }
+  .guide button {
+    position: static;
   }
   .guide span {
     padding: 3px 7px 3px 3px;
@@ -2978,5 +2945,106 @@ kbd.key {
   }
   .dock.folded .dock-mix {
     display: none;
+  }
+}
+
+/* seeking on a phone: the phase pill has no room for the sentence, so the count rides in it as 0/1 */
+.phase-n {
+  display: none;
+  font-style: normal;
+  font-weight: 900;
+  font-size: 14px;
+  color: var(--ink);
+  padding-left: 9px;
+  margin-left: 9px;
+  border-left: 1px solid var(--edge-2);
+}
+@media (max-width: 760px) {
+  .phase-n {
+    display: inline;
+    padding-left: 7px;
+    margin-left: 7px;
+  }
+  .phase.seek {
+    padding: 0 11px 0 10px;
+  }
+  .phase.seek b {
+    letter-spacing: 0.03em;
+  }
+}
+/* the room you just looked into answers in its chip: it pops once, and glows when someone is there */
+.here-chip.look.told {
+  animation: chip-told 0.38s ease-out;
+}
+.here-chip.look.told.some:disabled {
+  background: rgba(214, 62, 62, 0.86);
+  color: #fff;
+}
+@keyframes chip-told {
+  0% {
+    transform: translateX(-50%) scale(0.86);
+  }
+  60% {
+    transform: translateX(-50%) scale(1.07);
+  }
+  100% {
+    transform: translateX(-50%) scale(1);
+  }
+}
+/* phones, while you hide: your card and the Seek card each take the full width (side by side the Seek card was
+   too narrow for its price) */
+@media (max-width: 760px) {
+  .choices:has(.mine) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .choices:has(.mine) .sheet.mine .two {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 8px;
+  }
+  .choices:has(.mine) .sheet.mine .two .btn {
+    padding-inline: 6px;
+    gap: 6px;
+    font-size: 14px;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .choices:has(.mine) .choice.seek {
+    min-height: 0;
+  }
+}
+/* 320-wide phones: the seek bar stays one row (two rows covered the Look chip above it) */
+@media (max-width: 345px) {
+  .seekbar {
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+  .seek-scan {
+    padding: 0 9px;
+    gap: 5px;
+    font-size: 14px;
+  }
+  .balls {
+    padding: 0 2px;
+    gap: 3px;
+  }
+  .balls span {
+    width: 14px;
+    height: 14px;
+  }
+  .balls .undo {
+    width: 24px;
+    height: 24px;
+  }
+  .seekbar .btn.fire {
+    font-size: 14px;
+    padding: 0 9px;
+    gap: 5px;
+  }
+}
+/* 320-wide phones: once the count shows, the phase pill is its icon and the count (the word would reach the clock) */
+@media (max-width: 345px) {
+  .phase:has(.phase-n) b {
+    font-size: 0;
+    gap: 0;
   }
 }

@@ -1,10 +1,11 @@
-// The waiting room: about 20 seconds before you enter the map, while the map is built, the models load and every
-// shader is compiled, so the game does not stall when you get there.
+// The waiting room: what you see while the map is built, the models load and every shader is compiled, so the game
+// does not stall when you get there. It lets you in as soon as that is done.
 import { useEffect, useState } from "react";
 import { Icon } from "./icons.tsx";
 import { L, msg } from "../i18n.ts";
 
-export const WAIT_SECONDS = 20;
+/** Shortest stay, so the room does not flash by on a warm cache. */
+const MIN_SECONDS = 2;
 const BOTS = ["Mossy", "Pip", "Fern", "Clover", "Pebble", "Dune", "Petal", "Sprig", "Juniper", "Rook"];
 const DOTS = ["#ffc93c", "#ff8fa3", "#7ee0c8", "#a99bff", "#ffb36b", "#8fd16a", "#6cc6ff", "#f08ad8", "#c9b27a", "#9aa3ff"];
 const TIPS = [
@@ -25,13 +26,13 @@ export function WaitingRoom(props: { load: { k: number; step: string }; title: s
     return () => clearInterval(t);
   }, []);
   const elapsed = (now - start) / 1000;
-  const left = Math.max(0, Math.ceil(WAIT_SECONDS - elapsed));
   const loaded = props.load.k >= 1;
+  const go = loaded && elapsed >= MIN_SECONDS;
   useEffect(() => {
-    if (loaded && left === 0) props.onEnter();
-  }, [loaded, left]);
+    if (go) props.onEnter();
+  }, [go]);
   // practice bots drop in one by one
-  const joined = props.practice ? BOTS.slice(0, Math.min(BOTS.length, 1 + Math.floor(elapsed / 1.7))) : [];
+  const joined = props.practice ? BOTS.slice(0, Math.min(BOTS.length, 1 + Math.floor(elapsed / 0.7))) : [];
   const tip = TIPS[Math.floor(elapsed / 6) % TIPS.length];
   const ring = 2 * Math.PI * 52;
   return (
@@ -43,11 +44,11 @@ export function WaitingRoom(props: { load: { k: number; step: string }; title: s
           <div className="w-clock">
             <svg viewBox="0 0 120 120" width="132" height="132" aria-hidden>
               <circle cx="60" cy="60" r="52" className="w-track" />
-              <circle cx="60" cy="60" r="52" className="w-fill" strokeDasharray={ring} strokeDashoffset={ring * Math.min(1, elapsed / WAIT_SECONDS)} />
+              <circle cx="60" cy="60" r="52" className="w-fill" strokeDasharray={ring} strokeDashoffset={ring * (1 - Math.min(1, props.load.k))} />
             </svg>
             <div className="w-num">
-              {left > 0 ? left : loaded ? <Icon name="check" size={40} /> : "…"}
-              <span>{left > 0 ? L("seconds", "초") : loaded ? L("go", "출발") : L("loading", "불러오는 중")}</span>
+              {loaded ? <Icon name="check" size={40} /> : Math.round(props.load.k * 100)}
+              <span>{loaded ? L("go", "출발") : L("% loaded", "% 불러옴")}</span>
             </div>
           </div>
           <img className="w-body" src={`${import.meta.env.BASE_URL}img/blendling.png`} alt="" />
@@ -92,11 +93,6 @@ export function WaitingRoom(props: { load: { k: number; step: string }; title: s
           </div>
         )}
         <p className="w-tip">{tip}</p>
-        {loaded && left > 0 && (
-          <button className="w-skip" onClick={props.onEnter}>
-            {L("Enter now", "지금 들어가기")} <Icon name="arrow" size={16} />
-          </button>
-        )}
       </div>
     </section>
   );
