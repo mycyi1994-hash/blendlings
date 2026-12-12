@@ -23,7 +23,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 | | |
 |---|---|
 | Live demo | https://web-brown-pi-3qwqk5kg78.vercel.app/ (the bot match right away; **Online · Sepolia** at the top of the title screen plays the contract below) |
-| Contract (Sepolia) | [`0xa87D03Bf38d9cf6505Fe104f1C17e4f331D27529`](https://sepolia.etherscan.io/address/0xa87D03Bf38d9cf6505Fe104f1C17e4f331D27529), deployed in block 12317080 (the House: 74 floor regions, positions on a 0.5 m grid) |
+| Contract (Sepolia) | [`0x0fd4c07756b7d1D535646F0990905893C5188984`](https://sepolia.etherscan.io/address/0x0fd4c07756b7d1D535646F0990905893C5188984), deployed in block 12320305 (the House: 74 floor regions, positions on a 0.5 m grid) |
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
 
