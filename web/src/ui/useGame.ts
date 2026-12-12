@@ -5,6 +5,7 @@ import { GRID_MAP, PATCHES, camoError, catchRadius } from "../game/room.ts";
 import { LiveGame, friendlyError, type Gas, type Leader, type LiveState, type Step } from "../chain/live.ts";
 import { connectLiveGame } from "../chain/browser.ts";
 import { L } from "../i18n.ts";
+import { report } from "../report.ts";
 
 export type Mode = "practice" | "sepolia";
 
@@ -124,13 +125,15 @@ export function useGame(mode: Mode, paused = false) {
     try {
       return await fn((l) => setBusy({ label: l }));
     } catch (e: any) {
-      const msg = friendlyError(e) ?? e?.shortMessage ?? e?.reason ?? e?.message ?? String(e);
+      const friendly = friendlyError(e);
+      const msg = friendly ?? e?.shortMessage ?? e?.reason ?? e?.message ?? String(e);
       setError(msg.length > 240 ? msg.slice(0, 240) + "…" : msg);
+      report(`${mode}:${label}`, e, friendly); // anonymous, and never a wallet refusal
       throw e;
     } finally {
       setBusy(null);
     }
-  }, []);
+  }, [mode]);
 
   let view: View;
   if (mode === "practice") {

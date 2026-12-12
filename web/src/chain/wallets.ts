@@ -3,6 +3,8 @@
 //
 // Discovery starts when this module loads and never stops listening: on a heavy page (the 3D game) a wallet's
 // script can run seconds after ours, and a short one-off listen window then sees only the fastest extension.
+import { SEPOLIA_RPCS } from "./rpc.ts";
+
 export type WalletInfo = { uuid: string; name: string; icon: string; rdns: string };
 export type Wallet = { info: WalletInfo; provider: any };
 
@@ -108,7 +110,7 @@ export async function switchToSepolia(eth: any) {
           chainId: SEPOLIA,
           chainName: "Sepolia",
           nativeCurrency: { name: "Sepolia ETH", symbol: "ETH", decimals: 18 },
-          rpcUrls: ["https://ethereum-sepolia-rpc.publicnode.com"],
+          rpcUrls: SEPOLIA_RPCS,
           blockExplorerUrls: ["https://sepolia.etherscan.io"],
         },
       ],

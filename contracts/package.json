@@ -1,16 +1,18 @@
 {
-  "name": "fhevm-hardhat-template",
-  "description": "Hardhat-based template for developing FHEVM Solidity smart contracts",
-  "version": "0.4.1",
+  "name": "blendlings-contracts",
+  "description": "The Blendlings contract (hide-and-seek judged on ciphertext with FHEVM) and its tests, built from Zama's fhevm-hardhat-template",
+  "version": "0.1.0",
+  "private": true,
   "engines": {
     "node": ">=20",
     "npm": ">=7.0.0"
   },
   "license": "BSD-3-Clause-Clear",
-  "homepage": "https://github.com/zama-ai/fhevm-hardhat-template/README.md",
+  "homepage": "https://github.com/mycyi1994-hash/blendlings#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zama-ai/fhevm-hardhat-template.git"
+    "url": "git+https://github.com/mycyi1994-hash/blendlings.git",
+    "directory": "contracts"
   },
   "keywords": [
     "fhevm",

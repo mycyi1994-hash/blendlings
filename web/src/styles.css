@@ -541,6 +541,36 @@ kbd.key {
 .gas-note small {
   color: var(--ink-2);
 }
+.net-status {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 12px 2px 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #fff;
+  opacity: 0.9;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+.net-status i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6ee7a8;
+  transform: translateY(-1px);
+}
+.net-status.slow i {
+  background: #ffc93c;
+}
+.net-status.down i {
+  background: #ff6b6b;
+}
+.net-status.slow,
+.net-status.down {
+  opacity: 1;
+}
 .solo-hint {
   grid-column: 1 / -1;
   margin: 0;

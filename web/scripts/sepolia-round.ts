@@ -20,10 +20,11 @@ import { createConfig } from "@zama-fhe/sdk/ethers";
 import { sepolia } from "@zama-fhe/sdk/chains";
 import abi from "../src/chain/abi.json" with { type: "json" };
 import { LiveGame, friendlyError, type FheAdapter } from "../src/chain/live.ts";
+import { SEPOLIA_RPCS } from "../src/chain/rpc.ts";
 import { GRID_MAP, PATCHES, ZONE_NAMES, ZONE_OF, perfectLook, regionBox } from "../src/game/room.ts";
 
 type Hex = `0x${string}`;
-const RPC = process.env.SEPOLIA_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com";
+const RPC = process.env.SEPOLIA_RPC ?? SEPOLIA_RPCS[0];
 const env = Object.fromEntries(
   readFileSync(new URL("../.env.production", import.meta.url), "utf8")
     .split(/\r?\n/)

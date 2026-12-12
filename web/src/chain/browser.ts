@@ -1,7 +1,8 @@
 // Browser wiring for the Sepolia mode: wallet, network switch, the Zama SDK.
 import { BrowserProvider } from "ethers";
 import { encrypt8s, publicDecrypt, userDecrypt, warmFhe } from "./fhe.ts";
-import { LiveGame, type FheAdapter } from "./live.ts";
+import { LiveGame, type FheAdapter, type Store } from "./live.ts";
+import { readSepolia } from "./rpc.ts";
 import { switchToSepolia } from "./wallets.ts";
 
 const KEY = "blendlings:contract";
@@ -49,6 +50,18 @@ export const CONTRACT = picked?.address ?? "";
 const DEPLOY_BLOCK = picked?.block ?? 0;
 const SEPOLIA = 11155111n;
 
+/** localStorage, where there is one (a private window may refuse it: the history is then read again each visit). */
+const browserStore: Store = {
+  get: (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set: (key, value) => localStorage.setItem(key, value),
+};
+
 export const hasContract = () => /^0x[0-9a-fA-F]{40}$/.test(CONTRACT);
 
 /** Connects the game to the wallet the player picked (an EIP-1193 provider: OKX, MetaMask, Rabby…). */
@@ -72,5 +85,7 @@ export async function connectLiveGame(eth: any): Promise<LiveGame> {
     userDecrypt: (contract, user, handles) => userDecrypt(eth, contract, user, handles),
   };
   warmFhe(eth); // in the background, while the player reads the room
-  return new LiveGame(provider, signer, account, CONTRACT, fhe, DEPLOY_BLOCK);
+  // The public event history is kept in this browser, so a second visit reads only the blocks since the first; and
+  // a wallet whose node refuses the log query gets it from a public node instead (a long first read gets more time).
+  return new LiveGame(provider, signer, account, CONTRACT, fhe, DEPLOY_BLOCK, { store: browserStore, backup: (read) => readSepolia(read, 15_000) });
 }

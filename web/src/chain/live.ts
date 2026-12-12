@@ -1,7 +1,7 @@
 // Sepolia backend: the deployed Blendlings contract through the player's wallet.
 // Pure logic, no browser globals: the browser wiring lives in browser.ts, and contracts/test/LiveGame.ts drives this
 // same class against the FHEVM mock to check every call the website makes.
-import { Contract, Interface, getBytes, type EventLog, type Provider, type Signer } from "ethers";
+import { Contract, Interface, getBytes, type EventLog, type Log, type Provider, type Signer } from "ethers";
 import abi from "./abi.json" with { type: "json" };
 import type { CaughtInfo, FeedItem, Hider, SeekResult, Shot, Target } from "../game/engine.ts";
 import { SHOTS } from "../game/engine.ts";
@@ -52,20 +52,95 @@ export type Leader = { name: string; catches: number; escapes: number; earned: n
 
 export type Step = (label: string) => void;
 
+/** Where the public event history is kept between visits (the browser: localStorage). */
+export type Store = { get(key: string): string | null; set(key: string, value: string): void };
+/** A second way to the chain's public data: runs a read on a public node, for when the wallet's own node refuses a
+ *  log query (rpc.ts in the browser). */
+export type Backup = <T>(read: (p: Provider) => Promise<T>) => Promise<T>;
+
+/** One public event, cut down to what the feed and the leaderboard use. */
+type Entry = {
+  /** Block and log index. */
+  b: number;
+  i: number;
+  n: "Hid" | "Looked" | "Sought" | "Scanned" | "SlippedAway" | "Caught";
+  /** The hider (Hid, SlippedAway) or the seeker (the others). */
+  who: string;
+  bounty?: number;
+  // a catch: who was caught, and the handles the contract made public with it
+  hider?: string;
+  look?: string[];
+  skinKey?: string;
+  serial?: number;
+  hidBlock?: number;
+  /** What those handles decrypt to, once read (public after a catch): a later visit asks the relayer nothing. */
+  seen?: number[];
+  key?: string;
+};
+/** The history read so far: every event up to block `to` is counted in `tally` ([catches, escapes, seeds earned] by
+ *  address), and the newest ones are kept whole for the feed. */
+type Book = { v: 1; to: number; tally: Record<string, [number, number, number]>; recent: Entry[] };
+/** Events kept whole (the feed shows 60). */
+const RECENT = 120;
+/** The newest blocks are read again on the next visit, in case the chain reorganises them. */
+const UNSETTLED = 5;
+/** A node may refuse a long range of blocks; below this many, a refusal is a real failure. */
+const SHORTEST_RANGE = 2_000;
+
+function toEntry(name: string, a: any, b: number, i: number): Entry | null {
+  switch (name) {
+    case "Hid":
+      return { b, i, n: name, who: String(a.player) };
+    case "Looked":
+    case "Sought":
+    case "Scanned":
+      return { b, i, n: name, who: String(a.seeker) };
+    case "SlippedAway":
+      return { b, i, n: name, who: String(a.player), bounty: Number(a.bounty) };
+    case "Caught":
+      return { b, i, n: name, who: String(a.seeker), bounty: Number(a.bounty), hider: String(a.hider), look: Array.from(a.look as string[], String), skinKey: String(a.skinKey), serial: Number(a.serial), hidBlock: Number(a.hidBlock) };
+    default:
+      return null;
+  }
+}
+
+function count(tally: Book["tally"], e: Entry) {
+  if (e.n !== "SlippedAway" && e.n !== "Caught") return;
+  const t = (tally[e.who] ??= [0, 0, 0]);
+  t[e.n === "Caught" ? 0 : 1]++;
+  t[2] += e.bounty ?? 0;
+}
+
+/** The contract's logs in a range of blocks. A node that refuses the range is asked for each half. */
+async function logsBetween(p: Provider, address: string, from: number, to: number): Promise<Log[]> {
+  if (to < from) return [];
+  try {
+    return await p.getLogs({ address, fromBlock: from, toBlock: to });
+  } catch (e) {
+    if (to - from < SHORTEST_RANGE) throw e;
+    const mid = Math.floor((from + to) / 2);
+    return [...(await logsBetween(p, address, from, mid)), ...(await logsBetween(p, address, mid + 1, to))];
+  }
+}
+
 export class LiveGame {
   private game: Contract;
   private provider: Provider;
   private fhe: FheAdapter;
   private deployBlock: number;
+  private store?: Store;
+  private backup?: Backup;
   readonly account: string;
   readonly contract: string;
 
-  constructor(provider: Provider, signer: Signer, account: string, contract: string, fhe: FheAdapter, deployBlock = 0) {
+  constructor(provider: Provider, signer: Signer, account: string, contract: string, fhe: FheAdapter, deployBlock = 0, keep: { store?: Store; backup?: Backup } = {}) {
     this.provider = provider;
     this.account = account;
     this.contract = contract;
     this.fhe = fhe;
     this.deployBlock = deployBlock;
+    this.store = keep.store;
+    this.backup = keep.backup;
     this.game = new Contract(contract, abi, signer);
   }
 
@@ -136,7 +211,8 @@ export class LiveGame {
     };
   }
 
-  private revealCache = new Map<string, Reveal>();
+  /** Catches already decrypted this session, by the first handle of the caught look. */
+  private revealCache = new Map<string, { reveal: Reveal; seen: number[]; key?: string }>();
   /** Skins already opened, by the hide's serial (a hide never changes once made). */
   private skins = new Map<number, Extra>();
 
@@ -157,77 +233,142 @@ export class LiveGame {
     return extra;
   }
 
-  private async decodeCaught(args: any): Promise<Reveal | null> {
-    const hs = [...args.look] as string[];
-    const key = String(hs[0]);
-    const cached = this.revealCache.get(key);
-    if (cached) return cached;
+  /** A caught hider as they stood and were painted. The look and the skin key became public with the catch; what
+   *  they decrypt to is written back onto the entry, so the history kept in the browser needs no second decryption. */
+  private async decodeCaught(e: Entry): Promise<Reveal | null> {
+    const look = e.look ?? [];
+    const cached = this.revealCache.get(look[0]);
+    if (cached) {
+      e.seen ??= cached.seen;
+      e.key ??= cached.key;
+      return cached.reveal;
+    }
     try {
-      const d = lower((await this.fhe.publicDecrypt(hs)).clearValues);
-      // the skin key became public with the catch: anyone can now see them as they were painted
-      const serial = Number(args.serial);
-      const extra = this.skins.has(serial) ? this.skins.get(serial) : await this.skin(serial, Number(args.hidBlock), await this.publicKeyOf(args.skinKey));
-      const r: Reveal = { owner: args.hider, name: this.name(args.hider), ...decodeLook(hs.map((h) => Number(d[h.toLowerCase()]))), extra, bounty: Number(args.bounty) };
-      this.revealCache.set(key, r);
-      return r;
+      if (!e.seen) {
+        const d = lower((await this.fhe.publicDecrypt(look)).clearValues);
+        e.seen = look.map((h) => Number(d[h.toLowerCase()]));
+      }
+      const serial = e.serial ?? 0;
+      let extra = this.skins.get(serial);
+      if (!this.skins.has(serial)) {
+        e.key ??= await this.publicKeyOf(e.skinKey ?? "");
+        extra = await this.skin(serial, e.hidBlock ?? 0, () => BigInt(e.key ?? 0));
+      }
+      const reveal: Reveal = { owner: e.hider ?? "", name: this.name(e.hider ?? ""), ...decodeLook(e.seen), extra, bounty: e.bounty ?? 0 };
+      this.revealCache.set(look[0], { reveal, seen: e.seen, key: e.key });
+      return reveal;
     } catch {
       return null;
     }
   }
 
-  private async publicKeyOf(handle: string): Promise<() => bigint> {
+  /** A skin key the contract made public, as a decimal string; undefined while it cannot be read. */
+  private async publicKeyOf(handle: string): Promise<string | undefined> {
     try {
-      const k = lower((await this.fhe.publicDecrypt([handle])).clearValues)[handle.toLowerCase()];
-      return () => BigInt(k as bigint);
+      return BigInt(lower((await this.fhe.publicDecrypt([handle])).clearValues)[handle.toLowerCase()] as bigint).toString();
     } catch {
-      return () => 0n;
+      return undefined;
     }
   }
 
   private name = (a: string) => (a.toLowerCase() === this.account.toLowerCase() ? "You" : short(a));
 
-  /** Public event feed: only what anyone can see onchain. */
+  private book: Book | null = null;
+  private saved = "";
+  private bookKey = () => `blendlings:history:${this.contract.toLowerCase()}`;
+
+  /** The history this browser already holds for this contract, or an empty one from the deploy block. */
+  private openBook(): Book {
+    try {
+      const raw = this.store?.get(this.bookKey());
+      const k = raw ? (JSON.parse(raw) as Book) : null;
+      if (k && k.v === 1 && Number.isInteger(k.to) && k.to >= this.deployBlock - 1 && Array.isArray(k.recent) && k.tally && typeof k.tally === "object") {
+        this.saved = raw!;
+        return k;
+      }
+    } catch {
+      /* unreadable: start over from the deploy block */
+    }
+    return { v: 1, to: this.deployBlock - 1, tally: {}, recent: [] };
+  }
+
+  private keepBook(book: Book) {
+    const now = JSON.stringify(book);
+    if (now === this.saved) return;
+    this.saved = now;
+    try {
+      this.store?.set(this.bookKey(), now);
+    } catch {
+      /* storage full or switched off: the history is read again next visit */
+    }
+  }
+
+  /** The contract's logs from the wallet's node; if it refuses, from a public node, up to the block that one has. */
+  private async logs(from: number, to: number): Promise<{ logs: Log[]; to: number }> {
+    try {
+      return { logs: await logsBetween(this.provider, this.contract, from, to), to };
+    } catch (e) {
+      if (!this.backup) throw e;
+      return this.backup(async (p) => {
+        const head = Math.min(to, await p.getBlockNumber());
+        return { logs: await logsBetween(p, this.contract, from, head), to: head };
+      });
+    }
+  }
+
+  /** Public event feed: only what anyone can see onchain. Read once from the deploy block, then only the blocks
+   *  since the last read: the rest is kept (in this object, and in the browser between visits). */
   private async history(): Promise<{ feed: FeedItem[]; reveals: Reveal[]; leaders: Leader[] }> {
+    const book = (this.book ??= this.openBook());
     const latest = await this.provider.getBlockNumber();
-    const from = Math.max(this.deployBlock, latest - 45_000);
-    const logs: EventLog[] = [];
-    for (let start = from; start <= latest; start += 9_000) {
-      const chunk = (await this.game.queryFilter("*", start, Math.min(latest, start + 8_999))) as EventLog[];
-      logs.push(...chunk.filter((l) => "eventName" in l));
-    }
-    const feed: FeedItem[] = [];
-    const reveals: Reveal[] = [];
-    const tally = new Map<string, Leader>();
-    const t = (a: string) => {
-      const k = a.toLowerCase();
-      if (!tally.has(k)) tally.set(k, { name: this.name(a), catches: 0, escapes: 0, earned: 0, me: k === this.account.toLowerCase() });
-      return tally.get(k)!;
-    };
-    let id = 0;
-    for (const l of logs) {
-      const a = l.args;
-      if (l.eventName === "Hid") feed.push({ id: ++id, kind: "hide", text: `${this.name(a.player)} vanished into the room.` });
-      if (l.eventName === "Looked") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} looked into a room.` });
-      if (l.eventName === "Sought") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} fired a round of paint shots.` });
-      if (l.eventName === "Scanned") feed.push({ id: ++id, kind: "seek", text: `${this.name(a.seeker)} scanned two areas.` });
-      if (l.eventName === "SlippedAway") {
-        t(a.player).escapes++;
-        t(a.player).earned += Number(a.bounty);
+    let fresh: Entry[] = [];
+    if (latest > book.to) {
+      const read = await this.logs(book.to + 1, latest);
+      for (const l of read.logs) {
+        const x = this.game.interface.parseLog({ topics: [...l.topics], data: l.data });
+        const e = x && toEntry(x.name, x.args, l.blockNumber, l.index);
+        if (e) fresh.push(e);
       }
-      if (l.eventName === "Caught") {
-        t(a.seeker).catches++;
-        t(a.seeker).earned += Number(a.bounty);
-      }
-      if (l.eventName === "SlippedAway") feed.push({ id: ++id, kind: "escape", text: `${this.name(a.player)} slipped away with ${a.bounty} seeds.` });
-      if (l.eventName === "Caught") {
-        const r = await this.decodeCaught(a);
-        if (r) reveals.push(r);
-        const where = r && PATCHES[r.region] ? ` on the ${PATCHES[r.region].name.toLowerCase()}` : "";
-        feed.push({ id: ++id, kind: "catch", text: `${this.name(a.seeker)} splattered ${this.name(a.hider)}'s Blendling${where} for ${a.bounty} seeds.` });
+      const settled = read.to - UNSETTLED;
+      if (settled > book.to) {
+        for (const e of fresh) {
+          if (e.b > settled) continue;
+          count(book.tally, e);
+          book.recent.push(e);
+        }
+        book.recent = book.recent.slice(-RECENT);
+        book.to = settled;
+        fresh = fresh.filter((e) => e.b > settled);
       }
     }
-    const leaders = [...tally.values()].sort((x, y) => y.earned - x.earned).slice(0, 6);
-    return { feed: feed.reverse().slice(0, 60), reveals: reveals.reverse().slice(0, 8), leaders };
+    const entries = [...book.recent, ...fresh];
+    const tally: Book["tally"] = {};
+    for (const [k, v] of Object.entries(book.tally)) tally[k] = [...v];
+    for (const e of fresh) count(tally, e);
+
+    // the newest catches are shown as they were painted: decrypted together, and only once
+    const shown = await Promise.all(entries.filter((e) => e.n === "Caught").slice(-8).map((e) => this.decodeCaught(e)));
+    const reveals = shown.filter((r): r is Reveal => !!r).reverse();
+    this.keepBook(book);
+
+    const feed: FeedItem[] = entries.map((e) => {
+      const id = e.b * 10_000 + e.i;
+      const who = this.name(e.who);
+      if (e.n === "Hid") return { id, kind: "hide", text: `${who} vanished into the room.` };
+      if (e.n === "Looked") return { id, kind: "seek", text: `${who} looked into a room.` };
+      if (e.n === "Sought") return { id, kind: "seek", text: `${who} fired a round of paint shots.` };
+      if (e.n === "Scanned") return { id, kind: "seek", text: `${who} scanned two areas.` };
+      if (e.n === "SlippedAway") return { id, kind: "escape", text: `${who} slipped away with ${e.bounty} seeds.` };
+      const patch = e.seen ? PATCHES[e.seen[0]] : undefined;
+      const where = patch ? ` on the ${patch.name.toLowerCase()}` : "";
+      return { id, kind: "catch", text: `${who} splattered ${this.name(e.hider ?? "")}'s Blendling${where} for ${e.bounty} seeds.` };
+    });
+    const me = this.account.toLowerCase();
+    const leaders = Object.entries(tally)
+      .map(([a, [catches, escapes, earned]]) => ({ name: this.name(a), catches, escapes, earned, me: a.toLowerCase() === me }))
+      .sort((x, y) => y.earned - x.earned)
+      .slice(0, 6);
+    return { feed: feed.reverse().slice(0, 60), reveals, leaders };
   }
 
   private async send(p: Promise<any>, step: Step, label = "Waiting for the block…") {
@@ -329,7 +470,8 @@ export class LiveGame {
       const x = this.game.interface.parseLog(l);
       if (x?.name !== "Caught") continue;
       step("Revealing what you caught…");
-      const r = await this.decodeCaught(x.args);
+      const e = toEntry("Caught", x.args, l.blockNumber, l.index);
+      const r = e && (await this.decodeCaught(e));
       if (r) caught.push(r);
     }
     step("Reading your private rustles…");

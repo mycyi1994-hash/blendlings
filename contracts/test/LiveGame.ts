@@ -180,4 +180,71 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     expect(h.reveals).to.have.length(0);
     expect(h.feed[0].text).to.match(/slipped away with 55/);
   });
+
+  it("keeps the public history between visits and reads only the new blocks", async function () {
+    await hiderGame.join(step);
+    await seekerGame.join(step);
+    const rug = PATCHES.find((p) => p.name === "Living room rug")!;
+    const [x0, , z0] = regionBox(GRID_MAP, rug);
+    const at = { region: rug.id, gx: x0 + 2, gz: z0 + 2 };
+    const extra = { yaw: 0.5, ox: 0, oz: 0, mini: false, brush: new Uint8Array([4, 3, 2, 1]) };
+    await hiderGame.hide({ ...at, ...perfectLook(rug), extra }, step);
+    await seekerGame.look(ZONE_OF[rug.id], step);
+    expect((await seekerGame.seek([{ gx: at.gx, gz: at.gz }], step)).caught).to.have.length(1);
+    await ethers.provider.send("hardhat_mine", ["0x1770"]); // 6,000 blocks: the round is long settled
+
+    const [, , , stranger] = await ethers.getSigners();
+    const kept = new Map<string, string>();
+    const store = { get: (k: string) => kept.get(k) ?? null, set: (k: string, v: string) => void kept.set(k, v) };
+    // what the history asks of the node, and of the relayer
+    const asked: { fromBlock: number; toBlock: number }[] = [];
+    const node = (refuse: (f: { fromBlock: number; toBlock: number }) => boolean) =>
+      new Proxy(ethers.provider, {
+        get(t, k) {
+          if (k === "getLogs")
+            return async (f: any) => {
+              asked.push(f);
+              if (refuse(f)) throw new Error("range refused");
+              return t.getLogs(f);
+            };
+          const v = Reflect.get(t, k, t);
+          return typeof v === "function" ? v.bind(t) : v;
+        },
+      }) as typeof ethers.provider;
+    let decryptions = 0;
+    const counting = { ...adapter(stranger), publicDecrypt: (hs: string[]) => (decryptions++, fhevm.publicDecrypt(hs)) };
+    const visit = (p: typeof ethers.provider, keep: object) => new LiveGame(p, stranger, stranger.address, hiderGame.contract, counting, 0, keep).load();
+
+    // first visit: a node that refuses more than 2,500 blocks at once is asked for halves until it answers
+    const first = await visit(node((f) => f.toBlock - f.fromBlock > 2500), { store });
+    expect(asked.length).to.be.greaterThan(2);
+    expect(first.feed[0].text).to.match(/splattered .* on the living room rug for 55 seeds/);
+    expect(first.feed.map((x) => x.kind)).to.deep.eq(["catch", "seek", "seek", "hide"]);
+    expect(first.leaders).to.deep.eq([{ name: first.leaders[0].name, catches: 1, escapes: 0, earned: 55, me: false }]);
+    expect(first.reveals[0]).to.deep.include(at);
+    expect(first.reveals[0].extra).to.deep.eq(extra);
+    expect(decryptions).to.eq(2); // the caught look and its skin key
+    expect(kept.size).to.eq(1);
+
+    // second visit, another object: the same history, only the newest blocks read, nothing decrypted again
+    asked.length = 0;
+    decryptions = 0;
+    const head = await ethers.provider.getBlockNumber();
+    const second = await visit(node(() => false), { store });
+    expect(asked).to.have.length(1);
+    expect(asked[0].fromBlock).to.eq(head - 4);
+    expect(decryptions).to.eq(0);
+    expect(second.feed).to.deep.eq(first.feed);
+    expect(second.leaders).to.deep.eq(first.leaders);
+    expect(second.reveals[0]).to.deep.include(at);
+    expect(second.reveals[0].extra).to.deep.eq(extra);
+
+    // a wallet whose node refuses every log query: the history comes from the backup node
+    const third = await visit(node(() => true), { backup: (read: any) => read(ethers.provider) });
+    expect(third.feed).to.deep.eq(first.feed);
+    // and with no backup the refusal is not swallowed
+    let refused = false;
+    await visit(node(() => true), {}).catch(() => (refused = true));
+    expect(refused).to.eq(true);
+  });
 });
