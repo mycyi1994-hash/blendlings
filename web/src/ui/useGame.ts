@@ -50,6 +50,10 @@ export type Actions = {
 };
 
 export type Busy = { label: string } | null;
+/** What happened to your Blendling while it hides, for you alone: a seeker paid to look (your share), a close call
+ *  (a seeker looked into your very room: bot match only, onchain the room is encrypted), or a round of balls that
+ *  missed you. */
+export type Notice = { id: number; kind: "paid" | "close" | "survived"; seeds: number };
 export type Alert = { by: string; bounty: number; hider: E.Hider } | null;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -59,6 +63,10 @@ export function useGame(mode: Mode, paused = false) {
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [alert, setAlert] = useState<Alert>(null);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const noticeId = useRef(0);
+  const notify = (kind: Notice["kind"], seeds: number) => setNotices((n) => [...n, { id: ++noticeId.current, kind, seeds }].slice(-4));
+  const dropNotice = useCallback((id: number) => setNotices((n) => n.filter((x) => x.id !== id)), []);
   const [, force] = useState(0);
   const rerender = () => force((x) => x + 1);
 
@@ -68,15 +76,27 @@ export function useGame(mode: Mode, paused = false) {
   const world = useRef<E.World>(E.newWorld(rng.current));
   const reveals = useRef<E.CaughtInfo[]>([]);
 
+  const lastMine = useRef(0);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   useEffect(() => {
     if (mode !== "practice") return;
     const t = setInterval(() => {
       if (document.hidden || pausedRef.current) return;
-      const mine = world.current.slots.find((s) => s?.owner === E.ME);
-      const r = E.tick(world.current, rng.current);
+      const w = world.current;
+      const mine = w.slots.find((s) => s?.owner === E.ME);
+      const before = mine?.bounty ?? 0;
+      const r = E.tick(w, rng.current);
       if (r.youWereCaught && mine) setAlert({ ...r.youWereCaught, hider: mine });
+      const fresh = w.mine.filter((m) => m.id > lastMine.current);
+      if (w.mine.length) lastMine.current = w.mine[w.mine.length - 1].id;
+      const still = w.slots.find((s) => s?.owner === E.ME);
+      if (mine && still) {
+        const gain = still.bounty - before;
+        if (fresh.some((m) => m.kind === "close")) notify("close", gain);
+        else if (gain > 0) notify("paid", gain);
+        if (fresh.some((m) => m.kind === "survived")) notify("survived", 0);
+      }
       rerender();
     }, 3500);
     return () => clearInterval(t);
@@ -84,14 +104,28 @@ export function useGame(mode: Mode, paused = false) {
 
   // ---------------- sepolia
   const live = useRef<LiveGame | null>(null);
+  /** Rounds of balls fired by others while you hide, not settled yet: once they are and you are still there, you made it. */
+  const shotsAtMe = useRef(0);
   const [liveState, setLiveState] = useState<LiveState | null>(null);
   const refresh = useCallback(async () => {
     if (!live.current) return;
     const before = liveState?.mine;
     const next = await live.current.load();
     if (before && !next.mine) {
+      shotsAtMe.current = 0;
       const r = next.reveals.find((x) => x.owner.toLowerCase() === next.account.toLowerCase());
       if (r) setAlert({ by: "A seeker", bounty: r.bounty, hider: before });
+    }
+    if (before && next.mine) {
+      // your share of every look and scan (onchain nobody, you included, learns which room was looked into)
+      const gain = next.mine.bounty - before.bounty;
+      if (gain > 0) notify("paid", gain);
+      const seen = Math.max(0, ...(liveState?.feed ?? []).map((f) => f.id));
+      shotsAtMe.current += next.feed.filter((f) => f.id > seen && /fired a round of paint shots/.test(f.text) && !f.text.startsWith("You ")).length;
+      if (shotsAtMe.current && next.pendingSeeks === 0) {
+        shotsAtMe.current = 0;
+        notify("survived", 0);
+      }
     }
     setLiveState(next);
   }, [liveState]);
@@ -268,7 +302,16 @@ export function useGame(mode: Mode, paused = false) {
     (window as any).__grid = GRID_MAP;
   }
 
-  return { view, actions, busy, error, setError, alert, setAlert, xray };
+  /** Bot match: every Blendling hiding but yours (for the squeaks a seeker hears; the bots' spots are local data). */
+  const hiders = useCallback(
+    (): E.Target[] =>
+      mode === "practice"
+        ? world.current.slots.flatMap((s, id) => (s && s.owner !== E.ME ? [{ ...s, id, name: world.current.players[s.owner].name }] : []))
+        : [],
+    [mode],
+  );
+
+  return { view, actions, busy, error, setError, alert, setAlert, xray, notices, dropNotice, hiders };
 }
 
 /** Camouflage grade shown after hiding. */

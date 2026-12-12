@@ -93,6 +93,7 @@ export function Help({ onClose }: { onClose: () => void }) {
             <ul>
               <li>{L(`Look into a room (${touchHelp ? "the Look button" : "E"}, ${SEEK_COST} seeds) and whoever hides there shows up. The map opens up to ${MAX_LOOKS} rooms at once.`, `방을 들여다보면(${touchHelp ? "들여다보기 버튼" : "E 키"}, 씨앗 ${SEEK_COST}개) 거기 숨은 사람이 나타나요. 지도에서는 한 번에 ${MAX_LOOKS}곳까지 열어요.`)}</li>
               <li>{L("Five paint balls. Hit someone and they are found.", "페인트 볼은 다섯 개. 맞히면 찾은 거예요.")}</li>
+              <li>{L("Every 20 seconds the hiders squeak. Listen for where.", "20초마다 숨은 사람들이 소리를 내요. 어디서 나는지 들어 보세요.")}</li>
               <li>{L("A sloppy painter is caught by a near miss too.", "엉성하게 칠한 사람은 근처에만 떨어져도 맞아요.")}</li>
             </ul>
           </div>

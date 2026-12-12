@@ -74,3 +74,8 @@ export function Stick({ onMove }: { onMove: (x: number, y: number) => void }) {
     </div>
   );
 }
+
+/** Opens a post on X with this text (the player writes and sends it themselves). */
+export function shareOnX(text: string) {
+  window.open(`https://x.com/intent/tweet?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+}

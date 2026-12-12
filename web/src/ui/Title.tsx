@@ -47,6 +47,8 @@ export function Title(props: {
   /** Sepolia before a wallet is connected: who hides in the room, read without a wallet (null: not read yet). */
   peek: Peek | null;
   onInvite: () => void;
+  /** Your first seek is still ahead (the first-round steps have not been done): point the way in. */
+  firstSeek?: boolean;
 }) {
   const { view, busy } = props;
   const m = view.mine;
@@ -150,7 +152,15 @@ export function Title(props: {
                 </span>
               </button>
             )}
-            <button className="choice seek" disabled={busy || view.othersHiding === 0 || (!view.ticket && view.seeds < SEEK_COST)} onClick={props.onSeek}>
+            {props.firstSeek && !m && view.othersHiding > 0 && view.joined && (
+              <p className="start-hint" role="note">
+                <Icon name="arrow" size={16} />{" "}
+                {props.mode === "sepolia"
+                  ? L(`Start here: ${view.othersHiding} hiding in this house right now. One wallet is enough to seek. Press Seek, walk in, point at a room and press E.`, `여기서 시작하세요: 지금 이 집에 ${view.othersHiding}명이 숨어 있어요. 찾기는 지갑 하나로 돼요. 찾기를 누르고, 들어가서, 방을 겨냥해 E를 누르세요.`)
+                  : L(`Start here: ${view.othersHiding} bots are hiding. Press Seek, walk in, point at a room and press E.`, `여기서 시작하세요: 봇 ${view.othersHiding}명이 숨어 있어요. 찾기를 누르고, 들어가서, 방을 겨냥해 E를 누르세요.`)}
+              </p>
+            )}
+            <button className={`choice seek ${props.firstSeek && !m && view.othersHiding > 0 && view.joined ? "first" : ""}`} disabled={busy || view.othersHiding === 0 || (!view.ticket && view.seeds < SEEK_COST)} onClick={props.onSeek}>
               <Icon name="target" size={26} />
               <span className="c-title">{L("Seek", "찾기")}</span>
               <span className="c-sub">{view.othersHiding === 0 ? L("Nobody is hiding", "숨은 사람이 없어요") : L(`${view.othersHiding} hidden somewhere. Look room by room, spot them, shoot`, `${view.othersHiding}명이 숨어 있어요. 방을 열고, 찾아서, 쏘세요`)}</span>

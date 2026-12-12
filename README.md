@@ -19,7 +19,7 @@ pay to look into.**
   **Online · Sepolia** plays the contract below ([a full round in about 10 minutes](#judge-a-full-round-on-sepolia-about-10-minutes)).
 
 You walk into a house and its garden as a Blendling, a chubby, smooth, faceless little mannequin, in first or third
-person. You have 120 seconds to stop wherever you like (a rug, the kitchen floor, the lawn, the garden path), press **E**,
+person. You have three minutes to stop wherever you like (a rug, the kitchen floor, the lawn, the garden path), press **E**,
 strike a pose, turn, shrink if you like, and paint yourself to vanish: a base coat per body part, then a brush,
 a paint bucket, a spray and a straight line right on your body for the edges, shadows and stripes behind you. Seekers walk the same house and **see you
 standing there**, exactly as you painted yourself, if their eyes are good enough. They have five paint balls: aim,
@@ -106,7 +106,7 @@ right place.
 Space to jump, hold Space against a wall to climb it (let go to hang, S to drop), **V** to switch between first and
 third person. Furniture and other objects are scenery: you walk round them, never onto them.
 
-**Hide (120 s): stop anywhere → paint, brush & pose → hide.**
+**Hide (3 min): stop anywhere → paint, brush & pose → hide.**
 1. Walk wherever you like in the 14 areas: the living room, the kitchen, the bedrooms, the garage, the patio, the
    lawn, the pond, the vegetable patch, the basement, the wine cellar. Every floor, rug, mat, path and lawn is a hiding
    place (74 floor regions on Sepolia); no piece of furniture is. A gold ring under your feet and a **Hide on the
@@ -131,7 +131,7 @@ third person. Furniture and other objects are scenery: you walk round them, neve
 5. Stake 40 seeds and hide. The **worst-painted part of the base coat** sets how close a ball must land to splash
    you; the dock shows it live.
 
-**Seek (180 s): walk → look → find → shoot.**
+**Seek (8 min): walk → listen → look → find → shoot.**
 1. **Look.** Walking in is free, and the house looks empty. Point the crosshair into any of the 14 areas (through a
    door, across the garden, up to 20 m away; the button names the room) and press **E** (**Look in the kitchen**):
    15 seeds, shared by everyone hiding, and whoever hides *in that area* is suddenly standing there in their paint.
@@ -150,6 +150,10 @@ third person. Furniture and other objects are scenery: you walk round them, neve
 4. **Done** (or the last ball) sends your shots, encrypted, to the contract: it is the referee, and what it settles
    is what counts.
 
+**Listen.** Every 20 seconds the hiders squeak, each from where it stands: left or right, ahead or muffled behind you,
+louder when near (a countdown sits next to the timer). In the bot match every bot squeaks. Online, only the hiders your
+looks have shown you do: the others' spots are ciphertext even to your own browser.
+
 Boxes are measured on the floor plan (x, z), so a ball that lands on a tabletop still catches a Blendling hiding on the
 floor next to it, and there is nowhere a ball can't reach. The basement and the cellar have their own floor plan, so balls upstairs never catch
 anyone downstairs. Catches take the whole bounty and show the hider in its paint and pose to everyone. A ball that misses but
@@ -157,7 +161,10 @@ lands in the same 8 × 8 m square as a hider gives you a private **rustle**. You
 misses stay marked in the room, on your screen only.
 
 **Earn.** Every scan and every look pays its fee to everyone hiding, wherever the seeker looked. After two minutes in hiding you can slip away with
-your bounty, and where you hid is never revealed.
+your bounty, and where you hid is never revealed. While you hide, your screen tells you as it happens: a seeker paid to
+look (your share), a round of balls flew and missed you, and, in the bot match, a **close call**: a seeker looked into
+your very room, which pays 5 seeds more. Online that last one cannot exist: which room was looked into is encrypted,
+from you too.
 
 The timer pauses while the chain is working, so waiting for a block never costs you time.
 
@@ -176,7 +183,8 @@ The timer pauses while the chain is working, so waiting for a block never costs 
   and coat stand looks suspicious.
 
 Your first round shows its three steps at the top left (stand, paint, hide; look, spot, shoot) and then never again.
-The result screen has **Seek again** for another round straight away, and on a phone the paint dock folds away with
+The result screen replays each catch (the camera circles the Blendling in the paint it hid in), has **Share on X**
+(so does slipping away) and **Seek again** for another round straight away, and on a phone the paint dock folds away with
 the handle on its top edge so you can see your whole body.
 
 The interface is in English and Korean: it follows the browser's language, and the **EN / 한** button on the title
@@ -208,8 +216,11 @@ is anyone in another area: each takes another look.
   and line straight on the 3D body that only fools the eye); seekers choose which rooms to pay for, then have to
   actually spot a painted body against a busy room, with five balls.
 - **Hide wherever you stand.** One key, no hiding spots to find, no object to pick; furniture is scenery.
+- **Something happens on both sides.** Seekers hear the hiders squeak every 20 seconds, from where they stand; hiders
+  see every look that paid them and every round of balls that missed them, as it happens.
 - **Readable at a glance.** A live meter (Sloppy, Good, Perfect) and the catch distance while you paint; three steps
-  at the top left on your first round; a result card with every find and **Seek again**.
+  at the top left on your first round; a first-visit pointer to the shortest way into a round (seek: one wallet is
+  enough); a result card that replays every find, with **Share on X** and **Seek again**.
 - **No wallet needed to try it.** The **Bots** tab plays the same rules against bots that also scan, on a bigger
   map (house, neighbours, street and park).
 - **Plays on a phone.** Joystick, touch buttons, a paint dock that folds away. English and Korean.
@@ -258,7 +269,7 @@ is anyone in another area: each takes another look.
   claimed region you are not in, who can and cannot decrypt a hider before and after a look, look tickets, the sealed
   skin, the scanner, the 7-bit region lookup, the minimum hiding time, a forged proof, HCU budgets for a full room)
   and 4 that drive the website's own Sepolia class (`web/src/chain/live.ts`) through whole rounds and the kept history.
-- **Website checks.** 14 rule tests, 3 for the sealed skin, 17 level tests (the map matches the contract's table,
+- **Website checks.** 15 rule tests, 3 for the sealed skin, 17 level tests (the map matches the contract's table,
   every area is walkable, every region standable, paint quality matters), plus the backup node order, the relayer
   status and what an error report may carry.
 - **CI** runs all of it, the type check and the build on every push. Typed frontend, one file per screen.

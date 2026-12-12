@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HIDE_SECONDS, HIDE_STAKE, MAX_LOOKS, SEEK_COST, SEEK_SECONDS, SHOTS, type Hider, type SeekResult, type Shot, type Target } from "../game/engine.ts";
+import { HIDE_SECONDS, HIDE_STAKE, MAX_LOOKS, SEEK_COST, SEEK_SECONDS, SHOTS, SQUEAK_SECONDS, type Hider, type SeekResult, type Shot, type Target } from "../game/engine.ts";
 import { HUES, LEVEL, PATCHES, SCAN_ZONES, ZONE_NAMES, ZONE_OF, camoError, catchRadius, hideWorld, isCaught, nearestPaint, paintOf, shotPosAt, tileOf, wasHit, type HidePos, type Look, type V3 } from "../game/room.ts";
 import { CONTRACT, hasContract } from "../chain/browser.ts";
 import { peekRoom, type Peek } from "../chain/peek.ts";
@@ -13,7 +13,7 @@ import { PaintDock, type Draw, type Tool } from "./PaintDock.tsx";
 import { BRUSH_SIZES } from "../three/skin.ts";
 import { WaitingRoom } from "./WaitingRoom.tsx";
 import { L, LANG, msg, setLang, tr } from "../i18n.ts";
-import { Key, where, img, touch, type Kind, type Note, type ScanResult, BusyPill, Stick } from "./bits.tsx";
+import { Key, where, img, touch, type Kind, type Note, type ScanResult, BusyPill, Stick, shareOnX } from "./bits.tsx";
 import { roomLink } from "./Wallets.tsx";
 import { Title } from "./Title.tsx";
 import { Drawer } from "./Drawer.tsx";
@@ -50,7 +50,7 @@ export default function App() {
   const [help, setHelp] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [cipher, setCipher] = useState(false);
-  const { view, actions, busy, error, setError, alert, setAlert, xray } = useGame(mode, screen === "seek");
+  const { view, actions, busy, error, setError, alert, setAlert, xray, notices, dropNotice, hiders } = useGame(mode, screen === "seek");
   const setMode = (m: Mode) => {
     if (m === mode) return;
     const q = new URLSearchParams(location.search);
@@ -89,10 +89,10 @@ export default function App() {
   };
   const [hint, setHint] = useState<string | null>(null);
   const hintTimer = useRef(0);
-  const flash = (h: string) => {
+  const flash = (h: string, ms = 2200) => {
     setHint(h);
     clearTimeout(hintTimer.current);
-    hintTimer.current = window.setTimeout(() => setHint(null), 2200);
+    hintTimer.current = window.setTimeout(() => setHint(null), ms);
   };
 
   // playing
@@ -205,7 +205,7 @@ export default function App() {
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, []);
-  // waiting on the chain does not eat the player's 120 seconds
+  // waiting on the chain does not eat the player's time
   useEffect(() => {
     if (busy && busySince.current == null) busySince.current = Date.now();
     if (!busy && busySince.current != null) {
@@ -222,6 +222,69 @@ export default function App() {
       sfx.tick();
     }
   }, [left, screen]);
+  // Seeking: every SQUEAK_SECONDS each hider squeaks, from where they stand (left or right, ahead or muffled behind,
+  // louder when near). Bot match: every bot. Online: the hiders your looks have shown you (the others' spots are
+  // ciphertext even to your browser). The countdown pauses while the chain works, like the timer.
+  const [squeakIn, setSqueakIn] = useState(SQUEAK_SECONDS);
+  const squeakNow = useRef<() => void>(() => {});
+  squeakNow.current = () => {
+    const me = room.current?.playerPos();
+    if (!me) return;
+    const from = (mode === "practice" ? hiders() : targets).filter((t) => !found.includes(t.id));
+    let near: { rel: number; dist: number } | null = null;
+    from.forEach((t, i) => {
+      const [x, , z] = hideWorld(t);
+      const dx = x - me.x;
+      const dz = z - me.z;
+      const dist = Math.hypot(dx, dz);
+      let rel = Math.atan2(-dx, -dz) - me.yaw;
+      rel = Math.atan2(Math.sin(rel), Math.cos(rel)); // -pi..pi, positive: to your left
+      sfx.squeak(-Math.sin(rel), 0.16 * Math.max(0.06, 1 - dist / 45), Math.abs(rel) > Math.PI / 2, i * 0.3);
+      if (!near || dist < near.dist) near = { rel, dist };
+    });
+    if (!near) return;
+    const { rel, dist } = near as { rel: number; dist: number };
+    const side = Math.abs(rel) < Math.PI / 4 ? L("ahead", "앞쪽") : Math.abs(rel) > (Math.PI * 3) / 4 ? L("behind you", "뒤쪽") : rel > 0 ? L("to your left", "왼쪽") : L("to your right", "오른쪽");
+    const how = dist < 8 ? L("close", "가까이") : dist < 20 ? L("not far", "조금 떨어져서") : L("far off", "멀리서");
+    flash(
+      from.length > 1 ? L(`Squeak! ${from.length} hiders. The nearest is ${side}, ${how}`, `찍찍! ${from.length}명이 소리를 냈어요. 가장 가까운 소리는 ${side}, ${how}`) : L(`Squeak! Someone is ${side}, ${how}`, `찍찍! ${side}에서, ${how} 소리가 났어요`),
+      4000,
+    );
+  };
+  useEffect(() => {
+    if (screen !== "seek") return;
+    let n = SQUEAK_SECONDS;
+    setSqueakIn(n);
+    const t = setInterval(() => {
+      if (busySince.current != null) return;
+      n -= 1;
+      if (n <= 0) {
+        n = SQUEAK_SECONDS;
+        squeakNow.current();
+      }
+      setSqueakIn(n);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [screen]);
+
+  // While you hide: what happens to your Blendling (your share of a look, a close call, balls that missed you),
+  // for a few seconds each.
+  const heard = useRef(0);
+  useEffect(() => {
+    const fresh = notices.filter((n) => n.id > heard.current);
+    if (!fresh.length) return;
+    heard.current = fresh[fresh.length - 1].id;
+    const k = fresh[fresh.length - 1].kind;
+    if (k === "close") sfx.rustle();
+    else if (k === "survived") sfx.escape();
+    else sfx.mark();
+    const timers = fresh.map((n) => window.setTimeout(() => dropNotice(n.id), 7000));
+    return () => timers.forEach(clearTimeout);
+  }, [notices, dropNotice]);
+  /** You slipped away: a card to say so (and to share it). */
+  const [escaped, setEscaped] = useState<{ bounty: number; region: number } | null>(null);
+  const siteLink = () => (mode === "sepolia" ? roomLink() : location.origin + location.pathname);
+
   // the map follows you while it is open
   useEffect(() => {
     if (!mapOpen) return;
@@ -403,6 +466,7 @@ export default function App() {
     setBrushInfo({ painted: 0, undo: 0 });
     setTouched(false);
     setDeadline(Date.now() + HIDE_SECONDS * 1000 * TIME_SCALE);
+    room.current?.stopShowcase();
     setScreen("hide");
     setDrawer(false);
     room.current?.clearMarkers();
@@ -421,6 +485,7 @@ export default function App() {
     setScanResult(null);
     setRescan(false);
     setDeadline(Date.now() + SEEK_SECONDS * 1000 * TIME_SCALE);
+    room.current?.stopShowcase();
     setScreen("seek");
     setDrawer(false);
     const r = room.current;
@@ -515,7 +580,8 @@ export default function App() {
         const gone = targets.filter((t) => found.includes(t.id) && !r.caught.some((c) => c.owner === t.owner)).map((t) => t.name);
         setResult({ kinds, r, gone, looks: Object.keys(opened).length });
         setScreen("results");
-        if (r.caught[0]) rm.focus(hideWorld(r.caught[0]), 2.4);
+        // the replay: the camera circles each Blendling you caught, in the paint it hid in
+        if (r.caught.length) rm.showcase(r.caught.map((c) => hideWorld(c)));
       }, end + 900);
     } catch {
       /* shown */
@@ -668,6 +734,11 @@ export default function App() {
             {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
           </div>
         )}
+        {playing && screen === "seek" && (
+          <div className={`squeak-in ${squeakIn <= 3 ? "soon" : ""}`} title={L("Every 20 seconds the hiders squeak: listen for where", "20초마다 숨은 사람들이 소리를 내요. 어디서 나는지 들어 보세요")} aria-label={L(`Hiders squeak in ${squeakIn} seconds`, `${squeakIn}초 뒤 숨은 사람들이 소리를 내요`)}>
+            <Icon name="soundOn" size={15} /> {squeakIn}
+          </div>
+        )}
         <div className="top-right">
           {screen === "lobby" && !needsWallet && (
             <div className="stats" aria-label={L("Your seeds", "내 씨앗")}>
@@ -724,12 +795,17 @@ export default function App() {
           onJoin={() => actions.join().catch(() => {})}
           onHide={startHide}
           onSeek={startSeek}
-          onSlip={() =>
+          onSlip={() => {
+            const m = view.mine;
             actions
               .slipAway()
-              .then(() => sfx.escape())
-              .catch(() => {})
-          }
+              .then(() => {
+                sfx.escape();
+                if (m) setEscaped({ bounty: m.bounty, region: m.region });
+              })
+              .catch(() => {});
+          }}
+          firstSeek={guide.seek}
           onResolve={() => actions.resolvePending().catch(() => {})}
           onShowMine={() => view.mine && room.current?.focus(hideWorld(view.mine), 2.4)}
           onRoom={() => setDrawer(true)}
@@ -960,6 +1036,12 @@ export default function App() {
         <ResultSplash
           res={result}
           onDone={() => backToLobby()}
+          onReplay={() => room.current?.showcase(result.r.caught.map((c) => hideWorld(c)))}
+          onShare={() => {
+            const n = result.r.caught.length;
+            const seeds = result.r.caught.reduce((a, c) => a + c.bounty, 0);
+            shareOnX(`I caught ${n === 1 ? "a hidden Blendling" : `${n} hidden Blendlings`} and took ${seeds} seeds in Blendlings, a hide-and-seek where you paint yourself to vanish${mode === "sepolia" ? " and your spot stays encrypted onchain until a paint ball lands" : ""}. Can you spot them?\n\n${siteLink()}\n\n#ZamaDeveloperProgram`);
+          }}
           // another round straight away, while someone is still hiding and you can pay for a look
           onAgain={
             view.othersHiding > 0 && (view.ticket || view.seeds >= SEEK_COST) && !busy
@@ -1016,6 +1098,53 @@ export default function App() {
             <button className="btn big" onClick={() => setAlert(null)}>
               OK
             </button>
+          </div>
+        </div>
+      )}
+      {notices.length > 0 && (
+        <div className="notices" role="status">
+          {notices.map((n) => (
+            <div key={n.id} className={`notice ${n.kind}`} onClick={() => dropNotice(n.id)}>
+              <Icon name={n.kind === "survived" ? "check" : n.kind === "close" ? "eye" : "seed"} size={16} />
+              {n.kind === "paid"
+                ? L(`+${n.seeds} seeds: a seeker paid to look`, `+${n.seeds} 씨앗: 술래가 돈을 내고 들여다봤어요`)
+                : n.kind === "close"
+                  ? L(`Close call! A seeker looked into your room · +${n.seeds}`, `아슬아슬! 술래가 내 방을 들여다봤어요 · +${n.seeds}`)
+                  : L("Paint balls flew… and missed you. Still hidden!", "페인트 볼이 날아왔지만 빗나갔어요. 아직 안 들켰어요!")}
+            </div>
+          ))}
+        </div>
+      )}
+      {escaped && screen === "lobby" && (
+        <div className="modal" onClick={() => setEscaped(null)}>
+          <div className="sheet splash good" onClick={(e) => e.stopPropagation()}>
+            <div className="splash-medal">
+              <Icon name="exit" size={30} />
+            </div>
+            <div className="splash-word">{L("Got away!", "탈출 성공!")}</div>
+            <p className="splash-sub">
+              {L(
+                <>
+                  You slipped away from the {where(escaped.region)} with <b>{escaped.bounty}</b> seeds. Nobody will ever learn where you stood.
+                </>,
+                <>
+                  {where(escaped.region)}에서 씨앗 <b>{escaped.bounty}</b>개를 들고 빠져나왔어요. 어디 숨어 있었는지는 아무도 몰라요.
+                </>,
+              )}
+            </p>
+            <div className="two">
+              <button
+                className="btn ghost"
+                onClick={() =>
+                  shareOnX(`I hid in plain sight in Blendlings and slipped away with ${escaped.bounty} seeds. Nobody ever learned where I stood${mode === "sepolia" ? ": my spot and my paint stayed encrypted onchain" : ""}. Think you can find me next time?\n\n${siteLink()}\n\n#ZamaDeveloperProgram`)
+                }
+              >
+                <Icon name="share" size={18} /> {L("Share on X", "X에 공유")}
+              </button>
+              <button className="btn" onClick={() => setEscaped(null)}>
+                OK
+              </button>
+            </div>
           </div>
         </div>
       )}

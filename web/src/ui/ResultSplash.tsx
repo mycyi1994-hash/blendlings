@@ -5,7 +5,7 @@ import { BodyDiagram } from "./PaintDock.tsx";
 import { L } from "../i18n.ts";
 import { where, type Kind } from "./bits.tsx";
 
-export function ResultSplash({ res, onDone, onAgain }: { res: { kinds: Kind[]; r: SeekResult; gone: string[]; looks: number }; onDone: () => void; onAgain?: () => void }) {
+export function ResultSplash({ res, onDone, onAgain, onReplay, onShare }: { res: { kinds: Kind[]; r: SeekResult; gone: string[]; looks: number }; onDone: () => void; onAgain?: () => void; onReplay?: () => void; onShare?: () => void }) {
   const { r, kinds } = res;
   const total = r.caught.reduce((a, c) => a + c.bounty, 0);
   const rustled = kinds.filter((k) => k === "rustle").length;
@@ -51,6 +51,20 @@ export function ResultSplash({ res, onDone, onAgain }: { res: { kinds: Kind[]; r
             </li>
           ))}
         </ul>
+      )}
+      {hit && (onReplay || onShare) && (
+        <div className="two splash-extra">
+          {onReplay && (
+            <button className="btn ghost" onClick={onReplay}>
+              <Icon name="replay" size={18} /> {L("Watch again", "다시 보기")}
+            </button>
+          )}
+          {onShare && (
+            <button className="btn ghost" onClick={onShare}>
+              <Icon name="share" size={18} /> {L("Share on X", "X에 공유")}
+            </button>
+          )}
+        </div>
       )}
       {res.gone.length > 0 && (
         <p className="rustle">

@@ -270,7 +270,10 @@ export class Room {
     this.controls.minDistance = 0.6;
     this.controls.maxDistance = 6.2;
     this.controls.maxPolarAngle = Math.PI * 0.95;
-    this.controls.addEventListener("start", () => (this.idleSpin = false));
+    this.controls.addEventListener("start", () => {
+      this.idleSpin = false;
+      this.showToken++;
+    });
 
     this.scene.add(this.markers, this.actors, this.notes);
 
@@ -1747,9 +1750,48 @@ export class Room {
     });
   }
 
+  /** Replay: the camera circles each point in turn (caught hiders, in the paint they hid in), once round each.
+   *  Any drag on the view, or another camera move, stops it. */
+  private showToken = 0;
+  showcase(points: V3[], seconds = 4.5) {
+    if (!points.length) return;
+    this.idleSpin = false;
+    const token = ++this.showToken;
+    let i = -1;
+    let start = 0;
+    let base = 0;
+    const next = () => {
+      i++;
+      start = performance.now();
+      const p = v3(points[i]);
+      const away = this.camera.position.clone().sub(p);
+      base = Math.atan2(away.x, away.z);
+    };
+    next();
+    this.animations.push(() => {
+      if (token !== this.showToken) return false;
+      let k = (performance.now() - start) / (seconds * 1000);
+      if (k >= 1) {
+        if (i + 1 >= points.length) return false;
+        next();
+        k = 0;
+      }
+      const target = v3(points[i]).add(new THREE.Vector3(0, 0.35, 0));
+      const a = base + k * Math.PI * 2;
+      const want = target.clone().add(new THREE.Vector3(Math.sin(a) * 2.3, 1.05, Math.cos(a) * 2.3));
+      this.camera.position.copy(IS_ATELIER ? want : clipCamera(target, want));
+      this.controls.target.copy(target);
+      return true;
+    });
+  }
+  stopShowcase() {
+    this.showToken++;
+  }
+
   /** Smoothly frame a point on the floor (a hider), from the side the camera is already on. */
   focus(at: V3, distance = 2.2) {
     this.idleSpin = false;
+    this.showToken++;
     const target = v3(at).add(new THREE.Vector3(0, 0.25, 0));
     const away = this.camera.position.clone().sub(target).setY(0);
     if (away.lengthSq() < 1e-4) away.set(0, 0, 1);
@@ -1760,6 +1802,7 @@ export class Room {
   }
 
   overview() {
+    this.showToken++;
     this.focusPoint(new THREE.Vector3(...LEVEL.overview.eye), new THREE.Vector3(...LEVEL.overview.target));
   }
 

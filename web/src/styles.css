@@ -3195,3 +3195,112 @@ a.btn {
     gap: 9px;
   }
 }
+
+/* ------------------------------------------------------------------ squeaks, notices, first round, replay */
+/* every 20 s the hiders squeak: the countdown sits right of the timer */
+.squeak-in {
+  position: absolute;
+  left: calc(50% + 66px);
+  top: 6px;
+  height: calc(var(--hud) - 12px);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border-radius: 99px;
+  background: var(--panel);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: inset 0 0 0 1px var(--edge), var(--sh-1);
+  font: 800 14px / 1 var(--display);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+.squeak-in.soon {
+  background: var(--sun);
+  color: var(--ink);
+  animation: squeak-soon 0.8s infinite;
+}
+@keyframes squeak-soon {
+  50% {
+    transform: scale(1.08);
+  }
+}
+/* what happens to your Blendling while it hides */
+.notices {
+  position: fixed;
+  left: 50%;
+  bottom: 86px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: min(520px, 92vw);
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: var(--ink);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  animation: pop 0.2s ease-out;
+}
+.notice.close {
+  background: var(--coral);
+}
+.notice.survived {
+  background: var(--good);
+}
+/* first time: the way into a round */
+.start-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: rgba(255, 209, 102, 0.95);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.choice.seek.first {
+  box-shadow: 0 0 0 3px var(--sun), var(--shadow);
+  animation: first-glow 1.6s infinite;
+}
+@keyframes first-glow {
+  50% {
+    box-shadow: 0 0 0 7px rgba(255, 201, 60, 0.45), var(--shadow);
+  }
+}
+.splash-extra {
+  margin-top: 4px;
+}
+.splash-extra .btn {
+  padding-inline: 10px;
+}
+@media (max-width: 760px) {
+  .squeak-in {
+    left: auto;
+    right: 14px;
+    top: calc(var(--hud) + 8px);
+    height: 26px;
+  }
+  .squeak-in.soon {
+    animation: none;
+  }
+  .notices {
+    bottom: 120px;
+  }
+}

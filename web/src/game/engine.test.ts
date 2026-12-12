@@ -7,7 +7,7 @@ import type { Look } from "./room.ts";
 
 process.env.BLENDLINGS_LEVEL = "house";
 const E = await import("./engine.ts");
-const { HIDE_STAKE, ME, SCAN_COST, SEEK_COST, START_SEEDS, hide, look, mulberry32, newWorld, scan, slipAway, tick } = E;
+const { CLOSE_BONUS, HIDE_STAKE, ME, SCAN_COST, SEEK_COST, START_SEEDS, hide, look, mulberry32, newWorld, scan, slipAway, tick } = E;
 /** A whole seek the way a player does it: pay to look, then fire. */
 const seek = (w: World, who: string, shots: Parameters<typeof E.seek>[2]) => (look(w, who, 0), E.seek(w, who, shots));
 const R = await import("./room.ts");
@@ -125,7 +125,8 @@ it("a full round: hide, a rustle in the same 8 m square, get found; bounty and f
   assert.equal(miss.rustles, tileOf(near.gx, near.gz) === tileOf(at.gx, at.gz) ? 1 : 0);
   const hit = seek(w, "Pip", [{ gx: at.gx + 40, gz: at.gz }, { gx: at.gx - 1, gz: at.gz + 1 }]);
   assert.equal(hit.caught.length, 1);
-  assert.equal(hit.caught[0].bounty, HIDE_STAKE + 2 * SEEK_COST);
+  // the test seeker looks into area 0 before each round: a close call pays when that is the rug's area
+  assert.equal(hit.caught[0].bounty, HIDE_STAKE + 2 * SEEK_COST + (ZONE_OF[rug.id] === 0 ? 2 * CLOSE_BONUS : 0));
   assert.equal(hit.rustles & 0b10, 0b10);
   // the reveal says which ball found you
   assert.equal(wasHit(hit.caught[0], { gx: at.gx - 1, gz: at.gz + 1 }), true);
@@ -153,7 +154,7 @@ it("a look shows one area: who hides there, as painted; the rest of the house st
   assert.deepEqual(seen.map((t) => t.name), ["Pip", "Fern"], "what an earlier look showed stays shown");
   assert.equal(seen[1].extra?.mini, true);
   assert.equal(w.players[ME].seeds, START_SEEDS - 3 * SEEK_COST);
-  assert.equal(w.slots[0]!.bounty + w.slots[1]!.bounty, 2 * HIDE_STAKE + 3 * SEEK_COST, "the fees went to the hiders");
+  assert.equal(w.slots[0]!.bounty + w.slots[1]!.bounty, 2 * HIDE_STAKE + 3 * SEEK_COST + 2 * CLOSE_BONUS, "the fees went to the hiders, and a close call to each");
 
   // several areas in one look: the fee for each, and never more than three
   const w2 = newWorld(mulberry32(2), 0);
@@ -206,8 +207,24 @@ it("slipping away pays the bounty", () => {
   const at = middle(0);
   hide(w, ME, { ...at, ...plain() });
   seek(w, "Pip", [{ gx: at.gx + 60, gz: at.gz + 60 }]);
-  assert.equal(slipAway(w, ME), HIDE_STAKE + SEEK_COST);
-  assert.equal(w.players[ME].seeds, START_SEEDS + SEEK_COST);
+  const close = ZONE_OF[at.region] === 0 ? CLOSE_BONUS : 0;
+  assert.equal(slipAway(w, ME), HIDE_STAKE + SEEK_COST + close);
+  assert.equal(w.players[ME].seeds, START_SEEDS + SEEK_COST + close);
+});
+
+it("a close call pays, and you hear about it; so does a round of balls that missed you", () => {
+  const w = newWorld(mulberry32(4), 0);
+  const a = PATCHES[0];
+  const other = [...Array(R.ZONE_NAMES.length).keys()].find((z) => z !== ZONE_OF[a.id])!;
+  hide(w, ME, { ...middle(a.id), ...plain() });
+  look(w, "Pip", other);
+  assert.equal(w.slots[0]!.bounty, HIDE_STAKE + SEEK_COST, "a look elsewhere: the fee share only");
+  assert.equal(w.mine.length, 0);
+  look(w, "Pip", ZONE_OF[a.id]);
+  assert.equal(w.slots[0]!.bounty, HIDE_STAKE + 2 * SEEK_COST + CLOSE_BONUS, "a look into your room: the share and the bonus");
+  assert.deepEqual(w.mine.map((m) => m.kind), ["close"]);
+  E.seek(w, "Pip", [{ gx: 0, gz: 0 }]);
+  assert.deepEqual(w.mine.map((m) => m.kind), ["close", "survived"]);
 });
 
 it("bots hide inside their region", () => {
@@ -220,12 +237,12 @@ it("seeds are conserved over a long simulated game (except refills)", () => {
   const w = newWorld(rng, 4);
   let expected = total(w);
   for (let i = 0; i < 3000; i++) {
-    const before = total(w);
+    const before = total(w) - w.bonus;
     tick(w, rng);
-    const delta = total(w) - before;
+    const delta = total(w) - w.bonus - before;
     assert.ok(delta % 150 === 0, `unexpected seed delta ${delta}`);
     expected += delta;
-    assert.equal(total(w), expected);
+    assert.equal(total(w) - w.bonus, expected);
   }
 });
 

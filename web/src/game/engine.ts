@@ -14,8 +14,14 @@ export const SEEK_COST = 15;
 /** How many areas one look can open (each costs the fee). Same as the contract's MAX_LOOKS. */
 export const MAX_LOOKS = 3;
 export const SCAN_COST = 10;
-export const HIDE_SECONDS = 120;
-export const SEEK_SECONDS = 180;
+export const HIDE_SECONDS = 180;
+export const SEEK_SECONDS = 480;
+/** Every this many seconds of a seek, each hider squeaks: the seeker hears from where (left, right, ahead, behind,
+ *  near or far). */
+export const SQUEAK_SECONDS = 20;
+/** Bot match only: a hider whose room a seeker looks into earns this much on top of their share of the fee (a close
+ *  call pays). Onchain the room looked into is encrypted, so nobody, the hider included, can tell. */
+export const CLOSE_BONUS = 5;
 
 /** Where a Blendling hides (region and grid step) plus the look: four part paints, four part patterns and a
  *  (cosmetic) pose, and the extras only the eye cares about (facing, size, brush paint). */
@@ -33,12 +39,19 @@ export type SeekResult = { caught: CaughtInfo[]; rustles: number };
 export type Target = Hider & { id: number; owner: string; name: string; bounty: number; radius: number; inside: boolean };
 export type FeedItem = { id: number; kind: "hide" | "seek" | "catch" | "escape" | "info"; text: string };
 
+/** What happened to your own Blendling while it hid (you see these, nobody else): a seeker looked into your room
+ *  (close call), or a round of balls was fired and missed you. */
+export type MineEvent = { id: number; kind: "close" | "survived"; seeds: number };
+
 export type World = {
   now: number;
   slots: (Slot | null)[];
   players: Record<string, Player>;
   feed: FeedItem[];
   seq: number;
+  mine: MineEvent[];
+  /** Seeds paid out as close-call bonuses so far (the only seeds the bot match makes, besides refills). */
+  bonus: number;
 };
 
 const BOTS = ["Mossy", "Pip", "Fern", "Clover", "Pebble", "Dune", "Petal", "Sprig", "Juniper", "Rook"];
@@ -54,7 +67,7 @@ export const mulberry32 = (seed: number): Rng => () => {
 const pick = <T,>(rng: Rng, xs: T[]): T => xs[Math.floor(rng() * xs.length)];
 
 export function newWorld(rng: Rng, botHiders = 4): World {
-  const w: World = { now: 0, slots: Array(MAX_SLOTS).fill(null), players: {}, feed: [], seq: 0 };
+  const w: World = { now: 0, slots: Array(MAX_SLOTS).fill(null), players: {}, feed: [], seq: 0, mine: [], bonus: 0 };
   w.players[ME] = { name: "You", seeds: START_SEEDS, catches: 0, escapes: 0, best: 0, bot: false };
   for (const b of BOTS) w.players[b] = { name: b, seeds: START_SEEDS, catches: 0, escapes: 0, best: 0, bot: true };
   const order = [...BOTS].sort(() => rng() - 0.5);
@@ -62,6 +75,10 @@ export function newWorld(rng: Rng, botHiders = 4): World {
   w.feed = [];
   log(w, "info", `${LEVEL.title} opens. ${botHiders} Blendlings are already hiding somewhere.`);
   return w;
+}
+
+function note(w: World, kind: MineEvent["kind"], seeds: number) {
+  w.mine = [...w.mine, { id: ++w.seq, kind, seeds }].slice(-20);
 }
 
 function log(w: World, kind: FeedItem["kind"], text: string) {
@@ -136,7 +153,13 @@ export function look(w: World, seeker: string, area: number | number[]) {
   p.ticket = true;
   p.seen ??= {};
   w.slots.forEach((s, i) => {
-    if (s && s.owner !== seeker && areas.includes(ZONE_OF[s.region])) p.seen![i] = hideKey(s);
+    if (s && s.owner !== seeker && areas.includes(ZONE_OF[s.region])) {
+      p.seen![i] = hideKey(s);
+      // a close call pays
+      s.bounty += CLOSE_BONUS;
+      w.bonus += CLOSE_BONUS;
+      if (s.owner === ME) note(w, "close", CLOSE_BONUS);
+    }
   });
 }
 
@@ -163,6 +186,7 @@ export function seek(w: World, seeker: string, shots: Shot[]): SeekResult {
       w.slots[i] = null;
     }
   }
+  if (targets.some((t) => t.s.owner === ME) && !res.caught.some((c) => c.owner === ME)) note(w, "survived", 0);
   if (res.caught.length)
     for (const c of res.caught)
       log(w, "catch", `${p.name} splattered ${c.name}'s Blendling on the ${PATCHES[c.region].name.toLowerCase()} and took ${c.bounty} seeds.`);
