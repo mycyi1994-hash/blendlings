@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HIDE_SECONDS, HIDE_STAKE, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type CaughtInfo, type Hider, type SeekResult, type Shot, type Target } from "../game/engine.ts";
+import { HIDE_SECONDS, HIDE_STAKE, MAX_LOOKS, SCAN_COST, SEEK_COST, SEEK_SECONDS, SHOTS, type CaughtInfo, type Hider, type SeekResult, type Shot, type Target } from "../game/engine.ts";
 import { HUES, LEVEL, PATCHES, POSES, SCAN_ZONES, ZONE_NAMES, ZONE_OF, camoError, catchRadius, hideWorld, isCaught, nearestPaint, paintOf, shotPosAt, tileOf, wasHit, type HidePos, type Look, type V3 } from "../game/room.ts";
 import { CONTRACT, hasContract } from "../chain/browser.ts";
+import { peekRoom, type Peek } from "../chain/peek.ts";
 import { askWallets, rememberWallet, watchWallets, type Wallet } from "../chain/wallets.ts";
 import { Room, type Aim, type PlayStatus } from "../three/scene.ts";
 import { NEUTRAL_LOOK, SEEKER_LOOK } from "../three/avatar.ts";
 import { grade, useGame, type Mode, type View } from "./useGame.ts";
 import { isMuted, setMuted, sfx } from "./sfx.ts";
 import { Icon } from "./icons.tsx";
-import { BodyDiagram, PaintDock, type Tool } from "./PaintDock.tsx";
+import { BodyDiagram, PaintDock, type Draw, type Tool } from "./PaintDock.tsx";
 import { BRUSH_SIZES } from "../three/skin.ts";
 import { RoomMap } from "./RoomMap.tsx";
 import { WaitingRoom } from "./WaitingRoom.tsx";
+import { L, LANG, msg, setLang, tr } from "../i18n.ts";
 
 /** A ball the seeker remembers: where it landed (grid step and height) and what it found. */
 type Note = { gx: number; gz: number; y: number; kind: "miss" | "rustle"; at: number };
@@ -33,7 +35,7 @@ const TINT_PICK = 0xffd166;
 const TINT_WARM = 0xff7a3d;
 const TINT_COLD = 0x5a7fbf;
 
-const where = (region: number) => PATCHES[region]?.name.toLowerCase() ?? "floor";
+const where = (region: number) => L(PATCHES[region]?.name.toLowerCase() ?? "floor", tr(PATCHES[region]?.name ?? "Floor"));
 const img = (f: string) => `${import.meta.env.BASE_URL}img/${f}`;
 const copyLook = (l: Look): Look => ({ paints: [...l.paints], patterns: [...l.patterns], pose: l.pose });
 
@@ -54,8 +56,46 @@ export default function App() {
   const [drawer, setDrawer] = useState(false);
   const [cipher, setCipher] = useState(false);
   const { view, actions, busy, error, setError, alert, setAlert, xray } = useGame(mode, screen === "seek");
+  const setMode = (m: Mode) => {
+    if (m === mode) return;
+    const q = new URLSearchParams(location.search);
+    if (m === "sepolia") q.set("live", "");
+    else q.delete("live");
+    location.search = q.toString();
+  };
   const room = useRef<Room | null>(null);
   const stage = useRef<HTMLDivElement>(null);
+  // Sepolia, before a wallet is connected: who hides in the room right now, read from a public node
+  const [peek, setPeek] = useState<Peek | null>(null);
+  useEffect(() => {
+    if (mode !== "sepolia" || !hasContract() || view.ready) return;
+    let on = true;
+    const read = () =>
+      peekRoom(CONTRACT)
+        .then((p) => on && setPeek(p))
+        .catch(() => {});
+    read();
+    const t = setInterval(() => !document.hidden && read(), 20000);
+    return () => {
+      on = false;
+      clearInterval(t);
+    };
+  }, [mode, view.ready]);
+  /** The link a friend opens to play in this same room (the same contract). */
+  const invite = async () => {
+    const q = new URLSearchParams(location.search);
+    const u = new URL(location.origin + location.pathname);
+    u.searchParams.set("live", "");
+    for (const k of ["contract", "block"]) if (q.get(k)) u.searchParams.set(k, q.get(k)!);
+    const url = u.toString().replace("live=", "live");
+    try {
+      if (touch && navigator.share) return void (await navigator.share({ title: "Blendlings", url }));
+      await navigator.clipboard.writeText(url);
+      flash(L("Invite link copied. Send it to a friend", "초대 링크를 복사했어요. 친구에게 보내세요"));
+    } catch {
+      window.prompt(L("Copy this link and send it to a friend", "이 링크를 복사해서 친구에게 보내세요"), url);
+    }
+  };
   const [hint, setHint] = useState<string | null>(null);
   const hintTimer = useRef(0);
   const flash = (h: string) => {
@@ -75,7 +115,7 @@ export default function App() {
   const [tool, setTool] = useState<Tool>("coat");
   const [brushPaint, setBrushPaint] = useState(() => paintOf(0, 2));
   const [brushSize, setBrushSize] = useState(1);
-  const [erasing, setErasing] = useState(false);
+  const [draw, setDraw] = useState<Draw>("brush");
   const [brushInfo, setBrushInfo] = useState({ painted: 0, undo: 0 });
   const [mini, setMini] = useState(false);
   /** What the eyedropper does with a colour: always the current part and look (the scene keeps one callback). */
@@ -91,6 +131,9 @@ export default function App() {
   const [found, setFound] = useState<number[]>([]);
   /** The areas you looked into this round, and how many hiders each look showed there. */
   const [opened, setOpened] = useState<Record<number, number>>({});
+  /** The map sheet: counting two areas (scan) or picking up to three to look into in one go. */
+  const [mapMode, setMapMode] = useState<"scan" | "look">("look");
+  const [lookPick, setLookPick] = useState<number[]>([]);
   /** gone: hiders your screen showed as hit whom the contract did not give you (they left or were caught first). */
   const [result, setResult] = useState<{ kinds: Kind[]; r: SeekResult; gone: string[]; looks: number } | null>(null);
   const [me, setMe] = useState<{ x: number; y: number; z: number; yaw: number } | null>(null);
@@ -101,7 +144,7 @@ export default function App() {
   const [muted, setMutedState] = useState(isMuted());
   const [assets, setAssets] = useState(false);
   // the waiting room: the map loads behind it (?nowait skips the countdown once the map is ready, for tests)
-  const [load, setLoad] = useState({ k: 0, step: "Opening the door" });
+  const [load, setLoad] = useState({ k: 0, step: L("Opening the door", "문 여는 중") });
   const [entered, setEntered] = useState(false);
   const noWait = typeof location !== "undefined" && new URLSearchParams(location.search).has("nowait");
 
@@ -218,8 +261,8 @@ export default function App() {
   // the brush is in your hand only while you paint with it; stepping off makes you full size again
   const brushOn = screen === "hide" && !!status?.perched && tool === "brush";
   useEffect(() => {
-    room.current?.setBrush(brushOn ? { paint: erasing ? null : brushPaint, size: BRUSH_SIZES[brushSize] } : null);
-  }, [brushOn, erasing, brushPaint, brushSize]);
+    room.current?.setBrush(brushOn ? { paint: draw === "erase" ? null : brushPaint, size: BRUSH_SIZES[brushSize], tool: draw === "erase" ? "brush" : draw } : null);
+  }, [brushOn, draw, brushPaint, brushSize]);
   useEffect(() => {
     if (!status?.perched && mini) setMini(false);
   }, [status?.perched]);
@@ -247,7 +290,7 @@ export default function App() {
     const r = room.current;
     if (!r || screen !== "hide" || busy) return;
     const h = r.hereSpot();
-    if (!h) return flash(status?.climbing ? "Let go of the wall first" : "Stand on a floor to hide");
+    if (!h) return flash(status?.climbing ? L("Let go of the wall first", "먼저 벽에서 손을 떼세요") : L("Stand on a floor to hide", "바닥 위에 서야 숨을 수 있어요"));
     r.settle(look.pose, PATCHES[h.region]);
     setSpot(h);
     sfx.click();
@@ -255,31 +298,45 @@ export default function App() {
 
   /** Look into the area the crosshair points into (E or the Look button): pays the fee to everyone hiding, and
    *  whoever hides in that area shows up, painted as they painted themselves. The rest of the house stays dark. */
-  const lookHere = useCallback(async () => {
+  const lookInto = useCallback(
+    async (zones: number[]) => {
+      const r = room.current;
+      if (!r || screen !== "seek" || busy || settling.current || !zones.length) return false;
+      if (view.seeds < SEEK_COST * zones.length) {
+        flash(L("Not enough seeds to look", "들여다볼 씨앗이 모자라요"));
+        return false;
+      }
+      if (mode === "sepolia") r.releaseMouse();
+      let seen: Target[];
+      try {
+        seen = await actions.look(zones);
+      } catch {
+        return false; /* shown */
+      }
+      const had = new Set(targets.map((t) => `${t.id}:${t.owner}`));
+      for (const t of seen) if (!had.has(`${t.id}:${t.owner}`)) r.addActor(t, hideWorld(t), PATCHES[t.region], { ...actorOf(t), id: t.id });
+      setTargets(seen);
+      const counts = zones.map((z) => seen.filter((t) => ZONE_OF[t.region] === z && !found.includes(t.id)).length);
+      setOpened((o) => ({ ...o, ...Object.fromEntries(zones.map((z, k) => [z, counts[k]])) }));
+      const n = counts.reduce((a, c) => a + c, 0);
+      if (n) sfx.rustle(0);
+      else sfx.miss();
+      const where = zones.length === 1 ? L(`the ${ZONE_NAMES[zones[0]].toLowerCase()}`, tr(ZONE_NAMES[zones[0]])) : L(zones.length === 2 ? "those two rooms" : "those rooms", `그 ${zones.length}곳`);
+      flash(n ? L(`${n} hiding in ${where}. Find ${n > 1 ? "them" : "it"}!`, `${where}에 ${n}명 숨어 있어요. 찾아보세요!`) : L(`Nobody is hiding in ${where}`, `${where}에는 아무도 없어요`));
+      return true;
+    },
+    [screen, busy, targets, found, view.seeds, mode],
+  );
+  const lookHere = useCallback(() => {
     const r = room.current;
     if (!r || screen !== "seek" || busy || settling.current) return;
     const region = r.lookSpot();
-    if (region === null) return flash("Point at a room to look into it");
+    if (region === null) return flash(L("Point at a room to look into it", "방을 겨냥하면 들여다볼 수 있어요"));
     const zone = ZONE_OF[region];
-    const name = ZONE_NAMES[zone].toLowerCase();
-    if (opened[zone] !== undefined) return flash(opened[zone] ? `You are already looking at the ${name}` : `Nobody was hiding in the ${name}`);
-    if (view.seeds < SEEK_COST) return flash("Not enough seeds to look");
-    if (mode === "sepolia") r.releaseMouse();
-    let seen: Target[];
-    try {
-      seen = await actions.look(zone);
-    } catch {
-      return; /* shown */
-    }
-    const had = new Set(targets.map((t) => `${t.id}:${t.owner}`));
-    for (const t of seen) if (!had.has(`${t.id}:${t.owner}`)) r.addActor(t, hideWorld(t), PATCHES[t.region], { ...actorOf(t), id: t.id });
-    setTargets(seen);
-    const n = seen.filter((t) => ZONE_OF[t.region] === zone && !found.includes(t.id)).length;
-    setOpened((o) => ({ ...o, [zone]: n }));
-    if (n) sfx.rustle(0);
-    else sfx.miss();
-    flash(n ? `${n} hiding in the ${name}. Find ${n > 1 ? "them" : "it"}!` : `Nobody is hiding in the ${name}`);
-  }, [screen, busy, opened, targets, found, view.seeds, mode]);
+    const name = L(ZONE_NAMES[zone].toLowerCase(), tr(ZONE_NAMES[zone]));
+    if (opened[zone] !== undefined) return flash(opened[zone] ? L(`You are already looking at the ${name}`, `${name}: 이미 들여다보고 있어요`) : L(`Nobody was hiding in the ${name}`, `${name}에는 아무도 없었어요`));
+    void lookInto([zone]);
+  }, [screen, busy, opened, lookInto]);
 
   /** The round is over once the last ball is out: settle it (set below). */
   const finishRef = useRef<() => void>(() => {});
@@ -287,10 +344,10 @@ export default function App() {
     (p: Aim | null) => {
       const r = room.current!;
       if (screen !== "seek" || busy) return;
-      if (!p) return flash("Nothing there to hit");
-      if (shots.length >= SHOTS) return flash("Out of paint");
+      if (!p) return flash(L("Nothing there to hit", "거긴 맞힐 게 없어요"));
+      if (shots.length >= SHOTS) return flash(L("Out of paint", "페인트 볼을 다 썼어요"));
       // the contract takes balls only from someone who paid for a look
-      if (!view.ticket && !Object.keys(opened).length) return flash(touch ? "Look into a room first: tap Look" : "Look into a room first: press E");
+      if (!view.ticket && !Object.keys(opened).length) return flash(touch ? L("Look into a room first: tap Look", "먼저 방을 들여다보세요 (들여다보기 버튼)") : L("Look into a room first: press E", "먼저 방을 들여다보세요 (E 키)"));
       // a ball on someone's body lands on their grid step; anywhere else, where it hit
       const on = p.actor === undefined ? undefined : targets.find((t) => t.id === p.actor);
       const shot = on ? { gx: on.gx, gz: on.gz } : shotPosAt(...p.point);
@@ -302,7 +359,7 @@ export default function App() {
         if (hits.length) {
           hits.forEach((t) => r.revealActor(t.id, t.name));
           sfx.catch();
-          flash(`Found ${hits.map((t) => t.name).join(" and ")}!`);
+          flash(L(`Found ${hits.map((t) => t.name).join(" and ")}!`, `${hits.map((t) => t.name).join(", ")} 찾았다!`));
         } else sfx.splat();
       }, flight);
       // a ball that landed on a body is remembered at that hider's feet (for the result marks and the map)
@@ -331,7 +388,7 @@ export default function App() {
     setLook(l);
     setPart(1);
     setTool("coat");
-    setErasing(false);
+    setDraw("brush");
     setMini(false);
     setBrushInfo({ painted: 0, undo: 0 });
     setDeadline(Date.now() + HIDE_SECONDS * 1000 * TIME_SCALE);
@@ -347,6 +404,8 @@ export default function App() {
     setFound([]);
     setShots([]);
     setOpened({});
+    setLookPick([]);
+    setMapMode("look");
     setScanPick([]);
     setScanResult(null);
     setRescan(false);
@@ -358,6 +417,8 @@ export default function App() {
     r.clearMarkers();
     r.clearActors();
     for (const t of seen) r.addActor(t, hideWorld(t), PATCHES[t.region], { ...actorOf(t), id: t.id });
+    // your own hidden Blendling stands where you left it: go and see it the way a seeker would (it is no target)
+    if (view.mine) r.addActor(view.mine, hideWorld(view.mine), PATCHES[view.mine.region], { ...actorOf(view.mine), tag: L("You", "나") });
     r.startPlay("seek", SEEKER_LOOK, "first");
   };
   /** Back to the room view; with a point, the camera flies to it (e.g. to show where you just hid). */
@@ -468,7 +529,7 @@ export default function App() {
     if (screen === "hide") {
       if (spot) lockIn();
       else {
-        flash("Time's up!");
+        flash(L("Time's up!", "시간 끝!"));
         backToLobby();
       }
     }
@@ -485,6 +546,20 @@ export default function App() {
     setBannerGone(false);
     const t = setTimeout(() => setBannerGone(true), 6000);
     return () => clearTimeout(t);
+  }, [alert]);
+  // caught while the tab was in the background: the tab's title says so until you come back
+  useEffect(() => {
+    if (!alert || !document.hidden) return;
+    const title = document.title;
+    document.title = "Found! Your Blendling was caught · Blendlings";
+    const back = () => {
+      if (!document.hidden) document.title = title;
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      document.title = title;
+    };
   }, [alert]);
   useEffect(() => {
     if (!alert || screen !== "lobby" || !room.current) return;
@@ -503,7 +578,7 @@ export default function App() {
   onSample.current = (rgb) => {
     if (tool === "brush") {
       setBrushPaint(nearestPaint(rgb));
-      setErasing(false);
+      if (draw === "erase") setDraw("brush");
     } else {
       const paints = [...look.paints];
       paints[part] = nearestPaint(rgb);
@@ -538,7 +613,7 @@ export default function App() {
   return (
     <div className={`app scr-${screen}`}>
       <div className="stage" ref={stage} />
-      {!entered && !(noWait && load.k >= 1) && <WaitingRoom load={load} title={LEVEL.title} practice={mode === "practice"} onEnter={() => setEntered(true)} />}
+      {!entered && !(noWait && load.k >= 1) && <WaitingRoom load={load} title={tr(LEVEL.title)} practice={mode === "practice"} hiders={mode === "sepolia" && hasContract() ? (peek?.map((h) => h.name) ?? null) : undefined} onEnter={() => setEntered(true)} />}
       {screen === "lobby" && <div className="vignette" />}
 
       {/* ---------------- top bar */}
@@ -547,57 +622,69 @@ export default function App() {
           <div className={`phase ${screen === "seek" || screen === "results" ? "seek" : "hide"}`}>
             <b>
               <Icon name={screen === "hide" ? "brush" : "target"} size={17} />
-              {screen === "hide" ? "Hide" : screen === "seek" ? "Seek" : "Result"}
+              {screen === "hide" ? L("Hide", "숨기") : screen === "seek" ? L("Seek", "찾기") : L("Result", "결과")}
             </b>
-            <span>{screen === "hide" ? (perched ? "Paint yourself to blend in" : "Find a spot") : screen === "seek" ? (targets.length ? `${found.length} of ${targets.length} in sight found` : "Look into a room") : ""}</span>
+            <span>{screen === "hide" ? (perched ? L("Paint yourself to blend in", "배경에 녹아들게 몸을 칠하세요") : L("Find a spot", "숨을 자리를 찾으세요")) : screen === "seek" ? (targets.length ? L(`${found.length} of ${targets.length} in sight found`, `보이는 ${targets.length}명 중 ${found.length}명 찾음`) : L("Look into a room", "방을 들여다보세요")) : ""}</span>
           </div>
         ) : screen !== "lobby" ? (
           <div className="brand">
             <img src={img("blendling.png")} alt="" />
             <span>Blendlings</span>
           </div>
-        ) : null}
+        ) : (
+          // The two ways to play, bots first. Each plays its own map (Sepolia: the house and garden the contract
+          // knows; the bot match: the whole neighbourhood), so switching reloads the page with or without ?live,
+          // keeping a shared contract link.
+          <div className="seg mode-seg" role="tablist" aria-label={L("Mode", "모드")}>
+            <button className={mode === "practice" ? "on" : ""} role="tab" aria-selected={mode === "practice"} onClick={() => setMode("practice")} title={L("Play right now against bots. No wallet needed", "지갑 없이 지금 바로 봇과 플레이")}>
+              <Icon name="users" size={15} /> {L("Bots", "봇전")}
+              <span className="wide">{L(" · practice", "")}</span>
+            </button>
+            <button className={mode === "sepolia" ? "on" : ""} role="tab" aria-selected={mode === "sepolia"} onClick={() => setMode("sepolia")} title={L("Play with other people, encrypted on Sepolia. Needs a wallet", "다른 사람들과 플레이 (Sepolia, 암호화 온체인). 지갑이 필요해요")}>
+              <Icon name="chain" size={15} /> {L("Online", "온라인")}
+              <span className="wide"> · Sepolia</span>
+            </button>
+          </div>
+        )}
         {playing && (
-          <div className={`timer ${left <= 15 ? "hurry" : ""} ${busy ? "paused" : ""}`} aria-label={`${left} seconds left`}>
+          <div className={`timer ${left <= 15 ? "hurry" : ""} ${busy ? "paused" : ""}`} aria-label={L(`${left} seconds left`, `${left}초 남음`)}>
             <Icon name="clock" size={17} />
             {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
           </div>
         )}
         <div className="top-right">
-          {screen === "lobby" && (
-            <div className="stats" aria-label="Your seeds">
-              <span title="Seeds (game points)">
+          {screen === "lobby" && !needsWallet && (
+            <div className="stats" aria-label={L("Your seeds", "내 씨앗")}>
+              <span title={L("Seeds (game points)", "씨앗 (게임 점수)")}>
                 <Icon name="seed" size={17} /> {view.seeds}
               </span>
               {view.canRefill && (
                 <button className="mini" disabled={!!busy} onClick={() => actions.refill().catch(() => {})}>
-                  Refill
+                  {L("Refill", "충전")}
                 </button>
               )}
             </div>
           )}
           {playing && (
-            <button className="round" onClick={() => room.current?.setView(status!.view === "first" ? "third" : "first")} title="Switch view (V)" aria-label="Switch first / third person">
+            <button className="round" onClick={() => room.current?.setView(status!.view === "first" ? "third" : "first")} title={L("Switch view (V)", "시점 바꾸기 (V)")} aria-label={L("Switch first / third person", "1인칭 / 3인칭 바꾸기")}>
               <Icon name={status!.view === "first" ? "eye" : "camera"} />
-            </button>
-          )}
-          {screen === "seek" && playing && (
-            <button className="round" onClick={() => (mapOpen ? setMapOpen(false) : openMap())} title="Map and scan (M)" aria-label="Map and scan">
-              <Icon name="map" />
             </button>
           )}
           {!playing && (
             <>
-              <button className="round" onClick={() => setHelp(true)} aria-label="How to play" title="How to play">
+              <button className="round" onClick={() => setHelp(true)} aria-label={L("How to play", "게임 방법")} title={L("How to play", "게임 방법")}>
                 <Icon name="help" />
               </button>
-              <button className="round" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute" : "Mute"}>
+              <button className="round lang" onClick={() => setLang(LANG === "ko" ? "en" : "ko")} aria-label={LANG === "ko" ? "Switch to English" : "한국어로 바꾸기"} title={LANG === "ko" ? "Switch to English" : "한국어로 바꾸기"}>
+                {LANG === "ko" ? "EN" : "한"}
+              </button>
+              <button className="round" onClick={toggleMute} aria-label={muted ? L("Unmute", "소리 켜기") : L("Mute", "소리 끄기")} title={muted ? L("Unmute", "소리 켜기") : L("Mute", "소리 끄기")}>
                 <Icon name={muted ? "soundOff" : "soundOn"} />
               </button>
             </>
           )}
           {(playing || screen === "hide" || screen === "seek") && (
-            <button className="round" onClick={() => (screen === "seek" && shots.length ? finish() : backToLobby())} aria-label="Leave" title="Leave">
+            <button className="round" onClick={() => (screen === "seek" && shots.length ? finish() : backToLobby())} aria-label={L("Leave", "나가기")} title={L("Leave", "나가기")}>
               <Icon name="close" />
             </button>
           )}
@@ -608,15 +695,9 @@ export default function App() {
       {screen === "lobby" && (
         <Title
           mode={mode}
-          setMode={(m) => {
-            // Each mode plays its own map (Sepolia: the house and garden the contract knows; Practice: the whole
-            // neighbourhood), so switching reloads the page with or without ?live, keeping a shared contract link.
-            if (m === mode) return;
-            const q = new URLSearchParams(location.search);
-            if (m === "sepolia") q.set("live", "");
-            else q.delete("live");
-            location.search = q.toString();
-          }}
+          setMode={setMode}
+          peek={peek}
+          onInvite={invite}
           view={view}
           busy={!!busy}
           needsWallet={needsWallet}
@@ -646,9 +727,9 @@ export default function App() {
           <div className={`crosshair ${screen} ${aim ? "live" : ""}`} />
         </>
       )}
-      {dropperOn && <div className="toast-hint">{touch ? "Tap anything to take its colour" : "Click anything to take its colour · Esc to cancel"}</div>}
+      {dropperOn && <div className="toast-hint">{touch ? L("Tap anything to take its colour", "아무 데나 누르면 그 색을 가져와요") : L("Click anything to take its colour · Esc to cancel", "아무 데나 클릭하면 그 색을 가져와요 · Esc로 취소")}</div>}
       {screen === "seek" && playing && !mapOpen && !busy && targets.length > 0 && (
-        <div className="found-row" aria-label={`${found.length} of ${targets.length} hidden Blendlings found`}>
+        <div className="found-row" aria-label={L(`${found.length} of ${targets.length} hidden Blendlings found`, `숨은 블렌들링 ${targets.length}명 중 ${found.length}명 찾음`)}>
           {targets.map((t) => (
             <i key={t.id} className={found.includes(t.id) ? "got" : ""} />
           ))}
@@ -656,39 +737,39 @@ export default function App() {
       )}
       {playing && !status?.locked && !touch && !perched && !mapOpen && !status?.hopping && !status?.climbing && (
         <div className="prompt">
-          <Icon name="drag" size={16} /> {screen === "seek" && !Object.keys(opened).length && !view.ticket ? (status?.drag ? "Point at a room and press E to see who hides there" : "Click to take the mouse, then point at a room and press E") : status?.drag ? "Drag to look around" : screen === "seek" ? "Click to take the mouse, then click to shoot" : "Click to look around"}
+          <Icon name="drag" size={16} /> {screen === "seek" && !Object.keys(opened).length && !view.ticket ? (status?.drag ? L("Point at a room and press E to see who hides there", "방을 겨냥하고 E를 누르면 누가 숨었는지 보여요") : L("Click to take the mouse, then point at a room and press E", "클릭해서 마우스를 잡고, 방을 겨냥해 E를 누르세요")) : status?.drag ? L("Drag to look around", "드래그해서 둘러보기") : screen === "seek" ? L("Click to take the mouse, then click to shoot", "클릭해서 마우스를 잡고, 다시 클릭해 쏘세요") : L("Click to look around", "클릭해서 둘러보기")}
         </div>
       )}
       {playing && !touch && showKeys && perched && (
         <div className="keys">
           <Key k="A" />
-          <Key k="D" /> turn · drag to look around
+          <Key k="D" /> {L("turn · drag to look around", "돌기 · 드래그해서 둘러보기")}
         </div>
       )}
       {playing && screen === "hide" && !perched && !status?.hopping && (
         <button className={`here-chip ${here !== null ? "ok" : ""}`} disabled={here === null} onClick={hideHere}>
           {here !== null ? (
             <>
-              {touch ? <Icon name="brush" size={18} /> : <Key k="E" />} Hide on the {where(here)}
+              {touch ? <Icon name="brush" size={18} /> : <Key k="E" />} {L(`Hide on the ${where(here)}`, `${where(here)} 위에 숨기`)}
             </>
           ) : status?.climbing ? (
-            "Let go of the wall to hide"
+            L("Let go of the wall to hide", "벽에서 손을 떼야 숨을 수 있어요")
           ) : (
-            "Stand on a floor to hide"
+            L("Stand on a floor to hide", "바닥 위에 서야 숨을 수 있어요")
           )}
         </button>
       )}
       {playing && screen === "seek" && !mapOpen && !busy && !status?.hopping && (
         <button className={`here-chip look ${hereZone !== null && opened[hereZone] === undefined ? "ok" : ""}`} disabled={hereZone === null || opened[hereZone] !== undefined} onClick={lookHere}>
           {hereZone === null ? (
-            "Point at a room to look into it"
+            L("Point at a room to look into it", "방을 겨냥하면 들여다볼 수 있어요")
           ) : opened[hereZone] !== undefined ? (
             <>
-              <Icon name="eye" size={18} /> {ZONE_NAMES[hereZone]}: {opened[hereZone] ? `${opened[hereZone]} hiding here` : "nobody here"}
+              <Icon name="eye" size={18} /> {tr(ZONE_NAMES[hereZone])}: {opened[hereZone] ? L(`${opened[hereZone]} hiding here`, `${opened[hereZone]}명 숨어 있음`) : L("nobody here", "아무도 없음")}
             </>
           ) : (
             <>
-              {touch ? <Icon name="eye" size={18} /> : <Key k="E" />} Look in the {ZONE_NAMES[hereZone].toLowerCase()}
+              {touch ? <Icon name="eye" size={18} /> : <Key k="E" />} {L(`Look in the ${ZONE_NAMES[hereZone].toLowerCase()}`, `${tr(ZONE_NAMES[hereZone])} 들여다보기`)}
               <span className="cost">
                 <Icon name="seed" size={14} /> {SEEK_COST}
               </span>
@@ -698,8 +779,8 @@ export default function App() {
       )}
       {playing && !touch && status?.climbing && (
         <div className="keys">
-          <Key k="Space" /> up <Key k="S" /> drop <Key k="A" />
-          <Key k="D" /> sideways
+          <Key k="Space" /> {L("up", "위로")} <Key k="S" /> {L("drop", "내려오기")} <Key k="A" />
+          <Key k="D" /> {L("sideways", "옆으로")}
         </div>
       )}
       {playing && !touch && showKeys && status?.locked && !perched && !status?.climbing && (
@@ -707,23 +788,23 @@ export default function App() {
           <Key k="W" />
           <Key k="A" />
           <Key k="S" />
-          <Key k="D" /> move <Key k="Space" /> jump · climb <Key k="V" /> view
+          <Key k="D" /> {L("move", "이동")} <Key k="Space" /> {L("jump · climb", "점프 · 벽 타기")} <Key k="V" /> {L("view", "시점")}
           {screen === "seek" ? (
             <>
               {" "}
-              <Key k="M" /> map
+              <Key k="M" /> {L("map", "지도")}
             </>
           ) : (
             <>
               {" "}
-              <Key k="E" /> hide
+              <Key k="E" /> {L("hide", "숨기")}
             </>
           )}
         </div>
       )}
       {playing && touch && !perched && <Stick onMove={(x, y) => room.current?.setStick(x, y)} />}
       {playing && touch && !perched && (
-        <button className="hud-jump" onClick={() => room.current?.jump()} aria-label={perched ? "Step off" : "Jump"}>
+        <button className="hud-jump" onClick={() => room.current?.jump()} aria-label={perched ? L("Step off", "내려오기") : L("Jump", "점프")}>
           <Icon name={perched ? "down" : "up"} size={26} />
         </button>
       )}
@@ -763,8 +844,12 @@ export default function App() {
           setBrushPaint={setBrushPaint}
           brushSize={brushSize}
           setBrushSize={setBrushSize}
-          erasing={erasing}
-          setErasing={setErasing}
+          draw={draw}
+          setDraw={(d) => {
+            setDraw(d);
+            setDropping(false);
+            sfx.click();
+          }}
           painted={brushInfo.painted}
           undo={brushInfo.undo}
           onUndo={() => room.current?.undoBrush()}
@@ -781,8 +866,8 @@ export default function App() {
 
       {screen === "seek" && playing && !mapOpen && (
         <div className="seekbar">
-          <button className={`seek-scan ${scanResult ? "done" : ""}`} onClick={openMap} title="Map and scan (M)">
-            <Icon name="radar" />
+          <button className={`seek-scan ${scanResult ? "done" : ""}`} onClick={openMap} title={L("Map: look into rooms, or scan them (M)", "지도: 방 들여다보기와 스캔 (M)")} aria-label={L("Map", "지도")}>
+            <Icon name="map" />
             {scanResult ? (
               <span className="scan-chips">
                 {scanResult.zones.map((z, k) => (
@@ -792,17 +877,17 @@ export default function App() {
                 ))}
               </span>
             ) : (
-              <span>Scan</span>
+              <span>{L("Map", "지도")}</span>
             )}
           </button>
           <span className="sep" />
-          <div className="balls" aria-label={`${SHOTS - shots.length} paint balls left`}>
+          <div className="balls" aria-label={L(`${SHOTS - shots.length} paint balls left`, `페인트 볼 ${SHOTS - shots.length}개 남음`)}>
             {[...Array(SHOTS).keys()].map((i) => (
               <span key={i} className={i < SHOTS - shots.length ? "full" : ""} />
             ))}
           </div>
-          <button className="btn fire done" disabled={!!busy || !shots.length} onClick={finish} title={shots.length ? "End the round and settle it (Enter)" : "Spot a hidden Blendling and shoot it"}>
-            <Icon name="check" /> Done
+          <button className="btn fire done" disabled={!!busy || !shots.length} onClick={finish} title={shots.length ? L("End the round and settle it (Enter)", "라운드를 끝내고 정산하기 (Enter)") : L("Spot a hidden Blendling and shoot it", "숨은 블렌들링을 찾아서 쏘세요")}>
+            <Icon name="check" /> {L("Done", "끝내기")}
           </button>
         </div>
       )}
@@ -825,6 +910,23 @@ export default function App() {
           }}
           onScan={doScan}
           onClose={() => setMapOpen(false)}
+          mode={mapMode}
+          setMode={(m) => {
+            setMapMode(m);
+            sfx.click();
+          }}
+          lookPick={lookPick}
+          onLookZone={(z) => {
+            if (opened[z] !== undefined) return;
+            setLookPick(lookPick.includes(z) ? lookPick.filter((x) => x !== z) : [...lookPick, z].slice(-MAX_LOOKS));
+            sfx.mark();
+          }}
+          onLook={async () => {
+            const zones = lookPick;
+            setMapOpen(false);
+            if (await lookInto(zones)) setLookPick([]);
+            else setMapOpen(true);
+          }}
         />
       )}
 
@@ -838,18 +940,18 @@ export default function App() {
           onClose={() => setDrawer(false)}
         />
       )}
-      {cipher && screen === "lobby" && <div className="cipher-note">What the chain sees: an empty room. Positions, paint, poses, scans and shots are ciphertext; a seeker who pays to look sees only who hides in the area they look into.</div>}
+      {cipher && screen === "lobby" && <div className="cipher-note">{L("What the chain sees: an empty room. Positions, paint, poses, scans and shots are ciphertext; a seeker who pays to look sees only who hides in the area they look into.", "체인이 보는 화면: 빈 방이에요. 위치, 색칠, 포즈, 스캔, 쏜 볼은 모두 암호문이고, 돈을 내고 들여다본 술래도 그 구역에 숨은 사람만 볼 수 있어요.")}</div>}
 
       {/* ---------------- system layers */}
       {busy && <BusyPill label={busy.label} />}
       {error && (
         <div className="toast" onClick={() => setError(null)} role="alert">
-          {error}
+          {msg(error)}
         </div>
       )}
       {alert && screen !== "lobby" && !bannerGone && (
         <div className="alert-banner" onClick={() => setBannerGone(true)}>
-          <Icon name="target" /> {alert.by} found your Blendling on the {where(alert.hider.region)} · −{alert.bounty}
+          <Icon name="target" /> {L(`${msg(alert.by)} found your Blendling on the ${where(alert.hider.region)}`, `${alert.by === "A seeker" ? "어느 술래가" : `${alert.by} 님이`} ${where(alert.hider.region)}에서 내 블렌들링을 찾았어요`)} · −{alert.bounty}
         </div>
       )}
       {alert && screen === "lobby" && (
@@ -858,9 +960,16 @@ export default function App() {
             <div className="splash-medal">
               <Icon name="target" size={30} />
             </div>
-            <div className="splash-word">Splat!</div>
+            <div className="splash-word">{L("Splat!", "철퍽!")}</div>
             <p className="splash-sub">
-              {alert.by} found you on the {where(alert.hider.region)} and took <b>{alert.bounty}</b> seeds.
+              {L(
+                <>
+                  {alert.by} found you on the {where(alert.hider.region)} and took <b>{alert.bounty}</b> seeds.
+                </>,
+                <>
+                  {alert.by === "A seeker" ? "어느 술래가" : `${alert.by} 님이`} {where(alert.hider.region)}에서 나를 찾아 씨앗 <b>{alert.bounty}</b>개를 가져갔어요.
+                </>,
+              )}
             </p>
             <button className="btn big" onClick={() => setAlert(null)}>
               OK
@@ -889,6 +998,9 @@ function Title(props: {
   onResolve: () => void;
   onShowMine: () => void;
   onRoom: () => void;
+  /** Sepolia before a wallet is connected: who hides in the room, read without a wallet (null: not read yet). */
+  peek: Peek | null;
+  onInvite: () => void;
 }) {
   const { view, busy } = props;
   const m = view.mine;
@@ -901,12 +1013,15 @@ function Title(props: {
   }, [m?.escapeAt]);
   const wait = m?.escapeAt ? Math.max(0, Math.ceil(m.escapeAt + 3 - now)) : 0;
   const g = m ? grade(m.radius) : null;
-  const hiding = view.slots.filter(Boolean).length;
+  // before a wallet is connected the room is read from a public node, so the count is real from the first second
+  const early = props.needsWallet && props.peek ? props.peek : null;
+  const hiding = early ? early.length : view.slots.filter(Boolean).length;
+  const dots = early ? [...Array(Math.max(6, early.length)).keys()].map((i) => (i < early.length ? "on" : "")) : view.slots.map((s) => (s ? (s.mine ? "me" : "on") : ""));
   return (
     <>
       <section className="title">
         <span className="eyebrow">
-          <Icon name="lock" size={13} /> Hide-and-seek, encrypted onchain
+          <Icon name="lock" size={13} /> {L("Hide-and-seek, encrypted onchain", "온체인 암호화 숨바꼭질")}
         </span>
         <h1 className="logo">
           {"Blendlings".split("").map((ch, i) => (
@@ -915,16 +1030,23 @@ function Title(props: {
             </span>
           ))}
         </h1>
-        <p className="tagline">Paint yourself. Vanish. Even the chain can't see you.</p>
+        <p className="tagline">{L("Paint yourself. Vanish. Even the chain can't see you.", "몸을 칠하고, 사라지세요. 체인조차 당신을 못 봐요.")}</p>
 
         {props.needsWallet ? (
           <div className="sheet">
             <h3>
-              <Icon name="wallet" /> Play on Sepolia
+              <Icon name="wallet" /> {L("Play on Sepolia", "Sepolia에서 플레이")}
             </h3>
             {!hasContract() ? (
               <p className="muted">
-                No contract yet. <a href={`${import.meta.env.BASE_URL}deploy.html`}>Deploy one with your wallet</a> or play Practice.
+                {L(
+                  <>
+                    No contract yet. <a href={`${import.meta.env.BASE_URL}deploy.html`}>Deploy one with your wallet</a> or play Practice.
+                  </>,
+                  <>
+                    아직 컨트랙트가 없어요. <a href={`${import.meta.env.BASE_URL}deploy.html`}>내 지갑으로 배포</a>하거나 봇전으로 플레이하세요.
+                  </>,
+                )}
               </p>
             ) : (
               <WalletPicker busy={busy} onPick={props.onConnect} />
@@ -932,10 +1054,10 @@ function Title(props: {
           </div>
         ) : props.mode === "sepolia" && !view.joined ? (
           <div className="sheet">
-            <h3>Welcome</h3>
-            <p className="muted">Starter seeds are game points with no value.</p>
+            <h3>{L("Welcome", "환영해요")}</h3>
+            <p className="muted">{L("Starter seeds are game points with no value.", "시작 씨앗은 가치가 없는 게임 점수예요.")}</p>
             <button className="btn big" disabled={busy} onClick={props.onJoin}>
-              <Icon name="seed" /> Claim 300 seeds
+              <Icon name="seed" /> {L("Claim 300 seeds", "씨앗 300개 받기")}
             </button>
           </div>
         ) : (
@@ -945,32 +1067,32 @@ function Title(props: {
                 <div className="mine-top">
                   <BodyDiagram look={m} size={44} />
                   <div>
-                    <b>Hiding on the {where(m.region)}</b>
-                    <span className={`badge ${g!.tone}`}>{g!.label} camouflage</span>
+                    <b>{L(`Hiding on the ${where(m.region)}`, `${where(m.region)} 위에 숨는 중`)}</b>
+                    <span className={`badge ${g!.tone}`}>{L(`${g!.label} camouflage`, `위장 ${g!.label}`)}</span>
                     <span className="bounty">
-                      <Icon name="seed" size={15} /> {m.bounty} bounty · {POSES[m.pose] ?? ""}
+                      <Icon name="seed" size={15} /> {m.bounty} {L("bounty", "현상금")} · {tr(POSES[m.pose] ?? "")}
                     </span>
                   </div>
                 </div>
                 <div className="two">
                   <button className="btn ghost" onClick={props.onShowMine}>
-                    <Icon name="eye" size={18} /> Show me
+                    <Icon name="eye" size={18} /> {L("Show me", "내 위치 보기")}
                   </button>
                   <button className="btn" disabled={busy || view.pendingSeeks > 0 || wait > 0} onClick={props.onSlip}>
-                    <Icon name="exit" size={18} /> {wait > 0 ? `Slip away in ${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, "0")}` : `Slip away +${m.bounty}`}
+                    <Icon name="exit" size={18} /> {wait > 0 ? L(`Slip away in ${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, "0")}`, `${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, "0")} 뒤 빠져나가기`) : L(`Slip away +${m.bounty}`, `빠져나가기 +${m.bounty}`)}
                   </button>
                 </div>
                 {view.pendingSeeks > 0 && (
                   <button className="link-btn" disabled={busy} onClick={props.onResolve}>
-                    A shot is being settled · settle now
+                    {L("A shot is being settled · settle now", "판정 중인 볼이 있어요 · 지금 정산")}
                   </button>
                 )}
               </div>
             ) : (
               <button className="choice hide" disabled={busy || view.roomFull || view.seeds < HIDE_STAKE} onClick={props.onHide}>
                 <Icon name="brush" size={26} />
-                <span className="c-title">Hide</span>
-                <span className="c-sub">{view.roomFull ? "The room is full" : "Paint yourself to vanish"}</span>
+                <span className="c-title">{L("Hide", "숨기")}</span>
+                <span className="c-sub">{view.roomFull ? L("The room is full", "방이 꽉 찼어요") : L("Paint yourself to vanish", "몸을 칠해서 사라지기")}</span>
                 <span className="cost">
                   <Icon name="seed" size={15} /> {HIDE_STAKE}
                 </span>
@@ -981,10 +1103,10 @@ function Title(props: {
             )}
             <button className="choice seek" disabled={busy || view.othersHiding === 0 || (!view.ticket && view.seeds < SEEK_COST)} onClick={props.onSeek}>
               <Icon name="target" size={26} />
-              <span className="c-title">Seek</span>
-              <span className="c-sub">{view.othersHiding === 0 ? "Nobody is hiding" : `${view.othersHiding} hidden somewhere. Look room by room, spot them, shoot`}</span>
+              <span className="c-title">{L("Seek", "찾기")}</span>
+              <span className="c-sub">{view.othersHiding === 0 ? L("Nobody is hiding", "숨은 사람이 없어요") : L(`${view.othersHiding} hidden somewhere. Look room by room, spot them, shoot`, `${view.othersHiding}명이 숨어 있어요. 방을 열고, 찾아서, 쏘세요`)}</span>
               <span className="cost">
-                <Icon name="seed" size={15} /> {SEEK_COST} a look
+                <Icon name="seed" size={15} /> {SEEK_COST} {L("a look", "/ 한 번")}
               </span>
               <span className="go-arrow">
                 <Icon name="arrow" size={20} />
@@ -993,9 +1115,9 @@ function Title(props: {
             {props.mode === "sepolia" && view.othersHiding === 0 && (
               // You can't find yourself, so a lone player needs a second wallet (or the bots) to play a round.
               <p className="solo-hint">
-                You can't seek yourself. Hide here, then seek from a second wallet in another browser, or{" "}
+                {L("You can't seek yourself. Hide here, then seek from a second wallet in another browser, or", "자기 자신은 찾을 수 없어요. 여기서 숨은 뒤 다른 브라우저의 두 번째 지갑으로 찾거나,")}{" "}
                 <button className="link-btn" onClick={() => props.setMode("practice")}>
-                  play Practice
+                  {L("play Practice", "봇전으로 플레이하세요")}
                 </button>
               </p>
             )}
@@ -1003,34 +1125,32 @@ function Title(props: {
         )}
       </section>
 
-      <button className="room-widget" onClick={props.onRoom} aria-label="Room activity">
+      <button className="room-widget" onClick={props.onRoom} aria-label={L("Room activity", "방 소식")}>
         <span className="slots">
-          {view.slots.map((s, i) => (
-            <i key={i} className={s ? (s.mine ? "me" : "on") : ""} />
+          {dots.map((c, i) => (
+            <i key={i} className={c} />
           ))}
         </span>
         <span>
-          <b>{hiding}</b> hiding now
+          <b>{hiding}</b> {L("hiding now", "명 숨는 중")}
         </span>
         <Icon name="users" size={18} />
       </button>
 
+      {props.mode === "sepolia" && hasContract() && (
+        <button className="room-widget invite" onClick={props.onInvite} title={L("Copy the link to this room and send it to a friend", "이 방의 링크를 복사해서 친구에게 보내세요")}>
+          <Icon name="chain" size={17} /> {L("Invite a friend", "친구 초대")}
+        </button>
+      )}
+
       <footer className="foot">
-        <div className="seg" role="tablist" aria-label="Mode">
-          <button className={props.mode === "practice" ? "on" : ""} onClick={() => props.setMode("practice")}>
-            Practice
-          </button>
-          <button className={props.mode === "sepolia" ? "on" : ""} onClick={() => props.setMode("sepolia")}>
-            <Icon name="chain" size={14} /> Sepolia
-          </button>
-        </div>
         <p>
-          Built on the Zama Protocol (FHEVM) · Not audited, endorsed or operated by Zama. Use at your own risk.
+          {L("Built on the Zama Protocol (FHEVM) · Not audited, endorsed or operated by Zama. Use at your own risk.", "Zama Protocol(FHEVM) 기반 · Zama가 감사, 보증, 운영하지 않아요. 사용에 따른 책임은 본인에게 있어요.")}
           {CONTRACT && (
             <>
               {" "}
               <a href={`https://sepolia.etherscan.io/address/${CONTRACT}`} target="_blank" rel="noreferrer">
-                Contract
+                {L("Contract", "컨트랙트")}
               </a>
             </>
           )}
@@ -1054,19 +1174,19 @@ function WalletPicker({ busy, onPick }: { busy: boolean; onPick: (w: Wallet) => 
     };
   }, []);
   if (!wallets.length)
-    return <p className="muted">{waited ? "No browser wallet found. Install OKX Wallet, MetaMask or Rabby, or play Practice." : "Looking for your wallets…"}</p>;
+    return <p className="muted">{waited ? L("No browser wallet found. Install OKX Wallet, MetaMask or Rabby, or play Practice.", "브라우저 지갑을 찾지 못했어요. OKX Wallet, MetaMask, Rabby 중 하나를 설치하거나 봇전으로 플레이하세요.") : L("Looking for your wallets…", "지갑을 찾는 중…")}</p>;
   return (
     <div className="wallets">
-      <p className="muted small">{wallets.length > 1 ? "Pick the wallet you use:" : "Wallet found:"}</p>
+      <p className="muted small">{wallets.length > 1 ? L("Pick the wallet you use:", "쓰는 지갑을 고르세요:") : L("Wallet found:", "찾은 지갑:")}</p>
       {wallets.map((w) => (
         <button key={w.info.rdns || w.info.uuid} className="btn big ghost wallet" disabled={busy} onClick={() => onPick(w)}>
           {w.info.icon ? <img src={w.info.icon} alt="" /> : <Icon name="wallet" />} {w.info.name}
         </button>
       ))}
       <p className="muted small">
-        Not your wallet? Unlock it, then{" "}
+        {L("Not your wallet? Unlock it, then", "내 지갑이 아닌가요? 지갑 잠금을 풀고")}{" "}
         <button className="linkish" onClick={askWallets}>
-          look again
+          {L("look again", "다시 찾기")}
         </button>
         .
       </p>
@@ -1076,17 +1196,17 @@ function WalletPicker({ busy, onPick }: { busy: boolean; onPick: (w: Wallet) => 
 
 function Drawer({ view, cipher, setCipher, onClose }: { view: View; cipher: boolean; setCipher: (b: boolean) => void; onClose: () => void }) {
   return (
-    <aside className="drawer" aria-label="Room activity">
+    <aside className="drawer" aria-label={L("Room activity", "방 소식")}>
       <div className="drawer-head">
-        <h3>The room</h3>
-        <button className="round small" onClick={onClose} aria-label="Close">
+        <h3>{L("The room", "방")}</h3>
+        <button className="round small" onClick={onClose} aria-label={L("Close", "닫기")}>
           <Icon name="close" size={18} />
         </button>
       </div>
       <ul className="slots-list">
         {view.slots.map((s, i) => (
           <li key={i} className={s ? (s.mine ? "me" : "") : "empty"}>
-            <span>{s ? (s.mine ? "You" : s.label) : "Empty spot"}</span>
+            <span>{s ? (s.mine ? L("You", "나") : s.label) : L("Empty spot", "빈자리")}</span>
             {s && (
               <b>
                 <Icon name="seed" size={14} /> {s.bounty}
@@ -1097,7 +1217,7 @@ function Drawer({ view, cipher, setCipher, onClose }: { view: View; cipher: bool
       </ul>
       {view.leaders.some((l) => l.catches || l.escapes) && (
         <>
-          <h4>Leaders</h4>
+          <h4>{L("Leaders", "순위")}</h4>
           <ol className="leaders">
             {view.leaders.slice(0, 5).map((l, i) => (
               <li key={i} className={l.me ? "me" : ""}>
@@ -1110,17 +1230,17 @@ function Drawer({ view, cipher, setCipher, onClose }: { view: View; cipher: bool
           </ol>
         </>
       )}
-      <h4>Latest</h4>
+      <h4>{L("Latest", "최근 소식")}</h4>
       <ul className="news">
         {view.feed.slice(0, 8).map((f) => (
           <li key={f.id} className={f.kind}>
-            {f.text}
+            {msg(f.text)}
           </li>
         ))}
       </ul>
       <label className="switch">
         <input type="checkbox" checked={cipher} onChange={(e) => setCipher(e.target.checked)} />
-        <span /> Show what the chain sees
+        <span /> {L("Show what the chain sees", "체인이 보는 화면 보기")}
       </label>
     </aside>
   );
@@ -1130,7 +1250,7 @@ function Drawer({ view, cipher, setCipher, onClose }: { view: View; cipher: bool
 
 /** One short word per area for the scan chips: "Street west" and "Street east" must not both read "Street". */
 const CHIP_NAMES: Record<string, string> = { "Street west": "St. W", "Street east": "St. E", "Corner shop": "Shop", "Wine cellar": "Cellar", "Kids' room": "Kids", "Neighbours' house": "Next door" };
-const chipName = (name: string) => CHIP_NAMES[name] ?? name.split(" ")[0];
+const chipName = (name: string) => L(CHIP_NAMES[name] ?? name.split(" ")[0], tr(name).split("·")[0]);
 
 function ScanSheet(p: {
   picked: number[];
@@ -1145,49 +1265,75 @@ function ScanSheet(p: {
   onZone: (z: number) => void;
   onScan: () => void;
   onClose: () => void;
+  mode: "scan" | "look";
+  setMode: (m: "scan" | "look") => void;
+  lookPick: number[];
+  onLookZone: (z: number) => void;
+  onLook: () => void;
 }) {
-  const picking = !p.result || p.rescan;
+  const looking = p.mode === "look";
+  const picking = !looking && (!p.result || p.rescan);
   const short = p.seeds < SCAN_COST + SEEK_COST;
+  const lookCost = SEEK_COST * p.lookPick.length;
   return (
     <div className="modal soft" onClick={p.onClose}>
       <div className="sheet map-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <h3>
-            <Icon name="radar" /> {picking ? (p.result ? "Scan two more areas" : "Scan two areas") : "Scan result"}
+            <Icon name={looking ? "eye" : "radar"} /> {looking ? L("Look into rooms", "방 들여다보기") : picking ? (p.result ? L("Scan two more areas", "두 구역 더 스캔") : L("Scan two areas", "두 구역 스캔")) : L("Scan result", "스캔 결과")}
           </h3>
-          <button className="round small" onClick={p.onClose} aria-label="Close map">
+          <div className="pat-seg map-mode" role="radiogroup" aria-label={L("What the map does", "지도로 할 일")}>
+            <button className={`chip-btn ${looking ? "on" : ""}`} role="radio" aria-checked={looking} onClick={() => p.setMode("look")} title={L("See who hides in up to three areas, in one go", "최대 세 구역에 누가 숨었는지 한 번에 보기")}>
+              {L("Look", "보기")}
+            </button>
+            <button className={`chip-btn ${!looking ? "on" : ""}`} role="radio" aria-checked={!looking} onClick={() => p.setMode("scan")} title={L("Count who hides in two areas", "두 구역에 숨은 사람 수 세기")}>
+              {L("Scan", "스캔")}
+            </button>
+          </div>
+          <button className="round small" onClick={p.onClose} aria-label={L("Close map", "지도 닫기")}>
             <Icon name="close" size={18} />
           </button>
         </div>
-        {p.result && !p.rescan ? (
-          <div className="scan-sum" aria-label="What the scan found">
+        {looking ? (
+          <p className="map-hint">
+            {L(`Pick up to ${MAX_LOOKS} rooms. One go, ${SEEK_COST} seeds each: whoever hides there shows up in the house, painted as they are.`, `방을 최대 ${MAX_LOOKS}곳 고르세요. 한 번에 열고, 방마다 씨앗 ${SEEK_COST}개예요. 거기 숨은 사람이 칠한 모습 그대로 집 안에 나타나요.`)}
+          </p>
+        ) : p.result && !p.rescan ? (
+          <div className="scan-sum" aria-label={L("What the scan found", "스캔 결과")}>
             {p.result.zones.map((z, k) => (
               <span key={z} className={p.result!.counts[k] ? "warm" : "cold"}>
-                <i>{p.result!.counts[k]}</i> {ZONE_NAMES[z]} · {p.result!.counts[k] ? "hiding" : "empty"}
+                <i>{p.result!.counts[k]}</i> {tr(ZONE_NAMES[z])} · {p.result!.counts[k] ? L("hiding", "숨어 있음") : L("empty", "비어 있음")}
               </span>
             ))}
           </div>
         ) : (
-          <p className="map-hint">Pick two areas. The chain counts who hides there without seeing where, and only you get the answer.</p>
+          <p className="map-hint">{L("Pick two areas. The chain counts who hides there without seeing where, and only you get the answer.", "두 구역을 고르세요. 체인은 위치를 보지 못한 채 거기 숨은 사람 수만 세고, 답은 나만 받아요.")}</p>
         )}
         <div className="map-wrap">
-          <RoomMap picked={p.picked} result={p.result} opened={p.opened} notes={p.notes} me={p.me} onZone={picking ? p.onZone : undefined} />
+          <RoomMap picked={looking ? p.lookPick : p.picked} result={p.result} opened={p.opened} notes={p.notes} me={p.me} onZone={looking ? p.onLookZone : picking ? p.onZone : undefined} />
           {Object.keys(p.opened).length > 0 && (
             <p className="map-key">
-              <i /> Looked into: the number is who you saw there
+              <i /> {L("Looked into: the number is who you saw there", "들여다본 방: 숫자는 거기서 본 사람 수")}
             </p>
           )}
         </div>
-        {picking ? (
+        {looking ? (
+          <button className="btn big scan-go look-go" disabled={p.busy || !p.lookPick.length || p.seeds < lookCost} onClick={p.onLook}>
+            <Icon name="eye" /> {p.lookPick.length === 1 ? L(`Look into the ${ZONE_NAMES[p.lookPick[0]].toLowerCase()}`, `${tr(ZONE_NAMES[p.lookPick[0]])} 들여다보기`) : p.lookPick.length ? L(`Look into ${p.lookPick.length} rooms`, `방 ${p.lookPick.length}곳 들여다보기`) : L("Tap up to three rooms", "방을 고르세요 (최대 3곳)")}
+            <span className="cost">
+              <Icon name="seed" size={15} /> {lookCost || SEEK_COST}
+            </span>
+          </button>
+        ) : picking ? (
           <button className="btn big scan-go" disabled={p.busy || !p.picked.length || short} onClick={p.onScan}>
-            <Icon name="radar" /> {p.picked.length ? `Scan ${p.picked.map((z) => ZONE_NAMES[z]).join(" + ")}` : p.result ? "Tap two more areas" : "Tap two areas"}
+            <Icon name="radar" /> {p.picked.length ? L(`Scan ${p.picked.map((z) => ZONE_NAMES[z]).join(" + ")}`, `${p.picked.map((z) => tr(ZONE_NAMES[z])).join(" + ")} 스캔`) : p.result ? L("Tap two more areas", "두 구역을 더 누르세요") : L("Tap two areas", "두 구역을 누르세요")}
             <span className="cost">
               <Icon name="seed" size={15} /> {SCAN_COST}
             </span>
           </button>
         ) : (
-          <button className="btn big ghost scan-go" disabled={p.busy || short} onClick={p.onRescan} title={short ? "Not enough seeds left to scan and still fire" : undefined}>
-            <Icon name="radar" /> Scan two more areas
+          <button className="btn big ghost scan-go" disabled={p.busy || short} onClick={p.onRescan} title={short ? L("Not enough seeds left to scan and still fire", "스캔하고 나면 쏠 씨앗이 모자라요") : undefined}>
+            <Icon name="radar" /> {L("Scan two more areas", "두 구역 더 스캔")}
             <span className="cost">
               <Icon name="seed" size={15} /> {SCAN_COST}
             </span>
@@ -1213,23 +1359,23 @@ function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult; go
       <div className="splash-medal">
         <Icon name={hit ? "target" : "close"} size={30} />
       </div>
-      <div className="splash-word">{hit ? "Caught!" : "Missed"}</div>
-      <p className="splash-sub">{hit ? `You splattered ${r.caught.length === 1 ? "a hidden Blendling" : `${r.caught.length} hidden Blendlings`}.` : "No ball landed on anyone. Your fee went to the hiders, and nobody saw where you aimed."}</p>
+      <div className="splash-word">{hit ? L("Caught!", "잡았다!") : L("Missed", "놓쳤어요")}</div>
+      <p className="splash-sub">{hit ? L(`You splattered ${r.caught.length === 1 ? "a hidden Blendling" : `${r.caught.length} hidden Blendlings`}.`, `숨은 블렌들링 ${r.caught.length}명을 맞혔어요.`) : L("No ball landed on anyone. Your fee went to the hiders, and nobody saw where you aimed.", "아무도 맞지 않았어요. 낸 요금은 숨은 사람들에게 갔고, 어디를 겨냥했는지는 아무도 못 봤어요.")}</p>
       <div className="splash-stats">
         <div>
           <b>{kinds.length}</b>
-          <span>Balls</span>
+          <span>{L("Balls", "볼")}</span>
         </div>
         <div>
           <b>{r.caught.length}</b>
-          <span>Found</span>
+          <span>{L("Found", "찾음")}</span>
         </div>
         <div>
           <b className={net >= 0 ? "plus" : "minus"}>
             {net >= 0 ? "+" : "−"}
             {Math.abs(net)}
           </b>
-          <span>Seeds</span>
+          <span>{L("Seeds", "씨앗")}</span>
         </div>
       </div>
       {hit && (
@@ -1238,7 +1384,7 @@ function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult; go
             <li key={i}>
               <BodyDiagram look={c} size={30} />
               <span>
-                <b>{c.name}</b> on the {where(c.region)}
+                <b>{c.name}</b> {L(`on the ${where(c.region)}`, `· ${where(c.region)}`)}
               </span>
               <span className="cost">
                 <Icon name="seed" size={13} /> +{c.bounty}
@@ -1249,16 +1395,23 @@ function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult; go
       )}
       {res.gone.length > 0 && (
         <p className="rustle">
-          <b>{res.gone.join(" and ")}</b> got away: gone, or caught by someone else, before your balls reached the contract. Its verdict is the one that counts.
+          <b>{res.gone.join(L(" and ", ", "))}</b> {L("got away: gone, or caught by someone else, before your balls reached the contract. Its verdict is the one that counts.", "놓쳤어요: 내 볼이 컨트랙트에 닿기 전에 떠났거나 다른 사람에게 잡혔어요. 컨트랙트의 판정이 최종이에요.")}
         </p>
       )}
       {rustled > 0 && (
         <p className="rustle">
-          <b>{rustled}</b> ball{rustled > 1 ? "s" : ""} landed in an 8 m square where someone hides. Marked <b>?</b> on your map.
+          {L(
+            <>
+              <b>{rustled}</b> ball{rustled > 1 ? "s" : ""} landed in an 8 m square where someone hides. Marked <b>?</b> on your map.
+            </>,
+            <>
+              볼 <b>{rustled}</b>개가 누군가 숨어 있는 8 m 칸 안에 떨어졌어요. 지도에 <b>?</b>로 표시돼요.
+            </>,
+          )}
         </p>
       )}
       <button className="btn big" onClick={onDone}>
-        Back to the room
+        {L("Back to the room", "방으로 돌아가기")}
       </button>
     </div>
   );
@@ -1273,43 +1426,52 @@ function Help({ onClose }: { onClose: () => void }) {
     <div className="modal" onClick={onClose}>
       <div className="sheet help" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
-          <h3>How to play</h3>
-          <button className="round small" onClick={onClose} aria-label="Close">
+          <h3>{L("How to play", "게임 방법")}</h3>
+          <button className="round small" onClick={onClose} aria-label={L("Close", "닫기")}>
             <Icon name="close" size={18} />
           </button>
         </div>
         <div className="help-cards">
           <div>
             <img src={img("pose-stand.png")} alt="" />
-            <b>Walk in</b>
+            <b>{L("Walk in", "걸어 들어가기")}</b>
             <p>
               <Key k="W" />
               <Key k="A" />
               <Key k="S" />
-              <Key k="D" /> and the mouse. <Key k="V" /> first / third person.
+              <Key k="D" /> {L("and the mouse.", "와 마우스.")} <Key k="V" /> {L("first / third person.", "1인칭 / 3인칭.")}
             </p>
           </div>
           <div>
             <BodyDiagram look={demo} size={50} />
-            <b>Hide anywhere</b>
+            <b>{L("Hide anywhere", "어디든 숨기")}</b>
             <p>
-              Stop on any floor, rug, mat or lawn and press <Key k="E" />. Give each part a base coat, then take the brush and paint what is behind you onto your body. Turn, pose, shrink.
+              {L(
+                <>
+                  Stop on any floor, rug, mat or lawn and press <Key k="E" />. Give each part a base coat, then take the brush, the bucket or the spray and paint what is behind you onto your body. Turn, pose, shrink.
+                </>,
+                <>
+                  바닥, 러그, 매트, 잔디 어디든 멈춰서 <Key k="E" />를 누르세요. 부위마다 밑칠을 하고, 붓·페인트통·스프레이로 뒤에 보이는 배경을 몸에 그려 넣으세요. 돌고, 포즈를 잡고, 작아지세요.
+                </>,
+              )}
             </p>
           </div>
           <div>
             <img src={img("pose-crouch.png")} alt="" />
-            <b>Seek</b>
-            <p>The house is dark until you pay to look into a room ({touchHelp ? "the Look button" : "E"}, {SEEK_COST} seeds): whoever hides there shows up, painted like the room. Five paint balls. Hit one and they are found. A near miss still splashes a sloppy painter.</p>
+            <b>{L("Seek", "찾기")}</b>
+            <p>{L(`The house is dark until you pay to look into a room (${touchHelp ? "the Look button" : "E"}, ${SEEK_COST} seeds; up to ${MAX_LOOKS} rooms at once on the map): whoever hides there shows up, painted like the room. Five paint balls. Hit one and they are found. A near miss still splashes a sloppy painter.`, `돈을 내고 방을 들여다보기 전에는 집 안에 아무도 안 보여요 (${touchHelp ? "들여다보기 버튼" : "E 키"}, 씨앗 ${SEEK_COST}개. 지도에서는 한 번에 ${MAX_LOOKS}곳까지). 거기 숨은 사람이 방처럼 칠한 모습으로 나타나요. 페인트 볼은 다섯 개. 맞히면 찾은 거예요. 엉성하게 칠한 사람은 근처에만 떨어져도 맞아요.`)}</p>
           </div>
         </div>
         <p className="muted small">
-          <Icon name="lock" size={14} /> Positions, paint, poses, scans and shots are encrypted in your browser. The contract judges ciphertexts with
-          Zama FHEVM: the chain and everyone watching it see nothing. A seeker who pays to look into a room gets only the hiders of that room decrypted, for
-          their eyes only, and only a catch is revealed to all, with a proof.
+          <Icon name="lock" size={14} />{" "}
+          {L(
+            "Positions, paint, poses, scans and shots are encrypted in your browser. The contract judges ciphertexts with Zama FHEVM: the chain and everyone watching it see nothing. A seeker who pays to look into a room gets only the hiders of that room decrypted, for their eyes only, and only a catch is revealed to all, with a proof.",
+            "위치, 색칠, 포즈, 스캔, 쏜 볼은 브라우저에서 암호화돼요. 컨트랙트는 Zama FHEVM으로 암호문 그대로 판정해서, 체인과 체인을 지켜보는 누구도 아무것도 못 봐요. 돈을 내고 방을 들여다본 술래만 그 방에 숨은 사람을 자기 눈으로만 볼 수 있고, 잡힌 경우에만 증명과 함께 모두에게 공개돼요.",
+          )}
         </p>
-        <p className="muted small">Not audited, endorsed or operated by Zama. Use at your own risk.</p>
+        <p className="muted small">{L("Not audited, endorsed or operated by Zama. Use at your own risk.", "Zama가 감사, 보증, 운영하지 않아요. 사용에 따른 책임은 본인에게 있어요.")}</p>
         <button className="btn big" onClick={onClose}>
-          Got it
+          {L("Got it", "알겠어요")}
         </button>
       </div>
     </div>
@@ -1330,7 +1492,7 @@ function BusyPill({ label }: { label: string }) {
   return (
     <div className="busy" role="status">
       <div className="spinner" />
-      <span>{label}</span>
+      <span>{msg(label)}</span>
       {s >= 3 && <span className="busy-clock">{s}s</span>}
     </div>
   );

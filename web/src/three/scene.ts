@@ -16,7 +16,9 @@ export { paintTexture } from "./paint.ts";
 /** actor: the hidden Blendling whose body is under the crosshair (the id it was added with), if any. */
 export type Aim = { point: V3; normal: V3; dist: number; actor?: number };
 /** The brush while you paint yourself. paint null: the eraser. size: radius in model metres (see BRUSH_SIZES). */
-export type Brush = { paint: number | null; size: number };
+export type Brush = { paint: number | null; size: number; tool?: DrawTool };
+/** brush: free-hand. fill: the paint bucket. spray: specks. line: a straight stroke from press to release. */
+export type DrawTool = "brush" | "fill" | "spray" | "line";
 export type Role = "hide" | "seek";
 export type ViewMode = "first" | "third";
 /** drag: the mouse cannot be captured here, so you look around by dragging.
@@ -286,7 +288,26 @@ export class Room {
 
     const el = this.renderer.domElement;
     let down: { x: number; y: number; moved: boolean; id: number } | null = null;
-    let stroke: { x: number; y: number; changed: number } | null = null;
+    let stroke: { x: number; y: number; changed: number; tool: DrawTool; x0: number; y0: number; base: Uint8Array } | null = null;
+    /** One touch of the tool at a screen point; a spray is wider and thinner than the brush. */
+    const dabAt = (x: number, y: number, age: number) => {
+      const skin = this.play?.avatar.skin;
+      const b = this.brush;
+      if (!skin || !b) return 0;
+      const h = this.play!.avatar.raycast(this.rayAt(x, y), age);
+      if (!h) return 0;
+      return b.tool === "spray" ? skin.dab(h, b.size * 1.9, b.paint, 0.22) : skin.dab(h, b.size, b.paint);
+    };
+    /** A straight stroke across the screen, from where the press began. */
+    const lineTo = (x: number, y: number) => {
+      const skin = this.play?.avatar.skin;
+      if (!skin || !stroke) return;
+      skin.restore(stroke.base);
+      const n = Math.min(160, Math.max(1, Math.ceil(Math.hypot(x - stroke.x0, y - stroke.y0) / 4)));
+      let changed = 0;
+      for (let i = 0; i <= n; i++) changed += dabAt(stroke.x0 + ((x - stroke.x0) * i) / n, stroke.y0 + ((y - stroke.y0) * i) / n, 400);
+      stroke.changed = changed;
+    };
     /** A stroke is over: one that painted nothing leaves no undo step. */
     const endStroke = () => {
       if (!stroke) return;
@@ -316,9 +337,12 @@ export class Room {
       if (skin && this.brush && !this.dropper && this.play!.perch && !this.play!.hop && this.play!.view === "third" && (e.pointerType !== "mouse" || e.button === 0)) {
         const h = this.play!.avatar.raycast(this.rayAt(e.clientX, e.clientY), 0);
         if (h) {
-          this.undo.push(skin.snapshot());
+          const base = skin.snapshot();
+          this.undo.push(base);
           if (this.undo.length > 24) this.undo.shift();
-          stroke = { x: e.clientX, y: e.clientY, changed: skin.dab(h, this.brush.size, this.brush.paint) };
+          const tool = this.brush.tool ?? "brush";
+          const changed = tool === "fill" ? skin.fill(h, this.brush.paint) : dabAt(e.clientX, e.clientY, 0);
+          stroke = { x: e.clientX, y: e.clientY, changed, tool, x0: e.clientX, y0: e.clientY, base };
           try {
             el.setPointerCapture(e.pointerId);
           } catch {}
@@ -331,14 +355,14 @@ export class Room {
     });
     el.addEventListener("pointermove", (e) => {
       if (this.play && down && down.id === e.pointerId && stroke) {
-        // dab along the way the pointer came, so a fast stroke leaves no gaps
-        const skin = this.play.avatar.skin;
-        const b = this.brush;
-        const n = Math.min(16, Math.max(1, Math.ceil(Math.hypot(e.clientX - stroke.x, e.clientY - stroke.y) / 5)));
-        for (let i = 1; i <= n && skin && b; i++) {
-          const h = this.play.avatar.raycast(this.rayAt(stroke.x + ((e.clientX - stroke.x) * i) / n, stroke.y + ((e.clientY - stroke.y) * i) / n), 400);
-          if (h) stroke.changed += skin.dab(h, b.size, b.paint);
+        if (stroke.tool === "fill") return; // the bucket pours once, on the press
+        if (stroke.tool === "line") {
+          lineTo(e.clientX, e.clientY);
+          return;
         }
+        // dab along the way the pointer came, so a fast stroke leaves no gaps
+        const n = Math.min(16, Math.max(1, Math.ceil(Math.hypot(e.clientX - stroke.x, e.clientY - stroke.y) / 5)));
+        for (let i = 1; i <= n; i++) stroke.changed += dabAt(stroke.x + ((e.clientX - stroke.x) * i) / n, stroke.y + ((e.clientY - stroke.y) * i) / n, 400);
         stroke.x = e.clientX;
         stroke.y = e.clientY;
         return;
@@ -1589,7 +1613,7 @@ export class Room {
     look: Look,
     at: V3,
     surface: Patch,
-    opts: { pop?: boolean; glow?: boolean; wave?: boolean; yaw?: number; mini?: boolean; brush?: Uint8Array | null; id?: number; found?: boolean } = {},
+    opts: { pop?: boolean; glow?: boolean; wave?: boolean; yaw?: number; mini?: boolean; brush?: Uint8Array | null; id?: number; found?: boolean; tag?: string } = {},
   ) {
     const a = this.makeAvatar(look);
     a.root.position.set(...at);
@@ -1603,6 +1627,14 @@ export class Room {
     a.root.userData.hider = opts.id;
     a.root.userData.found = opts.found;
     if (opts.glow) a.root.add(glowRing());
+    if (opts.tag) {
+      // a child of the scaled body: undo the scale so the tag reads the same on a mini
+      const tag = nameTag(opts.tag);
+      const k = a.root.scale.x || 1;
+      tag.position.y = (a.height + 0.14) / k;
+      tag.scale.multiplyScalar(1 / k);
+      a.root.add(tag);
+    }
     if (opts.pop) this.popIn(a, 600);
     if (opts.wave) setTimeout(() => a.wave(), opts.pop ? 500 : 0);
     this.actors.add(a.root);

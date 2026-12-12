@@ -11,6 +11,8 @@ export const START_SEEDS = 300;
 export const REFILL_SEEDS = 150;
 export const HIDE_STAKE = 40;
 export const SEEK_COST = 15;
+/** How many areas one look can open (each costs the fee). Same as the contract's MAX_LOOKS. */
+export const MAX_LOOKS = 3;
 export const SCAN_COST = 10;
 export const HIDE_SECONDS = 120;
 export const SEEK_SECONDS = 180;
@@ -126,13 +128,15 @@ export function scan(w: World, seeker: string, zones: number[]): number[] {
 /** Same logic as Blendlings.lookIn: pay the seek fee (it feeds everyone hiding) to see who hides in one area, as
  *  they painted themselves. The rest of the house stays dark. Every look costs the fee; the ticket it buys is good
  *  for one seek. */
-export function look(w: World, seeker: string, area: number) {
+export function look(w: World, seeker: string, area: number | number[]) {
+  const areas = [...new Set(typeof area === "number" ? [area] : area)];
+  if (areas.length < 1 || areas.length > MAX_LOOKS) throw new Error("Look into 1 to 3 areas.");
   const p = w.players[seeker];
-  payHiders(w, seeker, SEEK_COST);
+  payHiders(w, seeker, SEEK_COST * areas.length);
   p.ticket = true;
   p.seen ??= {};
   w.slots.forEach((s, i) => {
-    if (s && s.owner !== seeker && ZONE_OF[s.region] === area) p.seen![i] = hideKey(s);
+    if (s && s.owner !== seeker && areas.includes(ZONE_OF[s.region])) p.seen![i] = hideKey(s);
   });
 }
 

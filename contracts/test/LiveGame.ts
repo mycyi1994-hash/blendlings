@@ -125,20 +125,20 @@ describe("LiveGame (frontend Sepolia logic) against the FHEVM mock", function ()
     expect(h.mine!.bounty).to.eq(70);
     expect(h.pendingSeeks).to.eq(0);
 
-    // the ticket is used up: five more balls need another look
+    // the ticket is used up: five more balls need another look (two areas in one transaction this time)
     await expect(seekerGame.seek([{ gx: at.gx, gz: at.gz }], step)).to.be.rejected;
-    expect(await seekerGame.look(area, step)).to.have.length(1);
+    expect(await seekerGame.look([area, elsewhere], step)).to.have.length(1);
 
     // catch (a ball on the next grid step), and the reveal decodes the true spot, paint and skin
     const hit = await seekerGame.seek([{ gx: at.gx - 1, gz: at.gz + 1 }], step);
     expect(hit.caught).to.have.length(1);
-    expect(hit.caught[0]).to.deep.include({ ...at, ...look, bounty: 85 });
+    expect(hit.caught[0]).to.deep.include({ ...at, ...look, bounty: 100 });
     expect(hit.caught[0].extra).to.deep.eq(extra);
     expect(await seekerGame.known()).to.deep.eq([]);
 
     s = await seekerGame.load();
     expect(s.catches).to.eq(1);
-    expect(s.seeds).to.eq(300 - 3 * 15 + 85);
+    expect(s.seeds).to.eq(300 - 4 * 15 + 100);
     expect(s.reveals[0]).to.deep.include(at);
     expect(s.feed[0].text).to.match(/splattered/);
     // after the catch the skin is public: a bystander's feed shows the caught Blendling as it was painted

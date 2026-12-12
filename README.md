@@ -5,8 +5,8 @@ pay to look into.**
 
 You walk into a house and its garden as a Blendling, a chubby, smooth, faceless little mannequin, in first or third
 person. You have 120 seconds to stop wherever you like (a rug, the kitchen floor, the lawn, the garden path), press **E**,
-strike a pose, turn, shrink if you like, and paint yourself to vanish: a base coat per body part, then a free-hand
-brush right on your body for the edges, shadows and stripes behind you. Seekers walk the same house and **see you
+strike a pose, turn, shrink if you like, and paint yourself to vanish: a base coat per body part, then a brush,
+a paint bucket, a spray and a straight line right on your body for the edges, shadows and stripes behind you. Seekers walk the same house and **see you
 standing there**, exactly as you painted yourself, if their eyes are good enough. They have five paint balls: aim,
 click, splat.
 
@@ -22,7 +22,7 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 
 | | |
 |---|---|
-| Live demo | https://web-brown-pi-3qwqk5kg78.vercel.app/ (Practice right away; **Sepolia** on the title screen plays the contract below) |
+| Live demo | https://web-brown-pi-3qwqk5kg78.vercel.app/ (the bot match right away; **Online · Sepolia** at the top of the title screen plays the contract below) |
 | Contract (Sepolia) | [`0xa87D03Bf38d9cf6505Fe104f1C17e4f331D27529`](https://sepolia.etherscan.io/address/0xa87D03Bf38d9cf6505Fe104f1C17e4f331D27529), deployed in block 12317080 (the House: 74 floor regions, positions on a 0.5 m grid) |
 | Video | `TODO: 3-minute pitch` |
 | X post | `TODO` |
@@ -37,7 +37,9 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 
 You can't seek yourself (the contract skips your own Blendling), so a round needs a hider and a seeker. If the room
 already has hiders, one wallet is enough to seek. Otherwise use two wallets in two browser profiles (or a normal and a
-private window), each with a little Sepolia ETH. No wallet at all? **Practice** plays the same rules against bots.
+private window), each with a little Sepolia ETH. No wallet at all? The **Bots** tab (the first one, top left) plays the same rules against bots. On the Online tab
+the waiting room and the title screen show who hides in the room right now, read from the chain before you connect,
+and **Invite a friend** copies the link to this same room.
 
 1. **Hider, wallet A.** Open the live demo, pick your wallet, **Claim 300 seeds**, press **Hide**. Walk in, stop
    anywhere and press **E** (or the yellow **Hide on the …** button). Paint each body part (**Base coat**), draw on
@@ -46,7 +48,8 @@ private window), each with a little Sepolia ETH. No wallet at all? **Practice** 
    house.
 2. **Seeker, wallet B.** Open the same link in the other profile, claim seeds, press **Seek** and walk in. The house
    looks empty. Point the crosshair into the area wallet A hid in and press **E** (**Look in the …**): one transaction
-   (`lookIn` with the area encrypted, 15 seeds, paid to the hiders) and, once, a signature. The site decrypts what the contract
+   (`lookIn` with the area encrypted, 15 seeds, paid to the hiders) and, once, a signature. (On the map, **Look**
+   opens up to three rooms in that one transaction, 15 seeds each.) The site decrypts what the contract
    filled in for this wallet, and wallet A's Blendling is standing there in its paint. (Look into another area first
    to see the difference: the fee is paid and nobody appears.) Find it, put the crosshair on it and click: the ball
    splats and the Blendling lights up with its name. Up to five balls, then **Done**.
@@ -102,9 +105,11 @@ third person. Furniture and other objects are scenery: you walk round them, neve
    stops, so matching is a skill. Or press **Pick** (the eyedropper) and click anything, the floor, a wall, a rug: the
    part takes that colour **as you see it** on screen, light and shade included, snapped to the nearest paint. It
    usually lands within a step (Good or Perfect), and the pattern is still yours to choose.
-3. **Brush.** Switch the dock to **Brush** and draw straight on your body, free-hand, in any of the 256 paints and
-   three sizes, with an eraser, undo and wipe: the dark gap between two floorboards running up your leg, the edge
-   where the rug ends, the shadow of the table. The base coat makes you the right colour; the brush is what breaks up
+3. **Brush.** The dock has one row of tools: the base coat, then the ones that draw straight on your body in any of
+   the 256 paints: a free-hand
+   brush in three sizes, a **paint bucket** that fills a patch up to the next stroke, a **spray** that leaves specks
+   (gravel, grass, shadows), a **straight line** for the gap between two floorboards, an eraser, undo and wipe. The
+   dark gap between two floorboards running up your leg, the edge where the rug ends, the shadow of the table. The base coat makes you the right colour; the brush is what breaks up
    your outline. It is for the seeker's eye only and never enters the maths.
 4. **Turn** (A/D or the arrow buttons) to show your best side, toggle **Mini** to shrink to about 60 %, and pick a
    pose from the six cards (stand, crouch, sit, star, curl, lie). All cosmetic, all visible to seekers.
@@ -117,7 +122,8 @@ third person. Furniture and other objects are scenery: you walk round them, neve
    15 seeds, shared by everyone hiding, and whoever hides *in that area* is suddenly standing there in their paint.
    An empty room costs the same and shows nobody. What you have seen stays visible, and the map (M) marks the rooms
    you opened; the rest of the house stays dark until you look there too. A row of dots counts the hiders in sight.
-2. Optionally **scan** two areas on the top-down map (M, 10 seeds) to know which rooms are worth a look: the contract
+   To save wallet confirmations, the map's **Look** tab opens up to three rooms in one transaction (15 seeds each).
+2. Optionally **scan** two areas on the top-down map (M, then the **Scan** tab, 10 seeds) to know which rooms are worth a look: the contract
    counts, under encryption, how many Blendlings hide in each, and only you can decrypt the numbers.
 3. **Shoot.** You have five paint balls a round, however many rooms you opened. Put the crosshair on what you think is a Blendling and click. A ball that
    hits one lights it up, name and all; a ball that hits a real lamp is a ball gone. A ball that lands next to one
@@ -154,6 +160,9 @@ The timer pauses while the chain is working, so waiting for a block never costs 
   areas, so scan, then open the room that counts, then find them with your own eyes: five balls, and every lamp, vase
   and coat stand looks suspicious.
 
+The interface is in English and Korean: it follows the browser's language, and the **EN / 한** button on the title
+screen (or `?lang=en`, `?lang=ko`) switches it.
+
 ## What stays secret
 
 | Data | Who can read it |
@@ -180,7 +189,7 @@ is anyone in another area: each takes another look.
 | Confidentiality design | The table above. "Show what the chain sees" (room panel) turns the room into what an observer gets. Sight is something the contract computes and sells room by room: `lookIn(encrypted area)` pays the hiders and writes, with `FHE.select`, only the hiders of that area into a view that this seeker alone may decrypt; a paying seeker never holds a handle to the rest of the house. Make the state public and nobody needs to pay, or to look |
 | Fairness | **No chance involved:** there are no dice, draws or shuffles, so there is no randomness to trust. Every outcome follows from what the players chose (position, paint, pose, shots). Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public map data, so nobody can claim a better paint job than they have. The hit a seeker sees on screen is a preview by the same public rules; the contract's verdict on the encrypted shots is what moves seeds. Five balls per paid look, enforced onchain. A position outside the region it claims gets the whole map as its catch box, so lying about where you stand only gets you caught. Boxes are on the floor plan, so no hiding place is out of a ball's reach; tests check that every walkable point has a region under it and every region can be stood on |
 | Functionality | The deploy page (`/deploy.html`) deploys the contract from your wallet and hands the game its address. `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide with a skin, look into the wrong area and see nothing, look into the right one, 5-shot seek, public decrypt, settle) |
-| Code quality | 33 contract tests on the FHEVM mock including per-part camouflage parity, box catches at the exact edge, a claimed region you are not in, a look that shows one area and leaves the rest dark, who can and cannot decrypt a hider before and after a look, look tickets, the sealed skin, HCU budgets, the scanner, the 7-bit region lookup and the minimum hiding time; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock (hide with brush paint, look into the wrong area and the right one, decrypt the hider as the seeker, shoot, settle, reveal), including the map check; 14 rule tests; 3 tests of the sealed skin; 17 level tests for the Sepolia map and the practice map (map–contract parity, every area walkable from the spawn, stairs and underground included, a region under every walkable point, every region standable, paint quality matters to the bots); typed frontend |
+| Code quality | 34 contract tests on the FHEVM mock including per-part camouflage parity, box catches at the exact edge, a claimed region you are not in, a look that shows one area and leaves the rest dark, who can and cannot decrypt a hider before and after a look, look tickets, the sealed skin, HCU budgets, the scanner, the 7-bit region lookup and the minimum hiding time; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock (hide with brush paint, look into the wrong area and the right one, decrypt the hider as the seeker, shoot, settle, reveal), including the map check; 14 rule tests; 3 tests of the sealed skin; 17 level tests for the Sepolia map and the practice map (map–contract parity, every area walkable from the spawn, stairs and underground included, a region under every walkable point, every region standable, paint quality matters to the bots); typed frontend |
 
 ## Architecture
 
@@ -231,8 +240,9 @@ encrypted 128-bit key under one proof, plus up to 12 kB of sealed bytes
    AES-GCM key and the bytes (padded to a multiple of 256, so their length says little) ride in the `Hid` event. The key is the `euint128`, stored in the slot. Whoever the
    contract lets decrypt the key can open the skin; nobody else can.
 
-**lookIn(encrypted area)**: charges the seek fee (every call), splits it among the other hiders and opens a
-*ticket* for one seek. For every other occupied slot it computes `here = (slot.area == area)` and writes
+**lookIn(one to three encrypted areas)**: charges the seek fee for each area, splits it among the other hiders and
+opens a *ticket* for one seek. For every other occupied slot it computes `here = (slot.area == area)` (an encrypted OR
+over the areas asked) and writes
 `FHE.select(here, value, 255-or-what-this-seeker-saw-before)` for each of the nine look bytes and the skin key into a
 per-seeker **view**, allowed to the caller only. A hider elsewhere reads as region 255, "not here"; the slots' own
 ciphertexts are never shared with a seeker. Earlier views of the same hide are kept, so rooms already opened stay
@@ -252,7 +262,7 @@ positions, paint, pose and skin key become publicly decryptable for the reveal.
 only.
 
 **Measured on the FHEVM mock:** `hide` 14.7 M HCU (depth 1.9 M), `seek` with 6 hiders × 5 balls 14.0 M HCU (depth
-0.5 M), `scan` 0.3 M HCU, `lookIn` with 6 hiders 3.6 M HCU (depth 0.1 M, 5.9 M gas). All under the 20 M
+0.5 M), `scan` 0.3 M HCU, `lookIn` with 6 hiders 3.6 M HCU (depth 0.1 M, 5.9 M gas), 4.6 M with three areas at once (depth 0.16 M). All under the 20 M
 per-transaction and 5 M depth limits.
 
 **Why the house and garden on Sepolia.** The region number is a 7-bit encrypted index into a public table of 128
@@ -310,7 +320,7 @@ blender -b --python art/surfaces.py -- web/public/textures                      
 - **Seeds are free testnet points.** A wallet starts with 300 and the whole house is 14 looks, 210 seeds; a broke wallet
   can only refill 150 every six hours, but fresh wallets are free, so someone determined can open the whole house as
   often as they like. The per-room fee is a real cost only where the points are scarce.
-- **That a look happened is public; where is not.** `Looked` shows who looked and how many hiders were paid. The area
+- **That a look happened is public; where is not.** `Looked` shows who looked, how many rooms and how many hiders were paid. The area
   is an encrypted input. A hider who sees a catch right after a look can guess the seeker was nearby, like in any
   hide-and-seek.
 - **The hit you see is a preview.** The site tells you a ball hit as it lands, from the positions it decrypted and the

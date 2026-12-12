@@ -155,6 +155,16 @@ it("a look shows one area: who hides there, as painted; the rest of the house st
   assert.equal(w.players[ME].seeds, START_SEEDS - 3 * SEEK_COST);
   assert.equal(w.slots[0]!.bounty + w.slots[1]!.bounty, 2 * HIDE_STAKE + 3 * SEEK_COST, "the fees went to the hiders");
 
+  // several areas in one look: the fee for each, and never more than three
+  const w2 = newWorld(mulberry32(2), 0);
+  hide(w2, "Pip", { ...middle(a.id), ...plain() });
+  hide(w2, "Fern", { ...middle(b.id), ...plain() });
+  look(w2, ME, [zoneOf(a.id), zoneOf(b.id)]);
+  assert.deepEqual(E.targetsOf(w2, ME).map((t) => t.name), ["Pip", "Fern"]);
+  assert.equal(w2.players[ME].seeds, START_SEEDS - 2 * SEEK_COST);
+  assert.throws(() => look(w2, ME, [0, 1, 2, 3]), /1 to 3/);
+  assert.throws(() => look(w2, ME, []), /1 to 3/);
+
   // one ticket, one seek
   E.seek(w, ME, [{ gx: 0, gz: 0 }]);
   assert.throws(() => E.seek(w, ME, [{ gx: 0, gz: 0 }]), /Look/);

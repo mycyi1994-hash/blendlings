@@ -21,6 +21,11 @@
   },
   {
     "inputs": [],
+    "name": "BadLooks",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "BadShots",
     "type": "error"
   },
@@ -241,6 +246,12 @@
         "internalType": "uint8",
         "name": "targets",
         "type": "uint8"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint8",
+        "name": "rooms",
+        "type": "uint8"
       }
     ],
     "name": "Looked",
@@ -420,6 +431,19 @@
   {
     "inputs": [],
     "name": "LOOK_INPUTS",
+    "outputs": [
+      {
+        "internalType": "uint8",
+        "name": "",
+        "type": "uint8"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "MAX_LOOKS",
     "outputs": [
       {
         "internalType": "uint8",
@@ -1011,9 +1035,9 @@
   {
     "inputs": [
       {
-        "internalType": "externalEuint8",
-        "name": "area",
-        "type": "bytes32"
+        "internalType": "externalEuint8[]",
+        "name": "areas",
+        "type": "bytes32[]"
       },
       {
         "internalType": "bytes",

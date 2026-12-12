@@ -28,8 +28,9 @@ this floor counts." Press E (or tap *Hide on the floorboards*): the paint dock o
 you, pick *Stripes*, then *All* copies it to every part. Watch the meter go from Sloppy to Good or Perfect: "The
 contract scores this under encryption. The better it matches, the closer a ball has to land to get me."
 
-Switch to *Brush*. "And now the part that fools the eye." Draw the dark seams between the floorboards down your body
-with the Fine brush; show Undo once. "Free-hand, right on my body." Turn with A/D, press *Mini*: "I can turn, and I
+Pick the *Brush* in the tool row. "And now the part that fools the eye." Draw the dark seams between the floorboards down your body
+with the Line tool, pour the paint bucket into one patch and dust the spray over it; show Undo once. "Right on my
+body." Turn with A/D, press *Mini*: "I can turn, and I
 can shrink." Open the pose button and pick *Crouch*. Click *Hide here*. "Where I stand and my base coat are encrypted
 in the browser. My brush paint is sealed with a key that goes onchain encrypted too."
 
@@ -50,7 +51,7 @@ time somebody is in this room, painted like it. For my eyes only." Look around s
 then find the crouching Blendling on the floorboards. "There." Put the crosshair on it and click: the ball splats, it
 lights up with its name. (Optional: waste one ball on a lamp first: "That was a lamp.")
 
-Optionally open the map (M) and scan two areas: "If the house is too big, the contract counts who hides in which room
+Optionally open the map (M), switch to the *Scan* tab and scan two areas: "If the house is too big, the contract counts who hides in which room
 without seeing anyone, and only I can read the answer."
 
 Press Done. While it settles (the clock on the pill keeps running): "My shots go to the contract encrypted. It tests

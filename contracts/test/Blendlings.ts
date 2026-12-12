@@ -80,11 +80,13 @@ describe("Blendlings", function () {
   }
 
   /** Pays to look into one area (an encrypted choice). */
-  const lookTx = async (signer: HardhatEthersSigner, area: number) => {
-    const e = await fhevm.createEncryptedInput(addr, signer.address).add8(area).encrypt();
-    return game.connect(signer).lookIn(e.handles[0], e.inputProof);
+  const lookTx = async (signer: HardhatEthersSigner, area: number | number[]) => {
+    const input = fhevm.createEncryptedInput(addr, signer.address);
+    for (const a of [area].flat()) input.add8(a);
+    const e = await input.encrypt();
+    return game.connect(signer).lookIn(e.handles, e.inputProof);
   };
-  const lookIn = async (signer: HardhatEthersSigner, area = 0) => (await (await lookTx(signer, area)).wait())!;
+  const lookIn = async (signer: HardhatEthersSigner, area: number | number[] = 0) => (await (await lookTx(signer, area)).wait())!;
   /** What a seeker's looks have shown them of a slot: the nine look bytes and the skin key, decrypted as them. */
   async function viewOf(signer: HardhatEthersSigner, slot: number) {
     const v = await game.getView(signer.address, slot);
@@ -283,7 +285,7 @@ describe("Blendlings", function () {
       const s = await game.getSlot(0);
       await expect(read8(s.look[1], seeker)).to.be.rejected;
 
-      await expect(lookTx(seeker, 3)).to.emit(game, "Looked").withArgs(seeker.address, 2);
+      await expect(lookTx(seeker, 3)).to.emit(game, "Looked").withArgs(seeker.address, 2, 1);
       // the hider in area 3 is there in full, with the key to their skin
       const seen = await viewOf(seeker, 0);
       expect(seen.look).to.deep.eq([here, mid(here).x, mid(here).z, 0x15, 0x16, 0x17, 0x18, packPatterns([0, 1, 2, 1]), 4]);
@@ -380,6 +382,40 @@ describe("Blendlings", function () {
       // a second look reuses the views: cheaper in gas, the same in HCU
       const again = await lookIn(seeker, regions[0].zone);
       console.log(`      a second look: ${again.gasUsed} gas`);
+      // three areas in one look: two more comparisons per hider, not three times the work
+      const three = await lookIn(seeker, [regions[10].zone, regions[20].zone, regions[30].zone]);
+      const hcu3 = fhevm.computeTransactionHCU(three);
+      console.log(`      lookIn at 6 hiders, 3 areas: ${hcu3.globalHCU} HCU (depth ${hcu3.maxHCUDepth}), ${three.gasUsed} gas`);
+      expect(hcu3.globalHCU).to.be.lessThan(HCU_GLOBAL_LIMIT);
+      expect(hcu3.maxHCUDepth).to.be.lessThan(HCU_DEPTH_LIMIT);
+    });
+
+    it("opens up to three areas in one look, at the fee for each", async function () {
+      const a = inArea(3);
+      const b = inArea(7);
+      const c = inArea(11);
+      await hide(hider, a, perfect(a));
+      await hide(carol, b, perfect(b));
+      const [, , , , d] = await ethers.getSigners();
+      await (await game.connect(d).join()).wait();
+      await hide(d, c, perfect(c));
+      await expect(lookTx(seeker, [3, 7])).to.emit(game, "Looked").withArgs(seeker.address, 3, 2);
+      expect((await game.getPlayer(seeker.address)).seeds).to.eq(300n - 30n);
+      // the two areas asked for are lit, the third hider stays dark
+      expect((await viewOf(seeker, 0)).look[0]).to.eq(a);
+      expect((await viewOf(seeker, 1)).look[0]).to.eq(b);
+      expect((await viewOf(seeker, 2)).look[0]).to.eq(255);
+      // the fee was split between all three hiders, wherever the seeker looked
+      expect((await game.getSlot(0)).bounty + (await game.getSlot(1)).bounty + (await game.getSlot(2)).bounty).to.eq(120n + 30n);
+      // none, or more than three, is refused; so is a look the purse cannot pay in full
+      await expect(lookTx(seeker, [])).to.be.revertedWithCustomError(game, "BadLooks");
+      await expect(lookTx(seeker, [1, 2, 3, 4])).to.be.revertedWithCustomError(game, "BadLooks");
+      for (let k = 0; k < 5; k++) await lookIn(seeker, [0, 1, 2]);
+      expect((await game.getPlayer(seeker.address)).seeds).to.eq(45n);
+      await lookIn(seeker, [0, 1]);
+      await expect(lookTx(seeker, [0, 1])).to.be.revertedWithCustomError(game, "NotEnoughSeeds");
+      await lookIn(seeker, 11);
+      expect((await viewOf(seeker, 2)).look[0]).to.eq(c);
     });
   });
 

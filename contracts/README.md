@@ -5,7 +5,7 @@ Hardhat project for `contracts/Blendlings.sol`, based on the official
 
 ```bash
 npm ci
-npm test                      # 36 tests against the FHEVM mock (contract + website live logic)
+npm test                      # 37 tests against the FHEVM mock (contract + website live logic)
 SOLCJS=1 npm test             # same, if your network blocks binaries.soliditylang.org
 
 npx hardhat vars set MNEMONIC

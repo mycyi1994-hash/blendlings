@@ -4,6 +4,7 @@ import * as E from "../game/engine.ts";
 import { GRID_MAP, PATCHES, camoError, catchRadius } from "../game/room.ts";
 import { LiveGame, friendlyError, type Leader, type LiveState, type Step } from "../chain/live.ts";
 import { connectLiveGame } from "../chain/browser.ts";
+import { L } from "../i18n.ts";
 
 export type Mode = "practice" | "sepolia";
 
@@ -36,7 +37,7 @@ export type Actions = {
   refill: () => Promise<void>;
   hide: (h: E.Hider) => Promise<void>;
   /** Pay the seek fee to look into one area. Resolves to everyone your looks have shown you so far. */
-  look: (area: number) => Promise<E.Target[]>;
+  look: (area: number | number[]) => Promise<E.Target[]>;
   /** Everyone your earlier looks showed you who is still hiding (costs nothing). */
   known: () => Promise<E.Target[]>;
   seek: (shots: E.Shot[]) => Promise<E.SeekResult>;
@@ -91,13 +92,19 @@ export function useGame(mode: Mode, paused = false) {
     }
     setLiveState(next);
   }, [liveState]);
+  // While you hide, the chain is read every 8 s, also in a background tab, so a catch reaches you quickly;
+  // otherwise every 20 s while the tab is in front.
+  const hidingLive = !!liveState?.mine;
   useEffect(() => {
     if (mode !== "sepolia" || !liveState) return;
-    const t = setInterval(() => {
-      if (!document.hidden) refresh().catch(() => {});
-    }, 20000);
+    const t = setInterval(
+      () => {
+        if (hidingLive || !document.hidden) refresh().catch(() => {});
+      },
+      hidingLive ? 8000 : 20000,
+    );
     return () => clearInterval(t);
-  }, [mode, liveState, refresh]);
+  }, [mode, liveState, refresh, hidingLive]);
 
   const run = useCallback(async <T,>(label: string, fn: (step: Step) => Promise<T>): Promise<T> => {
     setError(null);
@@ -192,7 +199,7 @@ export function useGame(mode: Mode, paused = false) {
         join: async () => {},
         refill: () => practice("Refill", [], () => E.refill(w())),
         hide: (h) => practice("Hiding", ["Encrypting your spot, paint and pose…", "Hiding…"], () => void E.hide(w(), E.ME, h)),
-        look: (area) =>
+        look: (area: number | number[]) =>
           practice("Looking", ["Looking in, for your eyes only…"], () => {
             E.look(w(), E.ME, area);
             return E.targetsOf(w(), E.ME);
@@ -223,7 +230,7 @@ export function useGame(mode: Mode, paused = false) {
       join: () => chain("Join", (g, s) => g.join(s)),
       refill: () => chain("Refill", (g, s) => g.refill(s)),
       hide: (h) => chain("Hide", (g, s) => g.hide(h, s)),
-      look: (area) => chain("Look", (g, s) => g.look(area, s)),
+      look: (area: number | number[]) => chain("Look", (g, s) => g.look(area, s)),
       known: async () => (live.current ? live.current.known() : []),
       seek: (shots) => chain("Seek", (g, s) => g.seek(shots, s)),
       scan: (zones) => chain("Scan", (g, s) => g.scan(zones, s)),
@@ -249,7 +256,7 @@ export function useGame(mode: Mode, paused = false) {
 
 /** Camouflage grade shown after hiding. */
 export function grade(radius: number) {
-  return radius <= 1 ? { label: "Perfect", tone: "good" } : radius <= 2 ? { label: "Good", tone: "ok" } : { label: "Sloppy", tone: "warn" };
+  return radius <= 1 ? { label: L("Perfect", "완벽"), tone: "good" } : radius <= 2 ? { label: L("Good", "좋음"), tone: "ok" } : { label: L("Sloppy", "엉성"), tone: "warn" };
 }
 
 export const previewRadius = (h: E.Hider) => catchRadius(camoError(PATCHES[h.region], h));

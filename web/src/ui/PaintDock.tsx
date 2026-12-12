@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { GRID, HUES, PARTS, PATTERNS, POSES, SHADES, paintHsl, paintOf, type Look, type Patch } from "../game/room.ts";
 import { Icon } from "./icons.tsx";
+import { L, tr } from "../i18n.ts";
 
 export const css = (c: number) => {
   const [h, s, l] = paintHsl(c);
@@ -19,7 +20,7 @@ export function BodyDiagram({ look, part, onPart, size = 96 }: { look: Look; par
     { k: 0, d: [<circle key="h" cx="50" cy="24" r="19" />] },
   ];
   return (
-    <svg className="body-diagram" width={size} height={(size * 140) / 100} viewBox="0 0 100 140" role="group" aria-label="Body parts">
+    <svg className="body-diagram" width={size} height={(size * 140) / 100} viewBox="0 0 100 140" role="group" aria-label={L("Body parts", "몸 부위")}>
       <defs>
         <pattern id="bd-stripes" width="8" height="8" patternUnits="userSpaceOnUse">
           <rect width="3.5" height="8" fill="rgba(0,0,0,.22)" />
@@ -34,7 +35,7 @@ export function BodyDiagram({ look, part, onPart, size = 96 }: { look: Look; par
           className={`bd-part ${part === k ? "on" : ""} ${onPart ? "live" : ""}`}
           onClick={() => onPart?.(k)}
           role={onPart ? "button" : undefined}
-          aria-label={PARTS[k]}
+          aria-label={tr(PARTS[k])}
           aria-pressed={onPart ? part === k : undefined}
         >
           <g style={{ fill: css(look.paints[k]) }}>{d}</g>
@@ -47,6 +48,15 @@ export function BodyDiagram({ look, part, onPart, size = 96 }: { look: Look; par
 }
 
 export type Tool = "coat" | "brush";
+/** What the brush mode draws with. erase rubs brush paint off with the brush's shape. */
+export type Draw = "brush" | "fill" | "spray" | "line" | "erase";
+const DRAWS: { id: Draw; icon: "brush" | "bucket" | "spray" | "line" | "eraser"; name: string; tip: string }[] = [
+  { id: "brush", icon: "brush", name: L("Brush", "붓"), tip: L("Brush: drag on your body to paint free-hand", "붓: 몸 위를 드래그해서 자유롭게 칠해요") },
+  { id: "fill", icon: "bucket", name: L("Fill", "페인트통"), tip: L("Paint bucket: click a patch and it fills up to the next stroke", "페인트통: 한 곳을 클릭하면 다른 선에 막힐 때까지 채워요") },
+  { id: "spray", icon: "spray", name: L("Spray", "스프레이"), tip: L("Spray: specks of paint, thicker the longer you stay (gravel, grass, shadows)", "스프레이: 점점이 뿌려요. 오래 머물수록 진해져요 (자갈, 풀, 그림자)") },
+  { id: "line", icon: "line", name: L("Line", "직선"), tip: L("Line: drag for a straight stroke (the gaps between boards, edges)", "직선: 드래그해서 곧은 선을 그어요 (널빤지 틈, 모서리)") },
+  { id: "erase", icon: "eraser", name: L("Eraser", "지우개"), tip: L("Eraser: rub brush paint off, back to the base coat", "지우개: 붓칠을 지워 밑칠로 되돌려요") },
+];
 type DockProps = {
   patch: Patch;
   /** Your catch box half-size in grid steps (1, 2 or 3). */
@@ -75,8 +85,8 @@ type DockProps = {
   /** 0 fine, 1 medium, 2 broad. */
   brushSize: number;
   setBrushSize: (k: number) => void;
-  erasing: boolean;
-  setErasing: (on: boolean) => void;
+  draw: Draw;
+  setDraw: (d: Draw) => void;
   /** Brush paint on you right now (0: none) and undo steps left. */
   painted: number;
   undo: number;
@@ -91,8 +101,8 @@ type DockProps = {
 /** All poses at once: tap one to strike it. */
 export function PosePicker({ pose, onPick, onClose }: { pose: number; onPick: (k: number) => void; onClose: () => void }) {
   return (
-    <div className="pose-pop" role="dialog" aria-label="Pick a pose">
-      <span className="eyebrow">Pose</span>
+    <div className="pose-pop" role="dialog" aria-label={L("Pick a pose", "포즈 고르기")}>
+      <span className="eyebrow">{L("Pose", "포즈")}</span>
       <div className="pose-grid">
         {POSES.map((name, k) => (
           <button
@@ -105,22 +115,23 @@ export function PosePicker({ pose, onPick, onClose }: { pose: number; onPick: (k
             aria-pressed={pose === k}
           >
             <img src={img(`pose-${name.toLowerCase()}.png`)} alt="" />
-            <span>{name}</span>
+            <span>{tr(name)}</span>
           </button>
         ))}
       </div>
-      <p className="muted small">Just for show: poses never change your score.</p>
+      <p className="muted small">{L("Just for show: poses never change your score.", "보기용이에요. 포즈는 점수에 영향이 없어요.")}</p>
     </div>
   );
 }
 
-const GRADES: Record<number, { label: string; tone: string; level: number }> = { 1: { label: "Perfect", tone: "good", level: 3 }, 2: { label: "Good", tone: "ok", level: 2 } };
+const GRADES: Record<number, { label: string; tone: string; level: number }> = { 1: { label: L("Perfect", "완벽"), tone: "good", level: 3 }, 2: { label: L("Good", "좋음"), tone: "ok", level: 2 } };
 const SIZE_NAMES = ["Fine", "Medium", "Broad"];
+const SIZE_KO = ["가는", "중간", "굵은"];
 
 export function PaintDock(p: DockProps) {
   const { look, part, patch } = p;
   const [posing, setPosing] = useState(false);
-  const grade = GRADES[p.radius] ?? { label: "Sloppy", tone: "warn", level: 1 };
+  const grade = GRADES[p.radius] ?? { label: L("Sloppy", "엉성"), tone: "warn", level: 1 };
   const reach = ((p.radius + 0.5) * GRID).toFixed(1);
   const brushing = p.tool === "brush";
   const c = brushing ? p.brushPaint : look.paints[part];
@@ -130,7 +141,7 @@ export function PaintDock(p: DockProps) {
   const set = (paint: number, pattern = look.patterns[part]) => {
     if (brushing) {
       p.setBrushPaint(paint);
-      if (p.erasing) p.setErasing(false);
+      if (p.draw === "erase") p.setDraw("brush");
       return;
     }
     const l = { paints: [...look.paints], patterns: [...look.patterns], pose: look.pose };
@@ -140,130 +151,119 @@ export function PaintDock(p: DockProps) {
   };
   const hueTrack = `linear-gradient(90deg, ${[...Array(HUES + 1).keys()].map((h) => css(paintOf(h % HUES, shade))).join(",")})`;
   const shadeTrack = `linear-gradient(90deg, ${[...Array(SHADES).keys()].map((s) => css(paintOf(hue, s))).join(",")})`;
-  const surface = patch.name.toLowerCase();
-  const backdrop = patch.backName.toLowerCase();
+  const surface = L(patch.name.toLowerCase(), tr(patch.name));
+  const backdrop = L(patch.backName.toLowerCase(), tr(patch.backName));
+  const partName = L(PARTS[part].toLowerCase(), tr(PARTS[part]));
+  // what the part you are painting is scored against: the legs against the floor, the rest against what is behind
+  const target = part === 3 || !twoTone ? surface : backdrop;
   return (
-    <div className="dock" role="region" aria-label="Paint yourself">
+    <div className="dock" role="region" aria-label={L("Paint yourself", "몸 칠하기")}>
       <div className="dock-body">
         <BodyDiagram look={look} part={brushing ? undefined : part} onPart={brushing ? undefined : p.setPart} />
         <div className="dock-part">
-          {brushing ? "Brush" : PARTS[part]}
-          <small>{brushing ? "Drag on your body" : "Click a part"}</small>
+          {brushing ? DRAWS.find((d) => d.id === p.draw)!.name : tr(PARTS[part])}
+          <small>{brushing ? (p.draw === "fill" ? L("Click on your body", "몸을 클릭하세요") : L("Drag on your body", "몸 위를 드래그하세요")) : L("Click a part", "부위를 클릭하세요")}</small>
         </div>
       </div>
 
       <div className="dock-mix">
         <div className="dock-head">
-          <div className="pat-seg tool-seg" role="radiogroup" aria-label="Paint tool">
-            <button className={`chip-btn ${!brushing ? "on" : ""}`} role="radio" aria-checked={!brushing} onClick={() => p.setTool("coat")} title="One colour and pattern per body part">
-              <Icon name="all" size={16} /> Base coat
+          {/* one row of tools: the base coat (one colour and pattern per part), then what draws on top of it */}
+          <div className="pat-seg tools" role="radiogroup" aria-label={L("Paint tool", "칠하기 도구")}>
+            <button className={`chip-btn ${!brushing ? "on" : ""}`} role="radio" aria-checked={!brushing} aria-label={L("Base coat", "밑칠")} onClick={() => p.setTool("coat")} title={L("Base coat: one colour and pattern per body part. This is what the contract scores", "밑칠: 부위마다 색 하나와 무늬 하나. 컨트랙트가 점수를 매기는 건 이 밑칠이에요")}>
+              <Icon name="all" size={16} />
+              <span className="pat-name">{L("Base coat", "밑칠")}</span>
             </button>
-            <button
-              className={`chip-btn ${brushing ? "on" : ""}`}
-              role="radio"
-              aria-checked={brushing}
-              disabled={!p.canBrush}
-              onClick={() => p.setTool("brush")}
-              title={p.canBrush ? "Paint free-hand on your body, over the base coat" : "The brush is still loading"}
-            >
-              <Icon name="brush" size={16} /> Brush
-            </button>
+            <i className="tool-sep" />
+            {DRAWS.map((d) => {
+              const on = brushing && p.draw === d.id;
+              return (
+                <button
+                  key={d.id}
+                  className={`chip-btn ${on ? "on" : ""}`}
+                  role="radio"
+                  aria-checked={on}
+                  aria-label={d.name}
+                  title={p.canBrush ? d.tip : L("The brush is still loading", "붓을 아직 불러오는 중이에요")}
+                  disabled={!p.canBrush}
+                  onClick={() => {
+                    if (p.draw !== d.id) p.setDraw(d.id);
+                    if (!brushing) p.setTool("brush");
+                  }}
+                >
+                  <Icon name={d.icon} size={16} />
+                  {on && <span className="pat-name">{d.name}</span>}
+                </button>
+              );
+            })}
           </div>
-          <div className={`catch-line ${grade.tone}`} title="Seekers see you as you look now. A ball that lands this close still splashes you: the better your base coat matches, the closer it has to land.">
+          <div className={`catch-line ${grade.tone}`} title={L(`Seekers see you as you look now. A ball that lands within ${reach} m still splashes you: the better your base coat matches, the closer it has to land.`, `술래에게는 지금 보이는 모습 그대로 보여요. ${reach} m 안에 떨어진 볼에는 맞아요. 밑칠이 배경과 잘 맞을수록 더 가까이 떨어져야 해요.`)}>
             <span className="meter" aria-hidden="true">
               {[1, 2, 3].map((k) => (
                 <i key={k} className={k <= grade.level ? "on" : ""} />
               ))}
             </span>
-            <b>{grade.label}</b> a ball within {reach} m splashes you
+            <b>{grade.label}</b> {brushing ? L(`a ball within ${reach} m splashes you`, `${reach} m 안에 떨어진 볼에 맞아요`) : L(`${PARTS[part]}: match the ${target}`, `${tr(PARTS[part])}: ${target} 색에 맞추기`)}
           </div>
         </div>
-        <div className="targets">
-          {brushing ? (
-            <span className="on">
-              <b>Free-hand</b> · copy what is behind you: edges, shadows, stripes
-            </span>
-          ) : (
-            <>
-              <span className="eyebrow">Match</span>
-              {twoTone ? (
-                <>
-                  <span className={part === 3 ? "on" : ""}>
-                    <b>Legs</b> · the {surface}
-                  </span>
-                  <span className={part !== 3 ? "on" : ""}>
-                    <b>Head, torso, arms</b> · the {backdrop}
-                  </span>
-                </>
-              ) : (
-                <span className="on">
-                  <b>Every part</b> · the {surface}
-                </span>
-              )}
-            </>
-          )}
-        </div>
         <label className="bar">
-          <span>Colour</span>
+          <span>{L("Colour", "색")}</span>
           <input type="range" min={0} max={HUES - 1} value={hue} style={{ background: hueTrack, ["--thumb" as string]: css(c) }} onChange={(e) => set(paintOf(Number(e.target.value), shade))} onPointerUp={p.onPaint} />
         </label>
         <label className="bar">
-          <span>Light</span>
+          <span>{L("Light", "밝기")}</span>
           <input type="range" min={0} max={SHADES - 1} value={shade} style={{ background: shadeTrack, ["--thumb" as string]: css(c) }} onChange={(e) => set(paintOf(hue, Number(e.target.value)))} onPointerUp={p.onPaint} />
         </label>
         <div className="dock-row">
           <button
             className={`chip-btn dropper ${p.dropping ? "on" : ""}`}
             onClick={p.onDropper}
-            title={`Eyedropper: click the floor, a wall, anything, and your ${brushing ? "brush takes" : `${PARTS[part].toLowerCase()} take`} its colour as you see it`}
+            title={L(`Eyedropper: click the floor, a wall, anything, and your ${brushing ? "brush takes" : `${PARTS[part].toLowerCase()} take`} its colour as you see it`, `스포이트: 바닥, 벽, 무엇이든 클릭하면 ${brushing ? "붓" : partName}에 보이는 그대로의 색을 가져와요`)}
             aria-pressed={p.dropping}
-            aria-label="Eyedropper"
+            aria-label={L("Eyedropper", "스포이트")}
           >
-            <Icon name="dropper" size={16} /> <span>Pick</span>
+            <Icon name="dropper" size={16} /> <span>{L("Pick", "색 따기")}</span>
           </button>
           <span className="sep" />
           {brushing ? (
             <>
-              <div className="pat-seg sizes" role="radiogroup" aria-label="Brush size">
+              <div className={`pat-seg sizes ${p.draw === "fill" ? "off" : ""}`} role="radiogroup" aria-label={L("Brush size", "붓 굵기")}>
                 {SIZE_NAMES.map((name, i) => (
-                  <button key={name} className={`chip-btn ${!p.erasing && p.brushSize === i ? "on" : ""}`} role="radio" aria-checked={p.brushSize === i} aria-label={`${name} brush`} title={`${name} brush`} onClick={() => (p.setBrushSize(i), p.setErasing(false))}>
-                    <i className={`size-dot s${i}`} style={{ background: css(c) }} />
-                    <span className="pat-name">{name}</span>
+                  <button key={name} className={`chip-btn ${p.brushSize === i ? "on" : ""}`} role="radio" aria-checked={p.brushSize === i} aria-label={L(`${name} brush`, `${SIZE_KO[i]} 붓`)} title={p.draw === "fill" ? L("The bucket has no size", "페인트통은 굵기가 없어요") : L(`${name} brush`, `${SIZE_KO[i]} 붓`)} disabled={p.draw === "fill"} onClick={() => p.setBrushSize(i)}>
+                    <i className={`size-dot s${i}`} style={{ background: p.draw === "erase" ? "var(--ink-2)" : css(c) }} />
+                    <span className="pat-name">{L(name, SIZE_KO[i])}</span>
                   </button>
                 ))}
               </div>
-              <button className={`chip-btn ghost ${p.erasing ? "on" : ""}`} aria-pressed={p.erasing} onClick={() => p.setErasing(!p.erasing)} title="Rub brush paint off, back to the base coat">
-                Eraser
-              </button>
               <span className="sep" />
-              <button className="chip-btn ghost" disabled={!p.undo} onClick={p.onUndo} title="Take back the last stroke" aria-label="Undo the last stroke">
+              <button className="chip-btn ghost" disabled={!p.undo} onClick={p.onUndo} title={L("Take back the last stroke", "마지막 붓질 되돌리기")} aria-label={L("Undo the last stroke", "마지막 붓질 되돌리기")}>
                 <Icon name="undo" size={16} />
-                <span className="wide"> Undo</span>
+                <span className="wide"> {L("Undo", "되돌리기")}</span>
               </button>
-              <button className="chip-btn ghost" disabled={!p.painted} onClick={p.onClear} title="Wipe all brush paint">
-                Wipe
+              <button className="chip-btn ghost" disabled={!p.painted} onClick={p.onClear} title={L("Wipe all brush paint", "붓칠 모두 지우기")}>
+                {L("Wipe", "모두 지우기")}
               </button>
             </>
           ) : (
             <>
-              <div className="pat-seg" role="radiogroup" aria-label="Pattern">
+              <div className="pat-seg" role="radiogroup" aria-label={L("Pattern", "무늬")}>
                 {PATTERNS.map((name, i) => (
-                  <button key={name} className={`chip-btn ${look.patterns[part] === i ? "on" : ""}`} role="radio" aria-checked={look.patterns[part] === i} aria-label={name} title={name} onClick={() => (set(c, i), p.onPaint())}>
+                  <button key={name} className={`chip-btn ${look.patterns[part] === i ? "on" : ""}`} role="radio" aria-checked={look.patterns[part] === i} aria-label={tr(name)} title={tr(name)} onClick={() => (set(c, i), p.onPaint())}>
                     <i className={`pat pat-${i}`} style={{ background: css(c) }} />
-                    <span className="pat-name">{name}</span>
+                    <span className="pat-name">{tr(name)}</span>
                   </button>
                 ))}
               </div>
               <span className="sep" />
               <button
                 className="chip-btn ghost"
-                title={`Paint every part like the ${PARTS[part].toLowerCase()}`}
+                title={L(`Paint every part like the ${PARTS[part].toLowerCase()}`, `모든 부위를 ${partName}처럼 칠하기`)}
                 onClick={() => {
                   p.setLook({ ...look, paints: look.paints.map(() => c), patterns: look.patterns.map(() => look.patterns[part]) });
                   p.onPaint();
                 }}
               >
-                <Icon name="all" size={16} /> All<span className="wide"> parts</span>
+                <Icon name="all" size={16} /> {L("All", "전체")}<span className="wide">{L(" parts", " 부위")}</span>
               </button>
             </>
           )}
@@ -271,34 +271,34 @@ export function PaintDock(p: DockProps) {
       </div>
 
       <div className="dock-go">
-        <button className={`pose-cycle ${posing ? "on" : ""}`} onClick={() => setPosing(!posing)} title="Pick a pose (just for show)" aria-label={`Pose: ${POSES[look.pose]}. Pick a pose`} aria-expanded={posing}>
+        <button className={`pose-cycle ${posing ? "on" : ""}`} onClick={() => setPosing(!posing)} title={L("Pick a pose (just for show)", "포즈 고르기 (보기용)")} aria-label={L(`Pose: ${POSES[look.pose]}. Pick a pose`, `포즈: ${tr(POSES[look.pose])}. 포즈 고르기`)} aria-expanded={posing}>
           <img src={img(`pose-${POSES[look.pose].toLowerCase()}.png`)} alt="" />
           <span>
-            <span className="eyebrow">Pose</span>
-            {POSES[look.pose]}
+            <span className="eyebrow">{L("Pose", "포즈")}</span>
+            {tr(POSES[look.pose])}
           </span>
           <Icon name="chevron" size={16} />
         </button>
         {posing && <PosePicker pose={look.pose} onPick={p.setPose} onClose={() => setPosing(false)} />}
         <div className="dock-tools">
-          <button className="chip-btn ghost turn" onClick={() => p.onTurn(1)} title="Turn left (A)" aria-label="Turn left">
+          <button className="chip-btn ghost turn" onClick={() => p.onTurn(1)} title={L("Turn left (A)", "왼쪽으로 돌기 (A)")} aria-label={L("Turn left", "왼쪽으로 돌기")}>
             <Icon name="undo" size={16} />
           </button>
-          <button className="chip-btn ghost turn flip" onClick={() => p.onTurn(-1)} title="Turn right (D)" aria-label="Turn right">
+          <button className="chip-btn ghost turn flip" onClick={() => p.onTurn(-1)} title={L("Turn right (D)", "오른쪽으로 돌기 (D)")} aria-label={L("Turn right", "오른쪽으로 돌기")}>
             <Icon name="undo" size={16} />
           </button>
-          <button className={`chip-btn ghost ${p.mini ? "on" : ""}`} aria-pressed={p.mini} onClick={() => p.setMini(!p.mini)} title="Shrink: smaller to spot, same splash zone">
-            Mini
+          <button className={`chip-btn ghost ${p.mini ? "on" : ""}`} aria-pressed={p.mini} onClick={() => p.setMini(!p.mini)} title={L("Shrink: smaller to spot, same splash zone", "작아지기: 눈에 덜 띄지만 맞는 범위는 같아요")}>
+            {L("Mini", "미니")}
           </button>
         </div>
         <button className="btn big go" disabled={p.busy || p.seeds < p.cost} onClick={p.onHide}>
-          <Icon name="lock" size={20} /> Hide here
+          <Icon name="lock" size={20} /> {L("Hide here", "여기 숨기")}
           <span className="cost">
             <Icon name="seed" size={15} /> {p.cost}
           </span>
         </button>
         <button className="link-btn" onClick={p.onStepOff}>
-          <Icon name="down" size={15} /> Step off
+          <Icon name="down" size={15} /> {L("Step off", "내려오기")}
         </button>
       </div>
     </div>

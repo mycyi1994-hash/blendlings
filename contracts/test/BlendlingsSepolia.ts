@@ -63,7 +63,7 @@ describe("BlendlingsSepolia", function () {
     const slotNo = Number((await game.getPlayer(hider.address)).slot);
     const lookInto = async (where: number) => {
       const a = await fhevm.createEncryptedInput(addr, seeker.address).add8(where).encrypt();
-      await (await game.connect(seeker).lookIn(a.handles[0], a.inputProof)).wait();
+      await (await game.connect(seeker).lookIn([a.handles[0]], a.inputProof)).wait();
       const view = await game.getView(seeker.address, slotNo);
       return fhevm.userDecryptEuint(FhevmType.euint8, view.look[0], addr, seeker);
     };

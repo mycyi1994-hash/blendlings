@@ -32,6 +32,8 @@ contract Blendlings is ZamaEthereumConfig {
     uint64 public constant HIDE_STAKE = 40;
     /// @notice Paid when you look into the room; the ticket it buys is good for one seek (up to five balls).
     uint64 public constant SEEK_COST = 15;
+    /// @notice How many areas one look can open (each costs the fee): fewer transactions for a seeker.
+    uint8 public constant MAX_LOOKS = 3;
     uint64 public constant SEEK_TIMEOUT = 15 minutes;
     uint64 public constant SCAN_COST = 10;
     /// @notice A hider has to stay hidden this long before slipping away counts as an escape.
@@ -134,7 +136,7 @@ contract Blendlings is ZamaEthereumConfig {
     /// @param skin what only the eye cares about (exact stance, size, free-hand paint), encrypted in the browser with
     ///        the AES key whose FHE ciphertext the slot keeps. The contract never reads it.
     event Hid(address indexed player, uint8 indexed slot, uint32 nonce, uint32 serial, bytes skin);
-    event Looked(address indexed seeker, uint8 targets);
+    event Looked(address indexed seeker, uint8 targets, uint8 rooms);
     event Sought(uint256 indexed seekId, address indexed seeker, uint8 targets);
     event Scanned(uint256 indexed scanId, address indexed seeker, uint8 targets);
     event SeekResolved(uint256 indexed seekId, uint8 caughtMask);
@@ -175,6 +177,7 @@ contract Blendlings is ZamaEthereumConfig {
     error TooSoon();
     error SkinTooBig();
     error NoTicket();
+    error BadLooks();
 
     // ------------------------------------------------------------------
     // Seeds
@@ -278,18 +281,21 @@ contract Blendlings is ZamaEthereumConfig {
     // Seeking
     // ------------------------------------------------------------------
 
-    /// @notice Look into one area of the house: pay the seek fee (it feeds everyone hiding) and get to decrypt, for
-    ///         your eyes only, where the hiders in that area stand and how they painted themselves. Whether you spot
-    ///         them is up to you. Hiders elsewhere stay hidden from you too, and the area you chose stays yours:
-    ///         it is an encrypted input, compared with each hider's encrypted area. What earlier looks showed you
-    ///         of a hider stays shown. Every look costs the fee; the ticket it buys is good for one seek.
-    /// @param area the area to look into (0..ZONES-1), encrypted. Any other number shows nobody.
-    function lookIn(externalEuint8 area, bytes calldata inputProof) external returns (uint8 targets) {
+    /// @notice Look into one to three areas of the house: pay the seek fee for each (it feeds everyone hiding) and
+    ///         get to decrypt, for your eyes only, where the hiders in those areas stand and how they painted
+    ///         themselves. Whether you spot them is up to you. Hiders elsewhere stay hidden from you too, and the
+    ///         areas you chose stay yours: they are encrypted inputs, compared with each hider's encrypted area.
+    ///         What earlier looks showed you of a hider stays shown. The ticket a look buys is good for one seek.
+    /// @param areas the areas to look into (0..ZONES-1 each), encrypted. Any other number shows nobody.
+    function lookIn(externalEuint8[] calldata areas, bytes calldata inputProof) external returns (uint8 targets) {
         Player storage p = _players[msg.sender];
         if (!p.joined) revert NotJoined();
-        if (p.seeds < SEEK_COST) revert NotEnoughSeeds();
-
-        euint8 where = FHE.fromExternal(area, inputProof);
+        uint256 rooms = areas.length;
+        if (rooms == 0 || rooms > MAX_LOOKS) revert BadLooks();
+        uint64 cost = SEEK_COST * uint64(rooms);
+        if (p.seeds < cost) revert NotEnoughSeeds();
+        euint8[] memory where = new euint8[](rooms);
+        for (uint256 k = 0; k < rooms; k++) where[k] = FHE.fromExternal(areas[k], inputProof);
         euint8 dark = FHE.asEuint8(NOT_HERE);
         euint128 noKey = FHE.asEuint128(0);
         View[MAX_SLOTS] storage views = _views[msg.sender];
@@ -299,7 +305,8 @@ contract Blendlings is ZamaEthereumConfig {
             targets++;
             View storage v = views[i];
             bool again = v.serial == slot.serial; // seen at an earlier look: that stays
-            ebool here = FHE.eq(slot.zone, where);
+            ebool here = FHE.eq(slot.zone, where[0]);
+            for (uint256 k = 1; k < rooms; k++) here = FHE.or(here, FHE.eq(slot.zone, where[k]));
             bytes32[9] memory hs = _lookHandles(slot);
             for (uint8 k = 0; k < LOOK_INPUTS; k++) {
                 euint8 shown = FHE.select(here, euint8.wrap(hs[k]), again ? v.look[k] : dark);
@@ -314,9 +321,9 @@ contract Blendlings is ZamaEthereumConfig {
             v.serial = slot.serial;
         }
         if (targets == 0) revert NothingToSeek();
-        _payHiders(p, SEEK_COST, targets);
+        _payHiders(p, cost, targets);
         p.ticket = true;
-        emit Looked(msg.sender, targets);
+        emit Looked(msg.sender, targets, uint8(rooms));
     }
 
     /// @notice Throw up to five encrypted paint balls with the ticket from lookIn(). shots[2k] = x, shots[2k+1] = z,

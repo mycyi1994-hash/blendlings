@@ -1098,6 +1098,26 @@ kbd.key {
   background: var(--bad);
   color: #fff;
 }
+/* the drawing tools of the brush mode: brush, bucket, spray, line, eraser */
+.targets .draws {
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+.targets .draws .chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 10px;
+}
+.targets .draws .chip-btn span {
+  background: none;
+  color: inherit;
+  padding: 0;
+  font-size: 13px;
+}
+.pat-seg.sizes.off {
+  opacity: 0.4;
+}
 /* how close a ball must land to find you (the red square around you in the room): a three-step meter */
 .catch-line {
   display: flex;
@@ -1618,6 +1638,7 @@ kbd.key {
   max-height: calc(100vh - 32px);
   overflow-y: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   animation: popc 0.2s ease-out;
 }
@@ -1626,6 +1647,10 @@ kbd.key {
 }
 .map-sheet .drawer-head h3 {
   margin: 0;
+}
+.map-sheet .drawer-head .map-mode {
+  margin-left: auto;
+  margin-right: 8px;
 }
 /* what a scan found, in words, under the title */
 .scan-sum {
@@ -2731,5 +2756,101 @@ kbd.key {
   }
   .pat-seg .chip-btn {
     padding: 0 4px;
+  }
+}
+
+/* the language switch on the title screen: two letters in a round button */
+.round.lang {
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+/* Korean breaks lines between words, never inside one */
+:lang(ko) {
+  word-break: keep-all;
+}
+/* the map sheet's title gives way to the Scan / Look switch on a narrow phone */
+.map-sheet .drawer-head h3 {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.map-sheet .drawer-head .map-mode {
+  flex: none;
+}
+.map-sheet .scan-go {
+  white-space: normal;
+}
+/* on a phone the drawing tools are icons only (the chosen one is named under the body diagram) */
+@media (max-width: 640px) {
+  .targets .draws .chip-btn .pat-name {
+    display: none;
+  }
+}
+
+/* the two ways to play, top left of the title screen: bots first */
+.mode-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  padding: 8px 14px;
+}
+/* invite a friend: a second pill left of the room widget */
+.room-widget.invite {
+  right: auto;
+  left: 18px;
+  bottom: 64px;
+  font-weight: 800;
+}
+.w-who {
+  margin: 16px 0 0;
+  font-weight: 700;
+  font-size: 14px;
+  opacity: 0.92;
+}
+.w-who + .w-players {
+  margin-top: 8px;
+}
+
+/* the paint dock's one row of tools: base coat | brush, bucket, spray, line, eraser. Only the chosen one is named */
+.pat-seg.tools {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.pat-seg.tools .chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 10px;
+}
+.pat-seg.tools .tool-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(42, 33, 64, 0.18);
+  margin: 0 3px;
+  flex: none;
+}
+@media (max-width: 760px) {
+  .pat-seg.tools .chip-btn {
+    padding-inline: 8px;
+  }
+  .dock-head {
+    gap: 6px 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  /* a narrow title screen: the buttons drop under the mode switch instead of leaving the screen */
+  .topbar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .mode-seg .wide {
+    display: none;
+  }
+  .room-widget.invite {
+    bottom: 18px;
+    left: 12px;
   }
 }

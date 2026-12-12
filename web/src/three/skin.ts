@@ -113,9 +113,9 @@ const _v = new THREE.Vector3();
 
 /** Who touches whom in a mesh: the neighbours of vertex i are to[start[i] .. start[i + 1]]. One table per mesh,
  *  shared by every Blendling (they share the index it is read from). */
-type Links = { start: Uint32Array; to: Uint32Array };
+type Links = { start: Uint32Array; to: Uint32Array; twin: Int32Array };
 const linksOf = new WeakMap<THREE.BufferAttribute, Links>();
-function links(index: THREE.BufferAttribute, n: number): Links {
+function links(index: THREE.BufferAttribute, n: number, pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): Links {
   let l = linksOf.get(index);
   if (l) return l;
   const idx = index.array;
@@ -130,7 +130,20 @@ function links(index: THREE.BufferAttribute, n: number): Links {
       to[fill[a]++] = idx[k + ((c + 1) % 3)];
       to[fill[a]++] = idx[k + ((c + 2) % 3)];
     }
-  linksOf.set(index, (l = { start, to }));
+  // points that sit in the same place (the mesh is cut along its seams) form a ring: twin[i] is the next one
+  const twin = new Int32Array(n);
+  const first = new Map<string, number>();
+  for (let i = 0; i < n; i++) {
+    twin[i] = i;
+    const key = `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`;
+    const a = first.get(key);
+    if (a === undefined) first.set(key, i);
+    else {
+      twin[i] = twin[a];
+      twin[a] = i;
+    }
+  }
+  linksOf.set(index, (l = { start, to, twin }));
   return l;
 }
 
@@ -185,7 +198,7 @@ export class Skin {
       const attr = new THREE.BufferAttribute(new Uint8Array(n * 4), 4, true);
       g.setAttribute("brush", attr);
       mesh.geometry = g;
-      this.parts.push({ mesh, geometry: g, attr, off: this.n, n, base: fine[i].base, edges: fine[i].edges, links: links(shared.index as THREE.BufferAttribute, n), posed: null, normals: null });
+      this.parts.push({ mesh, geometry: g, attr, off: this.n, n, base: fine[i].base, edges: fine[i].edges, links: links(shared.index as THREE.BufferAttribute, n, shared.getAttribute("position")), posed: null, normals: null });
       this.n += n;
     });
     this.color = new Uint8Array(this.n);
@@ -291,7 +304,7 @@ export class Skin {
 
   /** One touch of the brush: every point of the body within `radius` (model metres) of the hit, facing the same
    *  way, takes the paint (or loses it: paint null). Returns how many changed. */
-  dab(h: BodyHit, radius: number, paint: number | null) {
+  dab(h: BodyHit, radius: number, paint: number | null, density = 1) {
     this.pose(60_000);
     let changed = 0;
     for (const part of this.parts) {
@@ -309,6 +322,7 @@ export class Skin {
         const dz = P[i * 3 + 2] - _a.z;
         if (dx * dx + dy * dy + dz * dz > r2) continue;
         if (N[i * 3] * _b.x + N[i * 3 + 1] * _b.y + N[i * 3 + 2] * _b.z <= 0) continue; // the far side of a limb
+        if (density < 1 && Math.random() > density) continue; // a spray: specks, denser with every pass
         const g = part.off + i;
         if (paint !== null) {
           if (this.on[g] && this.color[g] === paint) continue;
@@ -333,6 +347,73 @@ export class Skin {
       part.attr.needsUpdate = true;
     }
     return changed;
+  }
+
+  /** The paint bucket: from the point you touch, the paint spreads over everything joined to it that looks the same
+   *  (bare skin up to the next stroke, or one patch of one colour). paint null empties the patch. Stays on the body
+   *  part (mesh) you touch. Returns how many points changed. */
+  fill(h: BodyHit, paint: number | null) {
+    this.pose(60_000);
+    // the nearest point of the body that faces the touch
+    let best: Part | null = null;
+    let seed = -1;
+    let bestD = Infinity;
+    for (const part of this.parts) {
+      const P = part.posed!;
+      const N = part.normals!;
+      _inv.copy(part.mesh.matrixWorld).invert();
+      _a.copy(h.point).applyMatrix4(_inv);
+      _b.copy(h.normal).transformDirection(_inv);
+      for (let i = 0; i < part.n; i++) {
+        const dx = P[i * 3] - _a.x;
+        const dy = P[i * 3 + 1] - _a.y;
+        const dz = P[i * 3 + 2] - _a.z;
+        const d = dx * dx + dy * dy + dz * dz;
+        if (d >= bestD || N[i * 3] * _b.x + N[i * 3 + 1] * _b.y + N[i * 3 + 2] * _b.z <= 0) continue;
+        bestD = d;
+        best = part;
+        seed = i;
+      }
+    }
+    if (!best) return 0;
+    const part = best;
+    const g0 = part.off + seed;
+    const wasOn = this.on[g0];
+    const wasColor = this.color[g0];
+    if (paint === null ? !wasOn : wasOn && wasColor === paint) return 0;
+    const { start, to, twin } = part.links;
+    const same = (i: number) => this.on[part.off + i] === wasOn && (!wasOn || this.color[part.off + i] === wasColor);
+    const take = (i: number) => {
+      const g = part.off + i;
+      if (paint === null) this.on[g] = 0;
+      else {
+        this.on[g] = 1;
+        this.color[g] = paint;
+      }
+    };
+    const queue = new Uint32Array(part.n);
+    let head = 0;
+    let tail = 0;
+    take(seed);
+    queue[tail++] = seed;
+    while (head < tail) {
+      const i = queue[head++];
+      for (let k = start[i]; k < start[i + 1]; k++) {
+        const j = to[k];
+        if (!same(j)) continue;
+        take(j);
+        queue[tail++] = j;
+      }
+      for (let j = twin[i]; j !== i; j = twin[j]) {
+        if (!same(j)) continue;
+        take(j);
+        queue[tail++] = j;
+      }
+    }
+    this.painted += paint === null ? -tail : wasOn ? 0 : tail;
+    for (let i = 0; i < part.n; i++) this.show(part, i);
+    part.attr.needsUpdate = true;
+    return tail;
   }
 
   /** What point i of a part shows: half its own paint, half its neighbours'. That softens the edge of a stroke

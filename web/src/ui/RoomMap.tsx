@@ -3,6 +3,7 @@
 // for the underground areas.
 import { useEffect, useState } from "react";
 import { GRID_MAP, IS_ATELIER, LEVEL, PROPS, ROOM, ZONE_NAMES, worldX, worldZ } from "../game/room.ts";
+import { L, tr } from "../i18n.ts";
 
 /** A ball the seeker remembers (grid step and height where it landed). */
 export type MapNote = { gx: number; gz: number; y: number; kind: "miss" | "rustle" };
@@ -31,6 +32,7 @@ function sector(k: number) {
  * ("Wine cellar" over a narrow room) breaks at its last space. */
 const twoLines = (name: string, narrow = false) => {
   if (name.includes(" & ")) return [name.split(" & ")[0] + " &", name.split(" & ")[1]];
+  if (name.includes("·")) return [name.split("·")[0] + "·", name.split("·")[1]];
   const k = name.lastIndexOf(" ");
   return narrow && k > 0 ? [name.slice(0, k), name.slice(k + 1)] : [name, ""];
 };
@@ -90,7 +92,7 @@ function Me({ me, s }: { me: Props["me"]; s: number }) {
 function AtelierMap({ picked, result, opened, notes, me, onZone }: Props) {
   const tone = useTone(picked, result, opened);
   return (
-    <svg className="room-map" viewBox={`${-R - 0.5} ${-R - 0.5} ${2 * R + 1} ${2 * R + 1}`} role="img" aria-label="Map of the room seen from above">
+    <svg className="room-map" viewBox={`${-R - 0.5} ${-R - 0.5} ${2 * R + 1} ${2 * R + 1}`} role="img" aria-label={L("Map of the room seen from above", "위에서 본 방 지도")}>
       <defs>
         <clipPath id="room-clip">
           <rect x={-R} y={-R} width={2 * R} height={2 * R} rx="0.25" />
@@ -158,14 +160,14 @@ function HouseMap({ picked, result, opened, notes, me, onZone }: Props) {
       {hasUnder && (
         <div className="map-floors" role="tablist">
           <button className={under ? "" : "on"} onClick={() => setUnder(false)}>
-            Ground
+            {L("Ground", "지상")}
           </button>
           <button className={under ? "on" : ""} onClick={() => setUnder(true)}>
-            Underground
+            {L("Underground", "지하")}
           </button>
         </div>
       )}
-      <svg className={`room-map house ${under ? "under" : ""}`} viewBox={`${b.x0 - pad} ${b.z0 - pad} ${b.x1 - b.x0 + 2 * pad} ${b.z1 - b.z0 + 2 * pad}`} role="img" aria-label={under ? "Map of the underground areas" : "Map of the house, the street and the park seen from above"}>
+      <svg className={`room-map house ${under ? "under" : ""}`} viewBox={`${b.x0 - pad} ${b.z0 - pad} ${b.x1 - b.x0 + 2 * pad} ${b.z1 - b.z0 + 2 * pad}`} role="img" aria-label={under ? L("Map of the underground areas", "지하 구역 지도") : L("Map of the house, the street and the park seen from above", "위에서 본 집, 길, 공원 지도")}>
         <rect className="map-ground" x={b.x0 - pad} y={b.z0 - pad} width={b.x1 - b.x0 + 2 * pad} height={b.z1 - b.z0 + 2 * pad} />
         {floors.map((f, i) => (
           <rect key={i} className={`map-floor ${f.mat === "asphalt" ? "road" : ""}`} x={f.center[0] - f.size[0] / 2} y={f.center[2] - f.size[2] / 2} width={f.size[0]} height={f.size[2]} />
@@ -183,7 +185,7 @@ function HouseMap({ picked, result, opened, notes, me, onZone }: Props) {
         )}
         {zones.map(({ zn, z }) => {
           const [x0, z0, x1, z1] = zn.rects[0];
-          return <Label key={zn.name} name={zn.name} x={(x0 + x1) / 2} y={(z0 + z1) / 2} {...badgeOf(z, result, opened)} gap={1.9 * S} width={x1 - x0} />;
+          return <Label key={zn.name} name={tr(zn.name)} x={(x0 + x1) / 2} y={(z0 + z1) / 2} {...badgeOf(z, result, opened)} gap={1.9 * S} width={x1 - x0} />;
         })}
         <Notes notes={shownNotes} s={3 * S} />
         {meUnder === under && <Me me={me} s={3.4 * S} />}

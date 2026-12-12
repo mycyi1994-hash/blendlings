@@ -74,7 +74,8 @@ export class LiveGame {
     if (String(table).toLowerCase() !== "0x" + regionTable())
       throw new Error("This contract was built for another version of the map. Deploy a fresh one from the deploy page, or play Practice.");
     // same map, older rules: a contract from before seekers could look into the room has no hide counter
-    if ((await this.game.hides().catch(() => null)) === null)
+    // (or from before one look could open several rooms: no MAX_LOOKS)
+    if ((await this.game.hides().catch(() => null)) === null || (await this.game.MAX_LOOKS().catch(() => null)) === null)
       throw new Error("This contract is an older version of the game. Deploy a fresh one from the deploy page, or play Practice.");
   }
 
@@ -263,11 +264,12 @@ export class LiveGame {
   /** Pays the seek fee to look into one area. The area goes to the contract encrypted: it fills in, on ciphertext,
    *  only the hiders who stand there, in a copy of the room that this player alone can decrypt. Resolves to everyone
    *  the player's looks have shown so far. The catch box follows from the paint, by the public rules. */
-  async look(area: number, step: Step): Promise<Target[]> {
-    step("Encrypting which area you look into…");
-    const e = await this.fhe.encrypt8s(this.contract, this.account, [area]);
+  async look(area: number | number[], step: Step): Promise<Target[]> {
+    const areas = [...new Set(typeof area === "number" ? [area] : area)];
+    step(areas.length > 1 ? "Encrypting which areas you look into…" : "Encrypting which area you look into…");
+    const e = await this.fhe.encrypt8s(this.contract, this.account, areas);
     step("Confirm in your wallet…");
-    await this.send(this.game.lookIn(e.handles[0], e.proof), step, "Looking in… the chain does not learn where");
+    await this.send(this.game.lookIn(e.handles, e.proof), step, "Looking in… the chain does not learn where");
     const now = await this.others();
     const views = await Promise.all(now.map(async (x) => ({ ...x, serial: Number(x.skin.serial), view: await this.game.getView(this.account, x.i) })));
     // a view of someone who has left the slot since is stale; someone already decrypted needs no second pass
@@ -364,6 +366,7 @@ const FRIENDLY: Record<string, string> = {
   NotHiding: "You have no Blendling hiding.",
   NothingToSeek: "Nobody else is hiding right now.",
   NoTicket: "Look into a room first: a look is what buys your five balls.",
+  BadLooks: "A look opens one to three areas at a time.",
   SkinTooBig: "That is more brush paint than a hide can carry. Wipe some and try again.",
   SeeksPending: "A seek on your Blendling is still being checked. Try again in a minute.",
   UnknownSeek: "That seek does not exist.",
