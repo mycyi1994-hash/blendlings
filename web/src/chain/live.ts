@@ -35,12 +35,18 @@ export type LiveState = {
   mine: (Hider & { radius: number; bounty: number; escapeAt: number }) | null;
   /** Paid to look into the room, not fired yet. */
   ticket: boolean;
+  /** Whether this wallet holds Sepolia ETH for gas: none at all, less than the largest move may cost, or enough. */
+  gas: Gas;
   slots: ({ owner: string; label: string; bounty: number; mine: boolean } | null)[];
   pendingSeeks: number;
   feed: FeedItem[];
   reveals: Reveal[];
   leaders: Leader[];
 };
+
+export type Gas = "none" | "low" | "ok";
+/** The largest move (a look with every slot taken) uses about this much gas. */
+const BIGGEST_MOVE = 6_000_000n;
 
 export type Leader = { name: string; catches: number; escapes: number; earned: number; me: boolean };
 
@@ -79,9 +85,21 @@ export class LiveGame {
       throw new Error("This contract is an older version of the game. Deploy a fresh one from the deploy page, or play the bot match.");
   }
 
+  /** Every move is a transaction, so a wallet with no test ETH cannot even join: the lobby says so before a wallet
+   *  shows its own error. A node that does not answer counts as enough. */
+  private async gas(): Promise<Gas> {
+    try {
+      const [balance, fee] = await Promise.all([this.provider.getBalance(this.account), this.provider.getFeeData()]);
+      if (balance === 0n) return "none";
+      return balance < (fee.gasPrice ?? fee.maxFeePerGas ?? 0n) * BIGGEST_MOVE ? "low" : "ok";
+    } catch {
+      return "ok";
+    }
+  }
+
   async load(): Promise<LiveState> {
     const g = this.game;
-    const [p, slotsRaw, pending] = await Promise.all([g.getPlayer(this.account), g.getSlots(), g.pendingSeeks()]);
+    const [p, slotsRaw, pending, gas] = await Promise.all([g.getPlayer(this.account), g.getSlots(), g.pendingSeeks(), this.gas()]);
     const me = this.account.toLowerCase();
     const slots = (slotsRaw.owners as string[]).map((owner, i) =>
       /^0x0+$/.test(owner)
@@ -109,6 +127,7 @@ export class LiveGame {
       best: Number(p.bestEscape),
       mine,
       ticket: p.ticket,
+      gas,
       slots,
       pendingSeeks: Number(pending),
       feed,
@@ -395,6 +414,8 @@ export function friendlyError(e: any): string | null {
   if (e?.code === "SIGNING_REJECTED") return "You declined the signature in your wallet. It is asked once, so this site can decrypt your own values.";
   if (e?.code === "ACTION_REJECTED" || /user (rejected|denied)/i.test(String(e?.message))) return "You cancelled the transaction in your wallet.";
   if (/^RELAYER_/.test(String(e?.code)) || /^(Relayer|EncryptionFailed)/.test(String(e?.name))) return "The Zama relayer did not answer. Check your connection and try again.";
+  if (e?.code === "INSUFFICIENT_FUNDS" || /insufficient funds/i.test([e?.message, e?.error?.message, e?.info?.error?.message].join(" ")))
+    return "This wallet has no Sepolia ETH to pay for gas. Get some from a faucet (it is free), then try again.";
   if (e?.name === "NotEntitledError") return "The chain has not let this wallet read that value yet. Try again in a moment.";
   return null;
 }

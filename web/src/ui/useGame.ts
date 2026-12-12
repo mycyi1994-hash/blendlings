@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as E from "../game/engine.ts";
 import { GRID_MAP, PATCHES, camoError, catchRadius } from "../game/room.ts";
-import { LiveGame, friendlyError, type Leader, type LiveState, type Step } from "../chain/live.ts";
+import { LiveGame, friendlyError, type Gas, type Leader, type LiveState, type Step } from "../chain/live.ts";
 import { connectLiveGame } from "../chain/browser.ts";
 import { L } from "../i18n.ts";
 
@@ -21,6 +21,8 @@ export type View = {
   mine: (E.Hider & { radius: number; bounty: number; escapeAt?: number }) | null;
   /** You paid to look and have not fired yet. */
   ticket: boolean;
+  /** Sepolia: whether the wallet holds test ETH for gas. Always "ok" in the bot match. */
+  gas: Gas;
   slots: ({ label: string; bounty: number; mine: boolean } | null)[];
   feed: E.FeedItem[];
   reveals: E.CaughtInfo[];
@@ -106,6 +108,16 @@ export function useGame(mode: Mode, paused = false) {
     return () => clearInterval(t);
   }, [mode, liveState, refresh, hidingLive]);
 
+  // Back from another tab (a faucet, the wallet): read the chain at once, not at the next beat.
+  useEffect(() => {
+    if (mode !== "sepolia" || !liveState) return;
+    const back = () => {
+      if (!document.hidden) refresh().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [mode, liveState, refresh]);
+
   const run = useCallback(async <T,>(label: string, fn: (step: Step) => Promise<T>): Promise<T> => {
     setError(null);
     setBusy({ label });
@@ -135,6 +147,7 @@ export function useGame(mode: Mode, paused = false) {
       best: me.best,
       mine: s ? { region: s.region, gx: s.gx, gz: s.gz, paints: s.paints, patterns: s.patterns, pose: s.pose, extra: s.extra, radius: s.radius, bounty: s.bounty } : null,
       ticket: !!me.ticket,
+      gas: "ok",
       slots: w.slots.map((x) => (x ? { label: w.players[x.owner].name, bounty: x.bounty, mine: x.owner === E.ME } : null)),
       feed: w.feed,
       reveals: reveals.current,
@@ -161,6 +174,7 @@ export function useGame(mode: Mode, paused = false) {
       best: l?.best ?? 0,
       mine: l?.mine ?? null,
       ticket: l?.ticket ?? false,
+      gas: l?.gas ?? "ok",
       slots: slots.map((x) => (x ? { label: x.label, bounty: x.bounty, mine: x.mine } : null)),
       feed: l?.feed ?? [],
       reveals: l?.reveals ?? [],

@@ -1102,12 +1102,14 @@ function Title(props: {
           <div className="sheet">
             <h3>{L("Welcome", "환영해요")}</h3>
             <p className="muted">{L("Starter seeds are game points with no value.", "시작 씨앗은 가치가 없는 게임 점수예요.")}</p>
-            <button className="btn big" disabled={busy} onClick={props.onJoin}>
+            <GasNote gas={view.gas} account={view.account} />
+            <button className="btn big" disabled={busy || view.gas === "none"} onClick={props.onJoin}>
               <Icon name="seed" /> {L("Claim 300 seeds", "씨앗 300개 받기")}
             </button>
           </div>
         ) : (
           <div className="choices">
+            <GasNote gas={view.gas} account={view.account} />
             {m ? (
               <div className="sheet mine">
                 <div className="mine-top">
@@ -1239,6 +1241,52 @@ function PhoneWallet() {
       <button className="btn ghost wallet" onClick={copy}>
         <Icon name={copied ? "check" : "chain"} /> {copied ? L("Link copied", "링크를 복사했어요") : L("Copy this page's link", "이 페이지 링크 복사")}
       </button>
+    </div>
+  );
+}
+
+const FAUCETS = [
+  { name: "Google Cloud faucet", url: "https://cloud.google.com/application/web3/faucet/ethereum/sepolia" },
+  { name: "PoW faucet", url: "https://sepolia-faucet.pk910.de/" },
+];
+
+/** Sepolia only: every move is a transaction, so a wallet with no test ETH cannot even join. Says so before the wallet
+ *  shows an error of its own, and where to get some. The balance is read again every beat and on coming back to the tab. */
+function GasNote({ gas, account }: { gas: View["gas"]; account?: string }) {
+  const [copied, setCopied] = useState(false);
+  if (gas === "ok" || !account) return null;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(account);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      /* no clipboard: the address is on screen */
+    }
+  };
+  return (
+    <div className={`gas-note ${gas}`} role="status">
+      <b>
+        <Icon name="wallet" size={16} /> {gas === "none" ? L("This wallet has no Sepolia ETH", "이 지갑에 Sepolia ETH가 없어요") : L("Your Sepolia ETH is running low", "Sepolia ETH가 얼마 남지 않았어요")}
+      </b>
+      <p>
+        {L(
+          "Every move is a transaction, so it needs a little test ETH for gas. It is free: paste your address into a faucet.",
+          "모든 동작이 거래라서 가스로 쓸 테스트용 ETH가 조금 필요해요. 무료예요: faucet(테스트 ETH를 무료로 주는 곳)에 내 주소를 붙여 넣으세요.",
+        )}
+      </p>
+      <code className="gas-address">{account}</code>
+      <div className="gas-links">
+        <button className="link-btn" onClick={copy}>
+          {copied ? L("Copied", "복사했어요") : L("Copy my address", "내 주소 복사")}
+        </button>
+        {FAUCETS.map((f) => (
+          <a key={f.url} href={f.url} target="_blank" rel="noreferrer">
+            {f.name}
+          </a>
+        ))}
+      </div>
+      {gas === "none" && <small>{L("This page sees it by itself once the ETH arrives.", "ETH가 들어오면 이 화면이 알아서 바뀌어요.")}</small>}
     </div>
   );
 }

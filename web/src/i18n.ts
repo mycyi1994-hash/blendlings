@@ -236,6 +236,7 @@ const SAID: Record<string, string> = {
   "You declined the signature in your wallet. It is asked once, so this site can decrypt your own values.": "지갑에서 서명을 거절했어요. 내 값을 복호화하려면 서명이 한 번 필요해요.",
   "The Zama relayer did not answer. Check your connection and try again.": "Zama 릴레이어가 응답하지 않았어요. 연결을 확인하고 다시 해 보세요.",
   "The chain has not let this wallet read that value yet. Try again in a moment.": "체인이 아직 이 지갑에 그 값을 읽을 권한을 주지 않았어요. 잠시 뒤 다시 해 보세요.",
+  "This wallet has no Sepolia ETH to pay for gas. Get some from a faucet (it is free), then try again.": "이 지갑에 가스로 쓸 Sepolia ETH가 없어요. faucet에서 무료로 받은 뒤 다시 해 보세요.",
   "You still have seeds.": "아직 씨앗이 남아 있어요.",
   "Already hiding.": "이미 숨어 있어요.",
   "The room is full. Wait for someone to leave or be caught.": "방이 꽉 찼어요. 누가 떠나거나 잡힐 때까지 기다리세요.",
