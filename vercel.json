@@ -2,6 +2,5 @@
   "framework": null,
   "installCommand": "cd web && npm install",
   "buildCommand": "cd web && npm run build",
-  "outputDirectory": "web/dist",
-  "headers": [{ "source": "/fhe/(.*).wasm", "headers": [{ "key": "Content-Type", "value": "application/wasm" }] }]
+  "outputDirectory": "web/dist"
 }

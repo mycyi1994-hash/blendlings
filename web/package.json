@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/copy-wasm.mjs",
+    "postinstall": "node scripts/copy-fhe-worker.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
@@ -13,7 +13,7 @@
     "bundle": "npm run build && node scripts/make-bundle.mjs"
   },
   "dependencies": {
-    "@zama-fhe/relayer-sdk": "0.4.5",
+    "@zama-fhe/sdk": "3.9.2",
     "ethers": "6.13.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",

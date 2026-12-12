@@ -8,7 +8,7 @@ import { SHOTS } from "../game/engine.ts";
 import { GRID_MAP, PATCHES, WORST, camoError, catchRadius, inRegion, packPatterns, regionTable, unpackPatterns, type Extra } from "../game/room.ts";
 import { openSkin, sealSkin } from "./skinbox.ts";
 
-/** The encryption and decryption the game needs. Browser: relayer SDK. Tests: the FHEVM mock. */
+/** The encryption and decryption the game needs. Browser: the Zama SDK (fhe.ts). Tests: the FHEVM mock. */
 export type FheAdapter = {
   /** Several euint8 under one proof, in order; with `key`, one euint128 after them (the last handle). */
   encrypt8s(contract: string, user: string, values: number[], key?: bigint): Promise<{ handles: string[]; proof: string }>;

@@ -1,4 +1,4 @@
-// Browser wiring for the Sepolia mode: wallet, network switch, relayer SDK.
+// Browser wiring for the Sepolia mode: wallet, network switch, the Zama SDK.
 import { BrowserProvider } from "ethers";
 import { encrypt8s, publicDecrypt, userDecrypt } from "./fhe.ts";
 import { LiveGame, type FheAdapter } from "./live.ts";

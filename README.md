@@ -189,11 +189,12 @@ is anyone in another area: each takes another look.
 
 | Criterion | Evidence |
 |---|---|
-| Gameplay and UX | A full-screen game: title screen over the live 3D house, first or third person, hide wherever you stand with one key (no object to pick), a paint dock where you click your own body to pick a part and mix its base coat by eye against the floor and the backdrop, a free-hand brush that paints straight onto the 3D body (three sizes, eraser, undo), turning, a Mini size, six pose cards; seekers open the house room by room (E: pay, and whoever hides in that area appears in their paint), then shoot what they spot with a crosshair, hits light up with the hider's name, a top-down map to scan two areas privately, a result card with every find. A bot match (the first tab) with bots that also scan; no wallet needed; touch controls on phones. Sepolia plays the house, its basement and its garden (14 areas, 74 floor regions); practice adds the neighbours' bungalow and pool, a street with an underpass and a park with a corner shop (about 100 × 95 m, 22 areas, 143 regions). Furniture is scenery only; climb any wall. A 20-second waiting room loads the map before the round |
+| Gameplay and UX | A full-screen game: title screen over the live 3D house, first or third person, hide wherever you stand with one key (no object to pick), a paint dock where you click your own body to pick a part and mix its base coat by eye against the floor and the backdrop, a free-hand brush that paints straight onto the 3D body (brush, paint bucket, spray and line tools, three sizes, eraser, undo), turning, a Mini size, six pose cards; seekers open the house room by room (E: pay, and whoever hides in that area appears in their paint), then shoot what they spot with a crosshair, hits light up with the hider's name, a top-down map to scan two areas privately, a result card with every find. A bot match (the first tab) with bots that also scan; no wallet needed; touch controls on phones. Sepolia plays the house, its basement and its garden (14 areas, 74 floor regions); practice adds the neighbours' bungalow and pool, a street with an underpass and a park with a corner shop (about 100 × 95 m, 22 areas, 143 regions). Furniture is scenery only; climb any wall. A waiting room shows the players while the map loads and opens the round as soon as it is ready |
 | Confidentiality design | The table above. "Show what the chain sees" (room panel) turns the room into what an observer gets. Sight is something the contract computes and sells room by room: `lookIn(encrypted area)` pays the hiders and writes, with `FHE.select`, only the hiders of that area into a view that this seeker alone may decrypt; a paying seeker never holds a handle to the rest of the house. Make the state public and nobody needs to pay, or to look |
 | Fairness | **No chance involved:** there are no dice, draws or shuffles, so there is no randomness to trust. Every outcome follows from what the players chose (position, paint, pose, shots). Every catch settles through `FHE.checkSignatures` on the KMS proof; forged results revert (tested). Camouflage is computed onchain from public map data, so nobody can claim a better paint job than they have. The hit a seeker sees on screen is a preview by the same public rules; the contract's verdict on the encrypted shots is what moves seeds. Five balls per paid look, enforced onchain. A position outside the region it claims gets the whole map as its catch box, so lying about where you stand only gets you caught. Boxes are on the floor plan, so no hiding place is out of a ball's reach; tests check that every walkable point has a region under it and every region can be stood on |
 | Functionality | The deploy page (`/deploy.html`) deploys the contract from your wallet and hands the game its address. `contracts/test/BlendlingsSepolia.ts` plays one real round on Sepolia (hide with a skin, look into the wrong area and see nothing, look into the right one, 5-shot seek, public decrypt, settle) |
 | Code quality | 34 contract tests on the FHEVM mock including per-part camouflage parity, box catches at the exact edge, a claimed region you are not in, a look that shows one area and leaves the rest dark, who can and cannot decrypt a hider before and after a look, look tickets, the sealed skin, HCU budgets, the scanner, the 7-bit region lookup and the minimum hiding time; 3 tests that drive the website's own Sepolia-mode class (`web/src/chain/live.ts`) through full rounds against the mock (hide with brush paint, look into the wrong area and the right one, decrypt the hider as the seeker, shoot, settle, reveal), including the map check; 14 rule tests; 3 tests of the sealed skin; 17 level tests for the Sepolia map and the practice map (map–contract parity, every area walkable from the spawn, stairs and underground included, a region under every walkable point, every region standable, paint quality matters to the bots); typed frontend |
+| Demo quality | The 3-minute video in the table at the top |
 
 ## Architecture
 
@@ -202,7 +203,7 @@ blendlings/
 ├── contracts/            Hardhat + FHEVM
 │   ├── contracts/Blendlings.sol
 │   └── test/             mock tests and a Sepolia end-to-end test
-└── web/                  Vite + React + Three.js + ethers + @zama-fhe/relayer-sdk
+└── web/                  Vite + React + Three.js + ethers + @zama-fhe/sdk (the Zama SDK)
     ├── scripts/gen-room.ts   generates the contract's room constants from room.ts
     └── src/
         ├── game/room.ts      picks the level: the Sepolia house (?live) or the full practice map
@@ -220,6 +221,15 @@ blendlings/
         ├── chain/            wallet, encrypted inputs, user and public decryption
         └── ui/               screens and panels
 ```
+
+### The Zama stack
+
+| Part | What it uses |
+|---|---|
+| Contract | `@fhevm/solidity` (`FHE`, `ZamaEthereumConfig`), built from Zama's `fhevm-hardhat-template` |
+| Browser | The Zama SDK, `@zama-fhe/sdk` (`web/src/chain/fhe.ts`): `sdk.encrypt` for inputs, `sdk.permits` and `sdk.decryption.decryptValues` for a player's private reads, `sdk.decryption.decryptPublicValues` for the catch proofs. Encryption runs in the SDK's Web Worker, so the room keeps moving while the proof is made |
+| Network | Sepolia, through the SDK's own preset: protocol addresses and the public testnet relayer. No API key and no server of ours |
+| Not used, on purpose | Onchain random numbers (the game has no chance in it) and ERC-7984 confidential tokens (seeds are free game points kept by the contract, not a token) |
 
 ### Encrypted computation
 
