@@ -1,5 +1,5 @@
 // Anonymous error reports: when a move fails or the page throws, the built site posts one short line to its own
-// server (api/report.js), so a player stuck somewhere does not stay invisible. No wallet address, handle, hash or
+// server (web/api/report.js), so a player stuck somewhere does not stay invisible. No wallet address, handle, hash or
 // key leaves the page: every long hex string and long number is cut out first. Nothing is sent from a dev server.
 
 /** At most this many reports from one page load. */

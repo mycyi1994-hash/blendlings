@@ -1,8 +1,9 @@
 // node --experimental-strip-types src/report.test.ts
 // The anonymous error report: what goes in it, what is cut out, and what the server keeps of it.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { describe, scrub } from "./report.ts";
+// @ts-ignore: the Vercel function is plain JavaScript
+import { read } from "../api/report.js";
 
 const ADDRESS = "0x98f9f7c8Bfe087B28a7E84701E6e774941f65De0";
 const HANDLE = "0x" + "ab".repeat(32);
@@ -33,7 +34,6 @@ assert.deepEqual(plain, { at: "promise", name: "TypeError", code: "", message: "
 assert.equal(describe("page", "Script error.")!.message, "Script error.");
 
 // the server keeps only the known fields, cut to size, and cuts hex once more
-const { read } = createRequire(import.meta.url)("../../api/report.js");
 const kept = read(JSON.stringify({ ...plain, message: `late ${ADDRESS}\nline two`, build: "abc1234", lang: "en", screen: "390x844", ua: "u".repeat(500), extra: "dropped" }));
 assert.deepEqual(Object.keys(kept), ["at", "name", "code", "message", "build", "lang", "screen", "ua"]);
 assert.equal(kept.message, "late 0x… line two");

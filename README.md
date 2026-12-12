@@ -222,7 +222,7 @@ blendlings/
         ├── chain/skinbox.ts  seals a hider's brush paint, facing and size with a key that goes onchain FHE-encrypted
         ├── chain/rpc.ts      three public Sepolia nodes, asked one after another, for reads that need no wallet
         ├── chain/            wallet, encrypted inputs, user and public decryption, relayer status
-        ├── report.ts         anonymous error reports, posted to api/report.js (a Vercel function at the repository root)
+        ├── report.ts         anonymous error reports, posted to web/api/report.js (a Vercel function)
         └── ui/               one file per screen: title, wallets, paint dock, map and scan, results, room drawer, help
 ```
 

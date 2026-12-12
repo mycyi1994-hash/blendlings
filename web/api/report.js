@@ -1,4 +1,5 @@
-// Vercel function behind /api/report: takes the website's anonymous error reports (web/src/report.ts) and writes
+// Vercel function behind /api/report (the Vercel project's root is this web folder): takes the website's anonymous
+// error reports (src/report.ts) and writes
 // each as one line to the function log (Vercel: the project's Logs tab, search "blendlings-report"). With the
 // environment variable REPORT_WEBHOOK set to a Discord webhook address, each report is also posted there, so it
 // outlives the log. It keeps nothing itself, and a report carries no wallet address: long hex strings are cut on
@@ -18,7 +19,7 @@ const clean = (v, n) =>
     .slice(0, n);
 
 /** The report in a request body, cut down to the known fields; null when the body is not a report. */
-function read(body) {
+export function read(body) {
   let data = body;
   try {
     if (Buffer.isBuffer(data)) data = data.toString("utf8");
@@ -35,7 +36,7 @@ function read(body) {
   return out.message ? out : null;
 }
 
-async function handler(req, res) {
+export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
   // only this site's own pages report here
   const origin = req.headers.origin;
@@ -65,6 +66,3 @@ async function handler(req, res) {
   }
   return res.status(204).end();
 }
-
-module.exports = handler;
-module.exports.read = read;

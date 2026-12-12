@@ -71,10 +71,10 @@
 | CI | `.github/workflows/ci.yml` | README 맨 위 배지 |
 | 공개 노드 예비 경로 | `web/src/chain/rpc.ts` | 지갑 없이 읽는 것(지금 몇 명 숨어 있는지)은 publicnode → Tenderly → ethpandaops 순서로, 6초 안에 답이 없으면 다음 노드. 세 곳 모두 브라우저에서 읽히고 5만 블록 로그 조회가 되는 것을 확인했어요 |
 | 이벤트 기록 캐시 | `web/src/chain/live.ts`의 `history()` | 첫 방문은 배포 블록부터 읽고, 그 뒤로는 마지막으로 읽은 블록 다음부터만 읽어요(`localStorage`의 `blendlings:history:<주소>`). 잡힌 사람의 공개 복호화 결과도 같이 저장해서 다시 방문하면 relayer를 안 불러요. 지갑의 노드가 로그 조회를 거절하면 범위를 반씩 나눠 보고, 그래도 안 되면 공개 노드에서 읽어요. 실제 Sepolia에서 첫 방문 15초 → 재방문 4.5초 |
-| 오류 수집 | `web/src/report.ts` → `api/report.js`(Vercel 함수) | 동작이 실패하거나 페이지가 오류를 내면 배포된 사이트가 익명 한 줄을 `/api/report`로 보내요. 긴 16진수(주소, 핸들, 해시)와 긴 숫자는 잘라내고, 지갑에서 거절한 건 안 보내요. 개발 서버에서는 안 보내요. 기록은 Vercel의 Logs 탭에서 `blendlings-report`로 찾아요 |
+| 오류 수집 | `web/src/report.ts` → `web/api/report.js`(Vercel 함수) | 동작이 실패하거나 페이지가 오류를 내면 배포된 사이트가 익명 한 줄을 `/api/report`로 보내요. 긴 16진수(주소, 핸들, 해시)와 긴 숫자는 잘라내고, 지갑에서 거절한 건 안 보내요. 개발 서버에서는 안 보내요. 기록은 Vercel의 Logs 탭에서 `blendlings-report`로 찾아요 |
 | relayer 상태 줄 | `web/src/chain/status.ts`, `ui/Title.tsx` | 온라인 로비에 "Zama relayer: 정상 / 느림 / 응답 없음"이 떠요(1분마다 다시 확인) |
 
-- **Vercel 프로젝트의 루트는 저장소 루트**예요(`vercel.json`이 `web`에서 설치·빌드, 출력은 `web/dist`). 그래서 함수는 `api/report.js`에 있어요.
+- **이 저장소에는 Vercel 프로젝트가 두 개 연결돼 있어요.** 라이브 사이트(`web-brown-pi-…`)는 프로젝트 `web`이고 루트가 `web` 폴더예요(`web/vercel.json`). 그래서 함수는 `web/api/report.js`에 있어요. 다른 하나(`blendlings`)는 저장소 루트에서 빌드해요(루트의 `vercel.json`). 거기에는 함수가 없어서 오류 보고가 조용히 버려져요.
 - **오류 기록을 오래 보려면**(선택, 사용자가 Vercel에서): Vercel의 무료 요금제는 함수 로그를 짧게만 보관해요. Vercel 프로젝트의
   Settings → Environment Variables에 `REPORT_WEBHOOK`을 Discord 웹훅 주소로 넣고 다시 배포하면 오류가 날 때마다 그 채널에 글이 올라와요.
   웹훅 주소는 비밀값이니 채팅이나 커밋에 넣지 않아요.
@@ -129,7 +129,7 @@ cd contracts && npm ci && npx hardhat test # 네이티브 solc 다운로드가 �
 | `web/src/chain/browser.ts`, `fhe.ts`, `wallets.ts` | 지갑 연결, Zama SDK(`@zama-fhe/sdk` 3.9.2), 지갑 찾기 |
 | `web/src/chain/rpc.ts`, `peek.ts`, `status.ts` | 공개 노드 예비 경로, 지갑 없이 방 읽기, relayer 상태 |
 | `web/src/chain/skinbox.ts` | 붓 그림·방향·크기를 AES-GCM으로 잠그고 여는 코드 |
-| `web/src/report.ts`, `api/report.js` | 익명 오류 보고(보내는 쪽, 받는 Vercel 함수) |
+| `web/src/report.ts`, `web/api/report.js` | 익명 오류 보고(보내는 쪽, 받는 Vercel 함수) |
 | `web/src/ui/App.tsx` | 게임 화면의 몸통(3D 방 연결, 숨기·찾기 진행, HUD) |
 | `web/src/ui/Title.tsx`, `Wallets.tsx` | 타이틀 화면, 지갑 고르기·폰 안내·가스 안내 |
 | `web/src/ui/ScanSheet.tsx`, `ResultSplash.tsx`, `Drawer.tsx`, `Help.tsx`, `bits.tsx` | 지도와 스캔, 결과, 방 서랍, 도움말과 첫 판 안내, 공용 조각(키 표시, 기다림 알약, 조이스틱) |
