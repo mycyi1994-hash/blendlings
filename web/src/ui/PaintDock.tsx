@@ -131,6 +131,8 @@ const SIZE_KO = ["가는", "중간", "굵은"];
 export function PaintDock(p: DockProps) {
   const { look, part, patch } = p;
   const [posing, setPosing] = useState(false);
+  /** Phones: the paint controls fold away so you can see your whole body (you can still paint with the tool in hand). */
+  const [folded, setFolded] = useState(false);
   const grade = GRADES[p.radius] ?? { label: L("Sloppy", "엉성"), tone: "warn", level: 1 };
   const reach = ((p.radius + 0.5) * GRID).toFixed(1);
   const brushing = p.tool === "brush";
@@ -157,7 +159,10 @@ export function PaintDock(p: DockProps) {
   // what the part you are painting is scored against: the legs against the floor, the rest against what is behind
   const target = part === 3 || !twoTone ? surface : backdrop;
   return (
-    <div className="dock" role="region" aria-label={L("Paint yourself", "몸 칠하기")}>
+    <div className={`dock ${folded ? "folded" : ""}`} role="region" aria-label={L("Paint yourself", "몸 칠하기")}>
+      <button className="dock-fold" onClick={() => setFolded(!folded)} aria-expanded={!folded} aria-label={folded ? L("Show the paint controls", "칠하기 도구 펼치기") : L("Fold the paint controls away", "칠하기 도구 접기")}>
+        <Icon name="chevron" size={18} />
+      </button>
       <div className="dock-body">
         <BodyDiagram look={look} part={brushing ? undefined : part} onPart={brushing ? undefined : p.setPart} />
         <div className="dock-part">

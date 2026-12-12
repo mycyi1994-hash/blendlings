@@ -118,6 +118,24 @@ export default function App() {
   const [draw, setDraw] = useState<Draw>("brush");
   const [brushInfo, setBrushInfo] = useState({ painted: 0, undo: 0 });
   const [mini, setMini] = useState(false);
+  /** First round only: three steps on screen (stand, paint, hide / look, spot, shoot) until that round is done once. */
+  const [guide, setGuide] = useState(() => {
+    try {
+      return { hide: !localStorage.getItem("blendlings:guide:hide"), seek: !localStorage.getItem("blendlings:guide:seek") };
+    } catch {
+      return { hide: true, seek: true };
+    }
+  });
+  const endGuide = (k: "hide" | "seek") => {
+    setGuide((g) => ({ ...g, [k]: false }));
+    try {
+      localStorage.setItem(`blendlings:guide:${k}`, "1");
+    } catch {
+      /* ignore */
+    }
+  };
+  /** You changed your paint since you settled (the guide moves on to "hide"). */
+  const [touched, setTouched] = useState(false);
   /** What the eyedropper does with a colour: always the current part and look (the scene keeps one callback). */
   const onSample = useRef<(rgb: [number, number, number]) => void>(() => {});
   // seek
@@ -391,6 +409,7 @@ export default function App() {
     setDraw("brush");
     setMini(false);
     setBrushInfo({ painted: 0, undo: 0 });
+    setTouched(false);
     setDeadline(Date.now() + HIDE_SECONDS * 1000 * TIME_SCALE);
     setScreen("hide");
     setDrawer(false);
@@ -439,6 +458,7 @@ export default function App() {
       const extra = (await room.current?.playExtra()) ?? undefined;
       await actions.hide({ region, gx, gz, ...look, extra });
       sfx.lock();
+      endGuide("hide");
       backToLobby(hideWorld(spot));
     } catch {
       /* shown */
@@ -474,6 +494,7 @@ export default function App() {
     room.current?.releaseMouse();
     try {
       const r = await actions.seek(fired.map(({ gx, gz }) => ({ gx, gz })));
+      endGuide("seek");
       const rm = room.current!;
       const kinds = fired.map((s, k): Kind => (r.caught.some((c) => wasHit(c, s)) ? "hit" : r.rustles & (1 << k) ? "rustle" : "miss"));
       rm.setZones({});
@@ -721,6 +742,21 @@ export default function App() {
       )}
 
       {/* ---------------- in-game HUD */}
+      {playing && screen === "hide" && guide.hide && (
+        <Guide
+          steps={[touch ? L("Stand on a spot", "자리 잡기") : L("Stand on a spot, press E", "자리 잡고 E"), L("Paint to match", "배경처럼 칠하기"), L("Hide here", "여기 숨기")]}
+          at={!perched ? 0 : touched || brushInfo.painted > 0 ? 2 : 1}
+          onClose={() => endGuide("hide")}
+        />
+      )}
+      {playing && screen === "seek" && guide.seek && !mapOpen && (
+        <Guide
+          steps={[touch ? L("Look into a room", "방 들여다보기") : L("Look into a room (E)", "방 들여다보기 (E)"), L("Spot them", "눈으로 찾기"), L("Shoot, then Done", "쏘고 끝내기")]}
+          at={!Object.keys(opened).length ? 0 : shots.length ? 2 : 1}
+          low={targets.length > 0}
+          onClose={() => endGuide("seek")}
+        />
+      )}
       {hint && <div className="toast-hint">{hint}</div>}
       {showCross && (
         <>
@@ -830,7 +866,10 @@ export default function App() {
           seeds={view.seeds}
           onHide={lockIn}
           onStepOff={() => room.current?.leavePerch()}
-          onPaint={() => sfx.paint()}
+          onPaint={() => {
+            sfx.paint();
+            setTouched(true);
+          }}
           dropping={dropping}
           onDropper={() => setDropping(!dropping)}
           tool={tool}
@@ -930,7 +969,22 @@ export default function App() {
         />
       )}
 
-      {screen === "results" && result && <ResultSplash res={result} onDone={() => backToLobby()} />}
+      {screen === "results" && result && (
+        <ResultSplash
+          res={result}
+          onDone={() => backToLobby()}
+          // another round straight away, while someone is still hiding and you can pay for a look
+          onAgain={
+            view.othersHiding > 0 && (view.ticket || view.seeds >= SEEK_COST) && !busy
+              ? () => {
+                  setResult(null);
+                  setMapOpen(false);
+                  void startSeek();
+                }
+              : undefined
+          }
+        />
+      )}
 
       {screen === "lobby" && drawer && (
         <Drawer
@@ -1346,7 +1400,24 @@ function ScanSheet(p: {
 
 // ------------------------------------------------------------------ results
 
-function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult; gone: string[]; looks: number }; onDone: () => void }) {
+/** The first round's three steps, the current one lit. low: sits under the row of found dots. */
+function Guide({ steps, at, low = false, onClose }: { steps: string[]; at: number; low?: boolean; onClose: () => void }) {
+  return (
+    <div className={`guide ${low ? "low" : ""}`} role="status" aria-label={L("How this round goes", "이번 판 순서")}>
+      {steps.map((s, k) => (
+        <span key={k} className={k === at ? "on" : k < at ? "done" : ""}>
+          <i>{k < at ? <Icon name="check" size={12} /> : k + 1}</i>
+          {s}
+        </span>
+      ))}
+      <button onClick={onClose} aria-label={L("Hide these steps", "안내 닫기")} title={L("Hide these steps", "안내 닫기")}>
+        <Icon name="close" size={14} />
+      </button>
+    </div>
+  );
+}
+
+function ResultSplash({ res, onDone, onAgain }: { res: { kinds: Kind[]; r: SeekResult; gone: string[]; looks: number }; onDone: () => void; onAgain?: () => void }) {
   const { r, kinds } = res;
   const total = r.caught.reduce((a, c) => a + c.bounty, 0);
   const rustled = kinds.filter((k) => k === "rustle").length;
@@ -1410,9 +1481,20 @@ function ResultSplash({ res, onDone }: { res: { kinds: Kind[]; r: SeekResult; go
           )}
         </p>
       )}
-      <button className="btn big" onClick={onDone}>
-        {L("Back to the room", "방으로 돌아가기")}
-      </button>
+      {onAgain ? (
+        <div className="two splash-go">
+          <button className="btn big ghost" onClick={onDone}>
+            {L("Back to the room", "방으로 돌아가기")}
+          </button>
+          <button className="btn big again" onClick={onAgain}>
+            <Icon name="target" size={20} /> {L("Seek again", "한 판 더")}
+          </button>
+        </div>
+      ) : (
+        <button className="btn big" onClick={onDone}>
+          {L("Back to the room", "방으로 돌아가기")}
+        </button>
+      )}
     </div>
   );
 }

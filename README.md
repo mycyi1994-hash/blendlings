@@ -160,6 +160,10 @@ The timer pauses while the chain is working, so waiting for a block never costs 
   areas, so scan, then open the room that counts, then find them with your own eyes: five balls, and every lamp, vase
   and coat stand looks suspicious.
 
+Your first round shows its three steps at the top left (stand, paint, hide; look, spot, shoot) and then never again.
+The result screen has **Seek again** for another round straight away, and on a phone the paint dock folds away with
+the handle on its top edge so you can see your whole body.
+
 The interface is in English and Korean: it follows the browser's language, and the **EN / 한** button on the title
 screen (or `?lang=en`, `?lang=ko`) switches it.
 
