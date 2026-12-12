@@ -378,7 +378,8 @@ const FRIENDLY: Record<string, string> = {
 };
 const errors = new Interface(abi);
 
-/** Turns a contract revert into a sentence a player can act on, or null when it is something else. */
+/** Turns a contract revert, a wallet refusal or an SDK failure into a sentence a player can act on, or null when it
+ *  is something else. */
 export function friendlyError(e: any): string | null {
   for (let x = e, i = 0; x && i < 5; x = x.error ?? x.info?.error ?? x.cause, i++) {
     if (x.revert?.name && FRIENDLY[x.revert.name]) return FRIENDLY[x.revert.name];
@@ -390,6 +391,10 @@ export function friendlyError(e: any): string | null {
       } catch {}
     }
   }
+  // The Zama SDK's own failures, in words a player can act on.
+  if (e?.code === "SIGNING_REJECTED") return "You declined the signature in your wallet. It is asked once, so this site can decrypt your own values.";
   if (e?.code === "ACTION_REJECTED" || /user (rejected|denied)/i.test(String(e?.message))) return "You cancelled the transaction in your wallet.";
+  if (/^RELAYER_/.test(String(e?.code)) || /^(Relayer|EncryptionFailed)/.test(String(e?.name))) return "The Zama relayer did not answer. Check your connection and try again.";
+  if (e?.name === "NotEntitledError") return "The chain has not let this wallet read that value yet. Try again in a moment.";
   return null;
 }

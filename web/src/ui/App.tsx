@@ -1636,7 +1636,8 @@ function BusyPill({ label }: { label: string }) {
     <div className="busy" role="status">
       <div className="spinner" />
       <span>{msg(label)}</span>
-      {s >= 3 && <span className="busy-clock">{s}s</span>}
+      {/* making the proof takes about 12 seconds: say so, or the wait looks like a hang */}
+      {s >= 3 && <span className="busy-clock">{/^Encrypting/.test(label) ? `${s}s / ~12s` : `${s}s`}</span>}
     </div>
   );
 }

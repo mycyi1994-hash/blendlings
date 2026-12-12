@@ -29,9 +29,9 @@ Built on the Zama Protocol (FHEVM) for the Zama Developer Program Season 5, Conf
 
 ![The title screen over the house: hide or seek](docs/screenshots/intro.jpg)
 
-![Painted like the floorboards, the Blendling melts into the floor](docs/screenshots/hide-paint.jpg)
+![Painted like the deck boards, the Blendling fades into the floor](docs/screenshots/hide-paint.jpg)
 
-*Painted like the floorboards, stripes and all, the Blendling melts into the floor where it stands. This is what a seeker has to spot.*
+*Painted like the deck boards, the Blendling fades into the floor where it stands. This is what a seeker has to spot.*
 
 ## Judge a full round on Sepolia (about 10 minutes)
 
@@ -372,7 +372,7 @@ hide on the title screen, which is useful for recording demos. `?relaxed` gives 
 
 | | |
 |---|---|
-| ![Walking in the living room, the ring says you can hide here](docs/screenshots/hide-walk.jpg)<br>Stop anywhere: the gold ring means press E to hide right here | ![The paint dock in brush mode](docs/screenshots/hide-third.jpg)<br>Base coat per part, then the brush: here the seams between the boards, drawn down the body. Turn, Mini and the pose sit on the right |
+| ![Walking on the deck, the ring says you can hide here](docs/screenshots/hide-walk.jpg)<br>Stop anywhere: the gold ring means press E to hide right here | ![The paint dock in brush mode](docs/screenshots/hide-third.jpg)<br>Base coat per part, then the brush: here the seams between the boards, drawn down the body. Turn, Mini and the pose sit on the right |
 | ![Back on the title screen, your hidden Blendling](docs/screenshots/lobby.jpg)<br>Hidden on the floorboards, with good camouflage | ![What the chain sees: an empty house](docs/screenshots/chain-view.jpg)<br>What the chain sees: an empty house |
 | ![Private scan on the house map](docs/screenshots/scan.jpg)<br>A private scan, then two more: counts only you can read | ![The driveway before a look: nobody in sight, and a Look button](docs/screenshots/look.jpg)<br>Seeking: the house is dark until you pay to look into the room you point at (E, 15 seeds) |
 | ![The same view after the look: a Blendling in driveway colours, arms out](docs/screenshots/aim.jpg)<br>The same spot after the look: someone was standing right there, painted like the driveway | ![A hit: the Blendling lights up with its name](docs/screenshots/found.jpg)<br>A hit: the cover is blown, with the hider's name |

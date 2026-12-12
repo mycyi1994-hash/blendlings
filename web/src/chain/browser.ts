@@ -1,6 +1,6 @@
 // Browser wiring for the Sepolia mode: wallet, network switch, the Zama SDK.
 import { BrowserProvider } from "ethers";
-import { encrypt8s, publicDecrypt, userDecrypt } from "./fhe.ts";
+import { encrypt8s, publicDecrypt, userDecrypt, warmFhe } from "./fhe.ts";
 import { LiveGame, type FheAdapter } from "./live.ts";
 import { switchToSepolia } from "./wallets.ts";
 
@@ -71,5 +71,6 @@ export async function connectLiveGame(eth: any): Promise<LiveGame> {
     publicDecrypt: (handles) => publicDecrypt(eth, handles),
     userDecrypt: (contract, user, handles) => userDecrypt(eth, contract, user, handles),
   };
+  warmFhe(eth); // in the background, while the player reads the room
   return new LiveGame(provider, signer, account, CONTRACT, fhe, DEPLOY_BLOCK);
 }

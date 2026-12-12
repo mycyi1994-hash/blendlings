@@ -44,6 +44,14 @@ export function getFhe(eip1193: unknown): Promise<ZamaSDK> {
   return sdk;
 }
 
+/** Loads the SDK, the network's FHE public key and its proof parameters (4 MB) ahead of the first encryption, so the
+ *  first Hide or Look does not wait for the download. Best effort: the first encryption fetches whatever is missing. */
+export function warmFhe(eip1193: unknown) {
+  getFhe(eip1193)
+    .then((fhe) => fhe.relayer.fetchFheEncryptionKeyBytes())
+    .catch(() => {});
+}
+
 /** Several euint8 values under one input proof, in order; with `key`, one euint128 after them. */
 export async function encrypt8s(eip1193: unknown, contract: string, user: string, values: number[], key?: bigint) {
   const fhe = await getFhe(eip1193);
