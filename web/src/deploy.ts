@@ -24,8 +24,19 @@ const errText = (e: any) => {
 // Two rooms: Blendlings (online, players against each other) and BlendlingsSolo (the house hides too). ?solo picks
 // the solo one first.
 const radios = () => [...document.querySelectorAll<HTMLInputElement>('input[name="room"]')];
-if (new URLSearchParams(location.search).has("solo")) radios().forEach((r) => (r.checked = r.value === "solo"));
-const isSolo = () => radios().some((r) => r.checked && r.value === "solo");
+const SOLO_LINK = new URLSearchParams(location.search).has("solo");
+const isSolo = () => SOLO_LINK || radios().some((r) => r.checked && r.value === "solo");
+/** The button names the room it deploys, so nobody deploys the other one by mistake. */
+const label = () => {
+  ($("deploy") as HTMLButtonElement).textContent = isSolo() ? "Deploy the SOLO room (BlendlingsSolo)" : "Deploy the ONLINE room (Blendlings)";
+};
+if (SOLO_LINK) {
+  // a ?solo link deploys the solo room only: no choice to get wrong
+  ($("rooms") as HTMLElement).hidden = true;
+  document.querySelector("h1")!.textContent = "Deploy the Blendlings solo room";
+}
+radios().forEach((r) => r.addEventListener("change", label));
+label();
 const room = () => (isSolo() ? { abi: soloAbi, code: soloCode, name: "BlendlingsSolo" } : { abi: multiAbi, code: multiCode, name: "Blendlings" });
 
 let signer: Signer | null = null;

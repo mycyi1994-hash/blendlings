@@ -385,6 +385,21 @@ kbd.key {
 .timer .icon {
   color: var(--ink-2);
 }
+/* the stage you are in, in front of the time */
+.timer > b {
+  font: 800 13px / 1 var(--display);
+  letter-spacing: 0.04em;
+  padding: 4px 8px;
+  border-radius: 99px;
+  color: #fff;
+  background: var(--teal);
+}
+.timer.seek > b {
+  background: var(--coral);
+}
+.timer.hurry > b {
+  background: rgba(255, 255, 255, 0.25);
+}
 .timer.hurry {
   background: var(--coral);
   color: #fff;
@@ -3202,22 +3217,16 @@ a.btn {
 
 /* ------------------------------------------------------------------ squeaks, notices, first round, replay */
 /* every 20 s the hiders squeak: the countdown sits right of the timer */
+/* inside the timer: the countdown to the next squeak */
 .squeak-in {
-  position: absolute;
-  left: calc(50% + 66px);
-  top: 6px;
-  height: calc(var(--hud) - 12px);
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 10px;
+  gap: 3px;
+  margin-left: 4px;
+  padding: 3px 8px;
   border-radius: 99px;
-  background: var(--panel);
-  backdrop-filter: var(--blur);
-  -webkit-backdrop-filter: var(--blur);
-  box-shadow: inset 0 0 0 1px var(--edge), var(--sh-1);
-  font: 800 14px / 1 var(--display);
-  font-variant-numeric: tabular-nums;
+  background: rgba(42, 33, 64, 0.07);
+  font: 800 13px / 1 var(--display);
   color: var(--ink-2);
 }
 .squeak-in.soon {
@@ -3295,12 +3304,6 @@ a.btn {
   padding-inline: 10px;
 }
 @media (max-width: 760px) {
-  .squeak-in {
-    left: auto;
-    right: 14px;
-    top: calc(var(--hud) + 8px);
-    height: 26px;
-  }
   .squeak-in.soon {
     animation: none;
   }

@@ -133,9 +133,16 @@ export function PaintDock(p: DockProps) {
   const [posing, setPosing] = useState(false);
   /** Phones: the paint controls fold away so you can see your whole body (you can still paint with the tool in hand). */
   const [folded, setFolded] = useState(false);
+  /** The basics (part, colour, light, pattern, pick, hide) are always out; brush tools, pose, turning, mini and
+   *  painting every part at once fold into More. */
+  const [more, setMore] = useState(false);
   const grade = GRADES[p.radius] ?? { label: L("Sloppy", "엉성"), tone: "warn", level: 1 };
   const reach = ((p.radius + 0.5) * GRID).toFixed(1);
   const brushing = p.tool === "brush";
+  const toggleMore = () => {
+    if (more && brushing) p.setTool("coat");
+    setMore(!more);
+  };
   const c = brushing ? p.brushPaint : look.paints[part];
   const hue = c >> 3;
   const shade = c & 7;
@@ -174,7 +181,8 @@ export function PaintDock(p: DockProps) {
       <div className="dock-mix">
         <div className="dock-head">
           {/* one row of tools: the base coat (one colour and pattern per part), then what draws on top of it */}
-          <div className="pat-seg tools" role="radiogroup" aria-label={L("Paint tool", "칠하기 도구")}>
+          {more && (
+            <div className="pat-seg tools" role="radiogroup" aria-label={L("Paint tool", "칠하기 도구")}>
             <button className={`chip-btn ${!brushing ? "on" : ""}`} role="radio" aria-checked={!brushing} aria-label={L("Base coat", "밑칠")} onClick={() => p.setTool("coat")} title={L("Base coat: one colour and pattern per body part. This is what the contract scores", "밑칠: 부위마다 색 하나와 무늬 하나. 컨트랙트가 점수를 매기는 건 이 밑칠이에요")}>
               <Icon name="all" size={16} />
               <span className="pat-name">{L("Base coat", "밑칠")}</span>
@@ -201,7 +209,8 @@ export function PaintDock(p: DockProps) {
                 </button>
               );
             })}
-          </div>
+            </div>
+          )}
           <div className={`catch-line ${grade.tone}`} title={L(`Seekers see you as you look now. A ball that lands within ${reach} m still splashes you: the better your base coat matches, the closer it has to land.`, `술래에게는 지금 보이는 모습 그대로 보여요. ${reach} m 안에 떨어진 볼에는 맞아요. 밑칠이 배경과 잘 맞을수록 더 가까이 떨어져야 해요.`)}>
             <span className="meter" aria-hidden="true">
               {[1, 2, 3].map((k) => (
@@ -259,7 +268,8 @@ export function PaintDock(p: DockProps) {
                   </button>
                 ))}
               </div>
-              <span className="sep" />
+              {more && <span className="sep" />}
+              {more && (
               <button
                 className="chip-btn ghost"
                 title={L(`Paint every part like the ${PARTS[part].toLowerCase()}`, `모든 부위를 ${partName}처럼 칠하기`)}
@@ -270,12 +280,15 @@ export function PaintDock(p: DockProps) {
               >
                 <Icon name="all" size={16} /> {L("All", "전체")}<span className="wide">{L(" parts", " 부위")}</span>
               </button>
+              )}
             </>
           )}
         </div>
       </div>
 
-      <div className="dock-go">
+      <div className={`dock-go ${more ? "more" : ""}`}>
+        {more && (
+        <>
         <button className={`pose-cycle ${posing ? "on" : ""}`} onClick={() => setPosing(!posing)} title={L("Pick a pose (just for show)", "포즈 고르기 (보기용)")} aria-label={L(`Pose: ${POSES[look.pose]}. Pick a pose`, `포즈: ${tr(POSES[look.pose])}. 포즈 고르기`)} aria-expanded={posing}>
           <img src={img(`pose-${POSES[look.pose].toLowerCase()}.png`)} alt="" />
           <span>
@@ -296,6 +309,11 @@ export function PaintDock(p: DockProps) {
             {L("Mini", "미니")}
           </button>
         </div>
+        </>
+        )}
+        <button className={`chip-btn ghost more-btn ${more ? "on" : ""}`} aria-expanded={more} onClick={toggleMore} title={L("Brush, bucket, spray and line; pose, turn and mini", "붓·페인트통·스프레이·직선, 포즈, 돌기, 미니")}>
+          <Icon name="brush" size={16} /> {more ? L("Fewer tools", "간단히") : L("More", "더 꾸미기")}
+        </button>
         <button className="btn big go" disabled={p.busy || p.seeds < p.cost} onClick={p.onHide}>
           <Icon name="lock" size={20} /> {L("Hide here", "여기 숨기")}
           <span className="cost">

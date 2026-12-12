@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { HIDE_STAKE, SEEK_COST } from "../game/engine.ts";
 import { POSES } from "../game/room.ts";
-import { CONTRACT, SOLO, hasContract } from "../chain/browser.ts";
+import { SOLO, hasContract } from "../chain/browser.ts";
 import { type Peek } from "../chain/peek.ts";
 import { relayerHealth, type Health } from "../chain/status.ts";
 import { type Wallet } from "../chain/wallets.ts";
@@ -67,6 +67,8 @@ export function Title(props: {
   const wait = m?.escapeAt ? Math.max(0, Math.ceil(m.escapeAt + 3 - now)) : 0;
   const g = m ? grade(m.radius) : null;
   const solo = props.mode === "sepolia" && SOLO;
+  // your first seek is still ahead: the Seek card says where to start
+  const first = !!props.firstSeek && !m && view.othersHiding > 0 && view.joined;
   const relayer = useRelayer(props.mode === "sepolia" && hasContract());
   // before a wallet is connected the room is read from a public node, so the count is real from the first second
   const early = props.needsWallet && props.peek ? props.peek : null;
@@ -75,10 +77,6 @@ export function Title(props: {
   return (
     <>
       <section className="title">
-        <span className="eyebrow">
-          <Icon name={props.mode === "practice" ? "users" : "lock"} size={13} />{" "}
-          {props.mode === "practice" ? L("Bot match · practice, no chain", "봇전 · 체인 없이 연습") : solo ? L("Solo · the contract hides, you seek", "혼자 · 컨트랙트가 숨고, 내가 찾기") : L("Hide-and-seek, encrypted onchain", "온체인 암호화 숨바꼭질")}
-        </span>
         <h1 className="logo">
           {"Blendlings".split("").map((ch, i) => (
             <span key={i} style={{ animationDelay: `${i * 60}ms` }}>
@@ -179,18 +177,16 @@ export function Title(props: {
                 </span>
               </button>
             )}
-            {props.firstSeek && !m && view.othersHiding > 0 && view.joined && (
-              <p className="start-hint" role="note">
-                <Icon name="arrow" size={16} />{" "}
-                {props.mode === "sepolia"
-                  ? L(`Start here: ${view.othersHiding} hiding in this house right now. One wallet is enough to seek. Press Seek, walk in, point at a room and press E.`, `여기서 시작하세요: 지금 이 집에 ${view.othersHiding}명이 숨어 있어요. 찾기는 지갑 하나로 돼요. 찾기를 누르고, 들어가서, 방을 겨냥해 E를 누르세요.`)
-                  : L(`Start here: ${view.othersHiding} bots are hiding. Press Seek, walk in, point at a room and press E.`, `여기서 시작하세요: 봇 ${view.othersHiding}명이 숨어 있어요. 찾기를 누르고, 들어가서, 방을 겨냥해 E를 누르세요.`)}
-              </p>
-            )}
-            <button className={`choice seek ${props.firstSeek && !m && view.othersHiding > 0 && view.joined ? "first" : ""}`} disabled={busy || view.othersHiding === 0 || (!view.ticket && view.seeds < SEEK_COST)} onClick={props.onSeek}>
+            <button className={`choice seek ${first ? "first" : ""}`} disabled={busy || view.othersHiding === 0 || (!view.ticket && view.seeds < SEEK_COST)} onClick={props.onSeek}>
               <Icon name="target" size={26} />
               <span className="c-title">{L("Seek", "찾기")}</span>
-              <span className="c-sub">{view.othersHiding === 0 ? L("Nobody is hiding", "숨은 사람이 없어요") : L(`${view.othersHiding} hidden somewhere. Look room by room, spot them, shoot`, `${view.othersHiding}명이 숨어 있어요. 방을 열고, 찾아서, 쏘세요`)}</span>
+              <span className="c-sub">
+                {view.othersHiding === 0
+                  ? L("Nobody is hiding", "숨은 사람이 없어요")
+                  : first
+                    ? L(`Start here: ${view.othersHiding} hiding. Walk in, point at a room, press E`, `여기서 시작: ${view.othersHiding}명이 숨어 있어요. 들어가서 방을 겨냥하고 E`)
+                    : L(`${view.othersHiding} hidden somewhere. Look room by room, spot them, shoot`, `${view.othersHiding}명이 숨어 있어요. 방을 열고, 찾아서, 쏘세요`)}
+              </span>
               <span className="cost">
                 <Icon name="seed" size={15} /> {SEEK_COST} {L("a look", "/ 한 번")}
               </span>
@@ -242,19 +238,6 @@ export function Title(props: {
         </button>
       )}
 
-      <footer className="foot">
-        <p>
-          {L("Built on the Zama Protocol (FHEVM) · Not audited, endorsed or operated by Zama. Use at your own risk.", "Zama Protocol(FHEVM) 기반 · Zama가 감사, 보증, 운영하지 않아요. 사용에 따른 책임은 본인에게 있어요.")}
-          {CONTRACT && (
-            <>
-              {" "}
-              <a href={`https://sepolia.etherscan.io/address/${CONTRACT}`} target="_blank" rel="noreferrer">
-                {L("Contract", "컨트랙트")}
-              </a>
-            </>
-          )}
-        </p>
-      </footer>
     </>
   );
 }

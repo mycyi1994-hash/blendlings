@@ -18,7 +18,7 @@ import { roomLink } from "./Wallets.tsx";
 import { Title } from "./Title.tsx";
 import { Drawer } from "./Drawer.tsx";
 import { ScanSheet, chipName } from "./ScanSheet.tsx";
-import { Help, Guide } from "./Help.tsx";
+import { Help } from "./Help.tsx";
 import { ResultSplash } from "./ResultSplash.tsx";
 
 type Screen = "lobby" | "hide" | "seek" | "results";
@@ -708,16 +708,7 @@ export default function App() {
 
       {/* ---------------- top bar */}
       <header className="topbar">
-        {playing || screen === "results" ? (
-          <div className={`phase ${screen === "seek" || screen === "results" ? "seek" : "hide"}`}>
-            <b>
-              <Icon name={screen === "hide" ? "brush" : "target"} size={17} />
-              {screen === "hide" ? L("Hide", "숨기") : screen === "seek" ? L("Seek", "찾기") : L("Result", "결과")}
-            </b>
-            {screen === "seek" && targets.length > 0 && <i className="phase-n">{found.length}/{targets.length}</i>}
-            <span>{screen === "hide" ? (perched ? L("Paint yourself to blend in", "배경에 녹아들게 몸을 칠하세요") : L("Find a spot", "숨을 자리를 찾으세요")) : screen === "seek" ? (targets.length ? L(`${found.length} of ${targets.length} in sight found`, `보이는 ${targets.length}명 중 ${found.length}명 찾음`) : L("Look into a room", "방을 들여다보세요")) : ""}</span>
-          </div>
-        ) : screen !== "lobby" ? (
+        {playing || screen === "results" ? null : screen !== "lobby" ? (
           <div className="brand">
             <img src={img("blendling.png")} alt="" />
             <span>Blendlings</span>
@@ -742,14 +733,14 @@ export default function App() {
           </div>
         )}
         {playing && (
-          <div className={`timer ${left <= 15 ? "hurry" : ""} ${busy ? "paused" : ""}`} aria-label={L(`${left} seconds left`, `${left}초 남음`)}>
-            <Icon name="clock" size={17} />
+          <div className={`timer ${screen} ${left <= 15 ? "hurry" : ""} ${busy ? "paused" : ""}`} aria-label={L(`${left} seconds left`, `${left}초 남음`)}>
+            <b>{screen === "hide" ? L("Hide", "숨기") : L("Seek", "찾기")}</b>
             {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-          </div>
-        )}
-        {playing && screen === "seek" && (
-          <div className={`squeak-in ${squeakIn <= 3 ? "soon" : ""}`} title={L("Every 20 seconds the hiders squeak: listen for where", "20초마다 숨은 사람들이 소리를 내요. 어디서 나는지 들어 보세요")} aria-label={L(`Hiders squeak in ${squeakIn} seconds`, `${squeakIn}초 뒤 숨은 사람들이 소리를 내요`)}>
-            <Icon name="soundOn" size={15} /> {squeakIn}
+            {screen === "seek" && (
+              <span className={`squeak-in ${squeakIn <= 3 ? "soon" : ""}`} title={L("Every 20 seconds the hiders squeak: listen for where", "20초마다 숨은 사람들이 소리를 내요. 어디서 나는지 들어 보세요")} aria-label={L(`Hiders squeak in ${squeakIn} seconds`, `${squeakIn}초 뒤 숨은 사람들이 소리를 내요`)}>
+                <Icon name="soundOn" size={13} /> {squeakIn}
+              </span>
+            )}
           </div>
         )}
         <div className="top-right">
@@ -827,20 +818,6 @@ export default function App() {
       )}
 
       {/* ---------------- in-game HUD */}
-      {playing && screen === "hide" && guide.hide && (
-        <Guide
-          steps={[touch ? L("Stand on a spot", "자리 잡기") : L("Stand on a spot, press E", "자리 잡고 E"), L("Paint to match", "배경처럼 칠하기"), L("Hide here", "여기 숨기")]}
-          at={!perched ? 0 : touched || brushInfo.painted > 0 ? 2 : 1}
-          onClose={() => endGuide("hide")}
-        />
-      )}
-      {playing && screen === "seek" && guide.seek && !mapOpen && (
-        <Guide
-          steps={[touch ? L("Look into a room", "방 들여다보기") : L("Look into a room (E)", "방 들여다보기 (E)"), L("Spot them", "눈으로 찾기"), L("Shoot, then Done", "쏘고 끝내기")]}
-          at={!Object.keys(opened).length ? 0 : shots.length ? 2 : 1}
-          onClose={() => endGuide("seek")}
-        />
-      )}
       {hint && <div className="toast-hint">{hint}</div>}
       {showCross && (
         <>

@@ -4,6 +4,7 @@ import { paintOf, type Look } from "../game/room.ts";
 import { Icon } from "./icons.tsx";
 import { BodyDiagram } from "./PaintDock.tsx";
 import { L } from "../i18n.ts";
+import { CONTRACT } from "../chain/browser.ts";
 import { Key, img } from "./bits.tsx";
 
 /** The first round's three steps, the current one lit. */
@@ -114,8 +115,16 @@ export function Help({ onClose }: { onClose: () => void }) {
         </p>
         <p className="muted small">
           {L(
-            "Not audited, endorsed or operated by Zama. Use at your own risk. If a move fails, this site sends itself a short anonymous error note: the message, never your wallet address.",
-            "Zama가 감사, 보증, 운영하지 않아요. 사용에 따른 책임은 본인에게 있어요. 동작이 실패하면 이 사이트가 짧은 익명 오류 기록을 스스로에게 보내요. 오류 문구만 담기고, 지갑 주소는 담기지 않아요.",
+            "Built on the Zama Protocol (FHEVM). Not audited, endorsed or operated by Zama. Use at your own risk. If a move fails, this site sends itself a short anonymous error note: the message, never your wallet address.",
+            "Zama Protocol(FHEVM) 기반이에요. Zama가 감사, 보증, 운영하지 않아요. 사용에 따른 책임은 본인에게 있어요. 동작이 실패하면 이 사이트가 짧은 익명 오류 기록을 스스로에게 보내요. 오류 문구만 담기고, 지갑 주소는 담기지 않아요.",
+          )}
+          {CONTRACT && (
+            <>
+              {" "}
+              <a href={`https://sepolia.etherscan.io/address/${CONTRACT}`} target="_blank" rel="noreferrer">
+                {L("The contract on Etherscan", "Etherscan에서 컨트랙트 보기")}
+              </a>
+            </>
           )}
         </p>
         <button className="btn big" onClick={onClose}>
